@@ -27,6 +27,14 @@ const SAFETY_CLASSES := ["read_only", "mutating", "destructive"]
 const SKIP_DIRS := ["res://addons", "res://.godot"]
 
 
+## Per-file scan results: path -> {key: [modified_time, size], tools, rejected}.
+## Static so it outlives the per-call handler objects; a rescan after
+## filesystem_changed (#802) re-reads only scripts whose key changed (#908).
+static var _cache: Dictionary = {}
+## Number of script reads since the last reset; the scan smoke asserts on it.
+static var read_count: int = 0
+
+
 ## Scan `root` for annotated functions. Returns `{tools: [...], rejected: [...]}`.
 static func scan(root: String = "res://") -> Dictionary:
 	var files: Array[String] = []
@@ -34,15 +42,49 @@ static func scan(root: String = "res://") -> Dictionary:
 	files.sort()
 	var tools: Array = []
 	var rejected: Array = []
+	var seen := {}
 	for path in files:
-		_scan_file(path, tools, rejected)
+		seen[path] = true
+		var entry := _cached_entry(path)
+		tools.append_array((entry["tools"] as Array).duplicate(true))
+		rejected.append_array((entry["rejected"] as Array).duplicate(true))
+	_drop_missing(root, seen)
 	return {"tools": tools, "rejected": rejected}
 
 
+## True when `path` has a cached scan entry (for the scan smoke).
+static func has_cached(path: String) -> bool:
+	return _cache.has(path)
+
+
 ## Call one annotated function with named arguments. Returns `{result: <json>}`
-## or `{error, hint}` — never a raw script error.
+## or `{error, hint}` — never a raw script error. Only a function the scanner
+## lists as a tool in a project script (outside SKIP_DIRS) is callable: the
+## server only routes registered tools here, so this is defense in depth.
 static func run(script_path: String, function_name: String, args: Dictionary) -> Dictionary:
-	var script: Script = load(script_path)
+	var path_error := MCPPaths.res_path_error(script_path)
+	if path_error != "":
+		return {"error": "VALIDATION_ERROR", "hint": path_error}
+	var path := script_path.simplify_path()
+	if _in_skip_dir(path):
+		return {
+			"error": "VALIDATION_ERROR",
+			"hint": (
+				"'%s' is not a project tool script: %s and dot-prefixed folders are not "
+				+ "scanned for tools."
+			) % [script_path, ", ".join(SKIP_DIRS)],
+		}
+	if not FileAccess.file_exists(path):
+		return {"error": "RESOURCE_NOT_FOUND", "hint": "No script at '%s'." % script_path}
+	if not _is_tagged_tool(path, function_name):
+		return {
+			"error": "VALIDATION_ERROR",
+			"hint": (
+				"'%s' in %s is not a project tool: tag it with `## %s` directly above the func "
+				+ "(godot_project_scan_tools lists the callable ones)."
+			) % [function_name, script_path, TAG],
+		}
+	var script: Script = load(path)
 	if script == null:
 		return {"error": "RESOURCE_NOT_FOUND", "hint": "No script at '%s'." % script_path}
 	var method := _find_method(script, function_name)
@@ -93,7 +135,61 @@ static func _collect(dir_path: String, out: Array[String]) -> void:
 	dir.list_dir_end()
 
 
+## The cached scan of one file, re-read only when its (modified time, size)
+## key changed. Size catches an edit inside one modified-time tick (seconds).
+static func _cached_entry(path: String) -> Dictionary:
+	var key := _file_key(path)
+	var cached: Dictionary = _cache.get(path, {})
+	if not cached.is_empty() and cached["key"] == key:
+		return cached
+	var tools: Array = []
+	var rejected: Array = []
+	_scan_file(path, tools, rejected)
+	var entry := {"key": key, "tools": tools, "rejected": rejected}
+	_cache[path] = entry
+	return entry
+
+
+static func _file_key(path: String) -> Array:
+	var size := -1
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file != null:
+		size = file.get_length()
+		file.close()
+	return [FileAccess.get_modified_time(path), size]
+
+
+## Forget cached files under `root` that the walk no longer found (deleted).
+static func _drop_missing(root: String, seen: Dictionary) -> void:
+	var prefix := root if root.ends_with("/") else root + "/"
+	for path: String in _cache.keys():
+		if path.begins_with(prefix) and not seen.has(path):
+			_cache.erase(path)
+
+
+## True for a path the scanner never visits: under SKIP_DIRS, or with a
+## dot-prefixed component (_collect skips those).
+static func _in_skip_dir(path: String) -> bool:
+	# Lower-cased so a case-insensitive filesystem cannot reach res://Addons.
+	var lowered := path.to_lower()
+	for root: String in SKIP_DIRS:
+		if lowered == root or lowered.begins_with(root + "/"):
+			return true
+	for part: String in path.substr("res://".length()).split("/"):
+		if part.begins_with("."):
+			return true
+	return false
+
+
+static func _is_tagged_tool(path: String, function_name: String) -> bool:
+	for tool: Dictionary in _cached_entry(path)["tools"]:
+		if str(tool.get("function", "")) == function_name:
+			return true
+	return false
+
+
 static func _scan_file(path: String, tools: Array, rejected: Array) -> void:
+	read_count += 1
 	var text := FileAccess.get_file_as_string(path)
 	if text.is_empty() or not text.contains(TAG):
 		return
