@@ -17,7 +17,7 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,11 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GODOT_PROJECT = REPO_ROOT / "godot"
+
+# The integration suite's own artifacts in the shared godot/ project (#931): the
+# probe autoload the runtime e2e tests register, and their scratch scenes.
+PROBE_AUTOLOAD = "GodotMcpProbe"
+_TMP_SCENE_GLOBS = ("tmp_e2e_*.tscn", "tmp_e2e_*.tscn.uid", "tmp_e2e_*.tscn.import")
 
 # Common macOS install location; extend as needed for other platforms.
 _MAC_APP = Path("/Applications/Godot.app/Contents/MacOS/Godot")
@@ -307,3 +312,75 @@ async def serve_and_launch_editor(
         stop_editor(proc)
         raise AssertionError("the addon never connected to the bridge")
     return proc
+
+
+def _strip_probe_autoload(text: str) -> str:
+    """``text`` without the probe's ``[autoload]`` key (and the section if emptied).
+
+    Line-based on purpose: only the one key goes, so every other byte of a
+    developer's ``project.godot`` (comments, ordering, line endings) survives.
+    """
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.strip() == "[autoload]"), None)
+    if start is None:
+        return text
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")),
+        len(lines),
+    )
+    section = [
+        line for line in lines[start + 1 : end] if line.split("=", 1)[0].strip() != PROBE_AUTOLOAD
+    ]
+    if len(section) == end - start - 1:
+        return text
+    if any(line.strip() for line in section):
+        return "".join(lines[: start + 1] + section + lines[end:])
+    head = lines[:start]
+    if end == len(lines) and head and not head[-1].strip():
+        head = head[:-1]  # the section was last: drop the blank line that led into it
+    return "".join(head + lines[end:])
+
+
+def heal_project(godot_dir: Path) -> list[str]:
+    """Remove the integration tests' leftovers from ``godot_dir``; return what went (#931).
+
+    A live-editor test restores ``project.godot`` in ``finally``, which a killed run
+    never reaches. This removes only that suite's own artifacts — the
+    ``GodotMcpProbe`` autoload key and ``tmp_e2e_*.tscn`` scenes with their
+    sidecars — never a developer's autoloads or scenes.
+    """
+    removed: list[str] = []
+    project = godot_dir / "project.godot"
+    if project.is_file():
+        raw = project.read_bytes()
+        healed = _strip_probe_autoload(raw.decode("utf-8"))
+        if healed != raw.decode("utf-8"):
+            project.write_bytes(healed.encode("utf-8"))
+            removed.append(f"project.godot [autoload] {PROBE_AUTOLOAD}")
+    for pattern in _TMP_SCENE_GLOBS:
+        for path in sorted(godot_dir.glob(pattern)):
+            if path.is_file():
+                path.unlink()
+                removed.append(path.name)
+    return removed
+
+
+def project_session(godot_dir: Path) -> Generator[list[str], None, None]:
+    """Heal ``godot_dir`` at start, then restore ``project.godot`` at end (#931).
+
+    The body of the integration suite's session fixture, kept here so its
+    teardown is unit-testable. Yields what the start-of-session heal removed. At
+    teardown ``project.godot`` is put back byte-for-byte as it was after the heal
+    and any scratch scenes the session left behind are removed.
+    """
+    removed = heal_project(godot_dir)
+    project = godot_dir / "project.godot"
+    snapshot = project.read_bytes() if project.is_file() else None
+    try:
+        yield removed
+    finally:
+        if snapshot is not None and project.read_bytes() != snapshot:
+            project.write_bytes(snapshot)
+        for pattern in _TMP_SCENE_GLOBS:
+            for path in godot_dir.glob(pattern):
+                path.unlink(missing_ok=True)
