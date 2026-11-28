@@ -419,6 +419,10 @@ func _handle_text(text: String) -> void:
 				# the dock never shows a green "Connected" on a taken-over link.
 				event_logged.emit("server: %s — %s" % [code, hint])
 				if code == "PEER_REPLACED":
+					# #906: this session ends here, and once the probe starts
+					# _process never polls this peer again — fail pending deferred
+					# requests now, while the peer is still open to carry them.
+					_end_session("Another editor took over the bridge before this command finished; it may still apply in this editor — re-read state before retrying.")
 					# #702: stop the normal reconnect loop (a fight for the bridge
 					# would flip-flop), but probe slowly for the bridge to free.
 					_active = false

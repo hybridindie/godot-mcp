@@ -9,8 +9,9 @@ extends SceneTree
 ## command_completed with the real exec_ms. Exactly one response per id: a
 ## second complete() is refused, a never-completed request is failed with
 ## TIMEOUT by the addon-side timer, and dispose(), stop() or a dropped
-## connection fail whatever is pending. A re-dispatch of a still-pending id is
-## refused, a second defer() in one dispatch is idempotent, and the marker
+## connection (or a PEER_REPLACED notice) fail whatever is pending. A
+## re-dispatch of a still-pending id is refused, a second defer() in one
+## dispatch is idempotent (even after its own complete()), and the marker
 ## carries the request id so handlers complete through the public API.
 ## Drives `_handle_text()` with a send-recording peer (no networking).
 ## Prints DEFERRED_RESPONSE_TEST_OK, quits 0 on success.
@@ -23,9 +24,10 @@ const TEST_TIMEOUT_SEC := 0.1
 # Cases that complete use a long timeout: the first frames' startup delta can
 # exceed TEST_TIMEOUT_SEC and would time them out before they complete.
 const COMPLETING_TIMEOUT_SEC := 30.0
-# Id-reuse case: long enough that frame jitter cannot blur the gap between the
-# stale (1.0x) and live (1.6x) deadlines.
-const REUSE_TIMEOUT_SEC := 0.5
+# Id-reuse case: long enough that a slow frame on a loaded runner cannot blur the
+# gap between the stale (1.0x) and live (1.6x) deadlines — every checkpoint sits
+# at least 0.3x (450 ms) from the deadline on either side of it.
+const REUSE_TIMEOUT_SEC := 1.5
 
 
 func _initialize() -> void:
@@ -69,6 +71,14 @@ func _run() -> void:
 		var m: Dictionary = router.defer()
 		if not router.is_deferred(m):
 			return m
+		return router.defer()
+	# Defers, answers through complete(), then defers again in the same dispatch:
+	# the id is already answered, so the second defer() must not register it anew.
+	router._handlers["cmd_test_defer_complete_defer"] = func(_params: Dictionary) -> Dictionary:
+		var m: Dictionary = router.defer()
+		if not router.is_deferred(m):
+			return m
+		router.complete(str(m["id"]), router._ok({"via": "complete"}))
 		return router.defer()
 	var bridge: MCPBridge = Bridge.new(router)
 	var peer := Recorder.new()
@@ -150,6 +160,19 @@ func _run() -> void:
 	_eq(failures, "double defer: exactly one response", peer.sent.size(), 1)
 	if peer.sent.size() == 1:
 		_eq(failures, "double defer: the deferred result arrives", _parse(peer.sent[0]).get("result", {}), {"late": true})
+	peer.sent.clear()
+	completions.clear()
+
+	# 1c2. defer() -> complete() -> defer() in one dispatch: exactly one response
+	# and no pending entry (a re-registration would arm a timer that later sends
+	# a TIMEOUT for an id that was already answered).
+	bridge._handle_text(JSON.stringify({"id": "dcd1", "command": "cmd_test_defer_complete_defer", "params": {}}))
+	_eq(failures, "defer-complete-defer: exactly one response", peer.sent.size(), 1)
+	if peer.sent.size() == 1:
+		_eq(failures, "defer-complete-defer: the complete() body", _parse(peer.sent[0]).get("result", {}), {"via": "complete"})
+	_eq(failures, "defer-complete-defer: nothing pending", router.has_pending("dcd1"), false)
+	_eq(failures, "defer-complete-defer: a later complete() is refused", router.complete("dcd1", router._ok({})), false)
+	_eq(failures, "defer-complete-defer: still one response", peer.sent.size(), 1)
 	peer.sent.clear()
 	completions.clear()
 
@@ -284,6 +307,26 @@ func _run() -> void:
 	peer = Recorder.new()
 	bridge._peer = peer
 	completions.clear()
+
+	# 4d. PEER_REPLACED: another editor took the bridge. This peer is still open
+	# when the notice arrives, and once the probe starts _process never polls it
+	# again — so pending requests are failed over it now, before the close.
+	bridge._active = true
+	bridge._handle_text(JSON.stringify({"id": "pr1", "command": "cmd_test_deferred", "params": {}}))
+	bridge._handle_text(JSON.stringify({"ok": false, "error": "PEER_REPLACED", "hint": "another editor connected"}))
+	_eq(failures, "replaced: nothing pending", router.has_pending("pr1"), false)
+	_eq(failures, "replaced: the peer was closed", peer.state, WebSocketPeer.STATE_CLOSED)
+	_eq(failures, "replaced: one failure sent before close", peer.sent.size(), 1)
+	if peer.sent.size() == 1:
+		var pr := _parse(peer.sent[0])
+		_eq(failures, "replaced: same id", str(pr.get("id", "")), "pr1")
+		_eq(failures, "replaced: BRIDGE_DISCONNECTED", str(pr.get("error", "")), "BRIDGE_DISCONNECTED")
+	# Leave the probe loop so the remaining cases run on a plain connected bridge.
+	bridge._probe_active = false
+	bridge._clear_probe_peer()
+	peer = Recorder.new()
+	bridge._peer = peer
+	completions.clear()
 	router.deferred_timeout_sec = TEST_TIMEOUT_SEC
 
 	# 5. dispose() fails what is still pending, once; the timer is then a no-op.
@@ -335,12 +378,19 @@ func _eq(failures: Array[String], what: String, got: Variant, expected: Variant)
 
 class Recorder:
 	extends RefCounted
-	## Minimal WebSocketPeer stand-in recording send_text payloads.
+	## Minimal WebSocketPeer stand-in recording send_text payloads. Models the
+	## real peer's close: close() moves to STATE_CLOSED and a send after it is
+	## not delivered, so "sent before close" assertions can actually fail.
 	var sent: Array[String] = []
+	var refused_after_close := 0
 	var state := WebSocketPeer.STATE_OPEN
 
-	func send_text(text: String) -> void:
+	func send_text(text: String) -> int:
+		if state != WebSocketPeer.STATE_OPEN:
+			refused_after_close += 1
+			return ERR_UNCONFIGURED
 		sent.append(text)
+		return OK
 
 	func poll() -> void:
 		pass
@@ -349,4 +399,4 @@ class Recorder:
 		return state
 
 	func close() -> void:
-		pass
+		state = WebSocketPeer.STATE_CLOSED
