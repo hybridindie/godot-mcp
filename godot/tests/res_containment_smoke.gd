@@ -121,7 +121,20 @@ const PROBE_RESOURCE := "[gd_resource type=\"Resource\" format=3]\n\n[resource]\
 
 const PROJECT_FILE := "res://project.godot"
 
+## The scene_session guards and the move guard name the failing param in
+## `required`; the other handlers' guards pass the hint alone.
+const REQUIRED_NAMED := [
+	"cmd_close_scene", "cmd_open_scene", "cmd_reload_scene", "cmd_instance_scene",
+	"cmd_extract_scene", "cmd_move_resource_file",
+]
+
 var _probe_dir := ""
+## Files this run created under the probe dir; _cleanup deletes only these, so a
+## concurrent run (another worktree, a shared CI cache) is never disturbed.
+var _created: Array[String] = []
+## _write failures, reported by _cleanup: a seed that never landed must fail as
+## a test-setup error, not surface as a false containment regression.
+var _setup_errors: Array[String] = []
 ## project.godot's bytes before the run, restored before quitting so a regressed
 ## guard (e.g. cmd_register_autoload's ProjectSettings.save fallback) cannot
 ## leave the tracked file modified.
@@ -131,7 +144,9 @@ var _project_bytes := PackedByteArray()
 func _initialize() -> void:
 	var failures: Array[String] = []
 	_project_bytes = FileAccess.get_file_as_bytes(PROJECT_FILE)
-	_probe_dir = OS.get_cache_dir().path_join("mcp_res_containment")
+	# Per-run probe root: pid + a microsecond clock + a random suffix, so two
+	# concurrent runs on one machine never share (or delete) each other's probes.
+	_probe_dir = OS.get_cache_dir().path_join("mcp_res_containment_%d_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec(), randi()])
 	DirAccess.make_dir_recursive_absolute(_probe_dir)
 	var router := Router.new()
 	_test_helper(failures)
@@ -140,6 +155,9 @@ func _initialize() -> void:
 	_test_compose_child(router, failures)
 	_test_move_required(router, failures)
 	_test_contained(router, failures)
+	_test_import_source(router, failures)
+	_test_assign_shader_extension(router, failures)
+	_test_optional_passthrough(router, failures)
 	_test_object_from_json(failures)
 	_cleanup(failures)
 
@@ -229,6 +247,8 @@ func _test_handlers(router: RefCounted, failures: Array[String]) -> void:
 				failures.append("%s: expected VALIDATION_ERROR, got %s" % [label, str(body)])
 			elif not str(body.get("hint", "")).contains("res://"):
 				failures.append("%s: hint should name the res:// rule, got '%s'" % [label, str(body.get("hint", ""))])
+			elif command in REQUIRED_NAMED and str(body.get("required", "")) != key:
+				failures.append("%s: required should be '%s', got %s" % [label, key, str(body)])
 			if probe != "":
 				if not FileAccess.file_exists(probe):
 					failures.append("%s: removed a file outside the project" % label)
@@ -254,9 +274,9 @@ func _test_cross_scene(router: RefCounted, failures: Array[String]) -> void:
 			failures.append("cmd_cross_scene_set_property('%s'): hint should name the res:// rule, got %s" % [path, str(first)])
 
 
-## cmd_compose_node validates each child's script_path in _build_node, separate
-## from the root-level check, so an escaping child path with a clean root must
-## still be refused before ResourceLoader sees it.
+## cmd_compose_node validates every child's script_path up front (and _build_node
+## re-asserts it at the load sink), so an escaping child path with a clean root
+## must still be refused before ResourceLoader sees it.
 func _test_compose_child(router: RefCounted, failures: Array[String]) -> void:
 	for pair: Array in _escaping_paths(".gd"):
 		var path: String = pair[0]
@@ -280,7 +300,8 @@ func _test_compose_child(router: RefCounted, failures: Array[String]) -> void:
 
 
 ## cmd_move_resource_file names the parameter that failed in `required`, for
-## both the scheme check and the containment check.
+## both the scheme check and the containment check, and forwards the helper's
+## specific hint (one check, one hint).
 func _test_move_required(router: RefCounted, failures: Array[String]) -> void:
 	var good := "res://mcp_containment_missing.gd"
 	var cases := [
@@ -299,6 +320,8 @@ func _test_move_required(router: RefCounted, failures: Array[String]) -> void:
 			failures.append("%s: expected VALIDATION_ERROR, got %s" % [label, str(body)])
 		elif str(body.get("required", "")) != want:
 			failures.append("%s: required should be '%s', got %s" % [label, want, str(body)])
+		elif str(body.get("hint", "")) != MCPPaths.res_path_error(str(params[want])):
+			failures.append("%s: hint should be the helper's '%s', got %s" % [label, MCPPaths.res_path_error(str(params[want])), str(body)])
 
 
 ## Contained-but-missing paths pass validation and reach the existence check
@@ -316,10 +339,73 @@ func _test_contained(router: RefCounted, failures: Array[String]) -> void:
 			failures.append("%s contained path: expected RESOURCE_NOT_FOUND, got %s" % [c[0], str(body)])
 
 
+## cmd_import_asset's `source` may be a real absolute path outside the project
+## (that is the feature), but a res:// source is a project path and must be
+## contained: an escaping one is refused before anything is copied in.
+func _test_import_source(router: RefCounted, failures: Array[String]) -> void:
+	var target := "res://mcp_containment_import_%d.png" % OS.get_process_id()
+	for pair: Array in _escaping_paths(".png"):
+		var path: String = pair[0]
+		var probe: String = pair[1]
+		if probe != "":
+			_write(probe, PROBE_TEXT)
+		var body: Dictionary = router.call("handle", {
+			"id": "6", "command": "cmd_import_asset",
+			"params": {"source": path, "target_path": target},
+		})
+		var label := "cmd_import_asset(source='%s')" % path
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("%s: expected VALIDATION_ERROR, got %s" % [label, str(body)])
+		elif not str(body.get("hint", "")).contains("res://"):
+			failures.append("%s: hint should name the res:// rule, got '%s'" % [label, str(body.get("hint", ""))])
+		if FileAccess.file_exists(target):
+			failures.append("%s: copied a file from outside the project into %s" % [label, target])
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
+		if probe != "":
+			DirAccess.remove_absolute(probe)
+
+
+## cmd_assign_shader_material refuses a non-shader path with VALIDATION_ERROR
+## up front, like its read/create siblings, instead of a later RESOURCE_NOT_FOUND.
+func _test_assign_shader_extension(router: RefCounted, failures: Array[String]) -> void:
+	for path: String in ["", "res://mcp_containment_missing.png", "res://mcp_containment_missing"]:
+		var body: Dictionary = router.call("handle", {
+			"id": "7", "command": "cmd_assign_shader_material",
+			"params": {"node_path": ".", "shader_path": path},
+		})
+		var label := "cmd_assign_shader_material(shader_path='%s')" % path
+		if str(body.get("error", "")) != "VALIDATION_ERROR" or str(body.get("required", "")) != "shader_path":
+			failures.append("%s: expected VALIDATION_ERROR naming shader_path, got %s" % [label, str(body)])
+
+
+## optional_res_path_error passes "" ("not specified") and uid:// through
+## unchecked; a handler then refuses a bogus uid at its existence check, not
+## as a containment error.
+func _test_optional_passthrough(router: RefCounted, failures: Array[String]) -> void:
+	for path: String in ["", "uid://bogus", "uid://b1234567890"]:
+		for script_path: String in ["res://addons/godot_mcp/mcp_paths.gd", "res://addons/godot_mcp/mcp_helpers.gd"]:
+			var script: Script = load(script_path)
+			var hint: String = script.call("optional_res_path_error", path)
+			if not hint.is_empty():
+				failures.append("%s optional_res_path_error('%s'): expected passthrough, got '%s'" % [script_path.get_file(), path, hint])
+	for escaping: String in ["res://../x.gd", "user://x.gd"]:
+		if MCPPaths.optional_res_path_error(escaping).is_empty():
+			failures.append("optional_res_path_error('%s'): should still refuse" % escaping)
+	var body: Dictionary = router.call("handle", {"id": "8", "command": "cmd_open_scene", "params": {"scene_path": "uid://bogus"}})
+	if str(body.get("error", "")) != "RESOURCE_NOT_FOUND":
+		failures.append("cmd_open_scene(scene_path='uid://bogus'): expected RESOURCE_NOT_FOUND, got %s" % str(body))
+
+
 ## The Object-property sink (cmd_set_node_property values, cmd_compose_node /
 ## cmd_batch_create_nodes properties) loads a res:// value through
 ## MCPTypeCoerce.object_from_json. The probe is a loadable resource, so a
 ## missing check would return ok with the outside resource loaded.
+##
+## Pinned at the coercion leaf, not through router.handle: every command that
+## reaches this sink (set_node_property, compose_node, batch_create_nodes)
+## refuses first with "No scene is open", and a --script SceneTree run has no
+## edited scene. Those handlers have no other res:// load of the value; the
+## live-editor e2e suite covers the command wiring.
 func _test_object_from_json(failures: Array[String]) -> void:
 	for pair: Array in _escaping_paths(".tres"):
 		var path: String = pair[0]
@@ -345,14 +431,22 @@ func _cleanup(failures: Array[String]) -> void:
 		if f != null:
 			f.store_buffer(_project_bytes)
 			f.close()
-	var leftovers := DirAccess.get_files_at(_probe_dir)
-	for file_name: String in leftovers:
-		DirAccess.remove_absolute(_probe_dir.path_join(file_name))
+	for path: String in _created:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	# Only empties are removed: this run's dir holds nothing it did not create.
 	DirAccess.remove_absolute(_probe_dir)
+	failures.append_array(_setup_errors)
 
 
 func _write(abs_path: String, text: String) -> void:
+	if not DirAccess.dir_exists_absolute(_probe_dir):
+		DirAccess.make_dir_recursive_absolute(_probe_dir)
 	var f := FileAccess.open(abs_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(text)
-		f.close()
+	if f == null:
+		_setup_errors.append("setup: could not write probe '%s' (error %d)" % [abs_path, FileAccess.get_open_error()])
+		return
+	f.store_string(text)
+	f.close()
+	if not abs_path in _created:
+		_created.append(abs_path)

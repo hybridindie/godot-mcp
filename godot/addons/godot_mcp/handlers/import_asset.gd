@@ -104,8 +104,14 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 
 	var before_state := MCPReceipt.file_state(target_path)
 	var abs_target := ProjectSettings.globalize_path(target_path)
+	# A real absolute source outside the project is the feature (importing an
+	# asset from disk); a res:// source names a project file, so it must stay
+	# contained, or res://../x would copy an outside file in (#909).
 	var abs_source := source
-	if source.begins_with("res://"):  # scheme test, not containment
+	if source.begins_with("res://"):  # scheme test, not containment (next check)
+		var source_error := MCPHelpers.res_path_error(source)
+		if source_error != "":
+			return _router._fail("VALIDATION_ERROR", source_error, "source")
 		abs_source = ProjectSettings.globalize_path(source)
 
 	var base_dir := abs_target.get_base_dir()

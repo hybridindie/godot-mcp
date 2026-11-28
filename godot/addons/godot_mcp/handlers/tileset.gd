@@ -70,17 +70,14 @@ func _cmd_create_tileset(params: Dictionary) -> Dictionary:
 
 
 func _cmd_add_tileset_atlas_source(params: Dictionary) -> Dictionary:
-	var tileset_error := MCPHelpers.optional_res_path_error(str(params.get("tileset_path", "")))
-	if tileset_error != "":
-		return _router._fail("VALIDATION_ERROR", tileset_error)
-	var texture_error := MCPHelpers.optional_res_path_error(str(params.get("texture_path", "")))
+	var texture_path := str(params.get("texture_path", ""))
+	var texture_error := MCPHelpers.optional_res_path_error(texture_path)
 	if texture_error != "":
 		return _router._fail("VALIDATION_ERROR", texture_error)
 	var resolved := _resolve_tileset(params)
 	if not resolved["ok"]:
 		return resolved
 	var tileset: TileSet = resolved["tileset"]
-	var texture_path := str(params.get("texture_path", ""))
 	if texture_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "'texture_path' must be the path to an imported Texture2D (e.g. res://art/tiles.png).")
 	if not ResourceLoader.exists(texture_path):
@@ -128,9 +125,6 @@ func _cmd_add_tileset_atlas_source(params: Dictionary) -> Dictionary:
 
 
 func _cmd_create_tile(params: Dictionary) -> Dictionary:
-	var tileset_error := MCPHelpers.optional_res_path_error(str(params.get("tileset_path", "")))
-	if tileset_error != "":
-		return _router._fail("VALIDATION_ERROR", tileset_error)
 	var resolved := _resolve_tileset(params)
 	if not resolved["ok"]:
 		return resolved
@@ -180,6 +174,11 @@ func _cmd_create_tile(params: Dictionary) -> Dictionary:
 func _resolve_tileset(params: Dictionary) -> Dictionary:
 	var node_path := str(params.get("node_path", ""))
 	var tileset_path := str(params.get("tileset_path", ""))
+	# Containment is checked here, on the variable that loads and saves the
+	# file, so every caller of _resolve_tileset gets it (#909).
+	var tileset_error := MCPHelpers.optional_res_path_error(tileset_path)
+	if tileset_error != "":
+		return _router._fail("VALIDATION_ERROR", tileset_error)
 	if not node_path.is_empty() and not tileset_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "Pass only one of 'node_path' or 'tileset_path', not both.")
 	if not node_path.is_empty():

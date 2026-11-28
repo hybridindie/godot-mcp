@@ -27,10 +27,10 @@ func register(handlers: Dictionary) -> void:
 # -- handlers ----------------------------------------------------------------
 
 func _cmd_read_resource(params: Dictionary) -> Dictionary:
-	var path_error := MCPHelpers.optional_res_path_error(str(params.get("resource_path", "")))
+	var path := str(params.get("resource_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
-	var path := str(params.get("resource_path", ""))
 	if not (path.ends_with(".tres") or path.ends_with(".res")):
 		return _router._fail("VALIDATION_ERROR", "resource_path must be a .tres/.res file.")
 	if not ResourceLoader.exists(path):
@@ -48,11 +48,11 @@ func _cmd_read_resource(params: Dictionary) -> Dictionary:
 
 
 func _cmd_create_resource(params: Dictionary) -> Dictionary:
-	var path_error := MCPHelpers.optional_res_path_error(str(params.get("resource_path", "")))
+	var path := str(params.get("resource_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
 	var res_type := str(params.get("type", ""))
-	var path := str(params.get("resource_path", ""))
 	if not ClassDB.class_exists(res_type) or not ClassDB.can_instantiate(res_type):
 		return _router._fail("VALIDATION_ERROR", "Unknown or non-instantiable type '%s'." % res_type)
 	if not (path.ends_with(".tres") or path.ends_with(".res")):
@@ -102,10 +102,10 @@ func _cmd_create_resource(params: Dictionary) -> Dictionary:
 
 
 func _cmd_set_resource_property(params: Dictionary) -> Dictionary:
-	var path_error := MCPHelpers.optional_res_path_error(str(params.get("resource_path", "")))
+	var path := str(params.get("resource_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
-	var path := str(params.get("resource_path", ""))
 	if not (path.ends_with(".tres") or path.ends_with(".res")):
 		return _router._fail("VALIDATION_ERROR", "resource_path must be a .tres/.res file.")
 	if not ResourceLoader.exists(path):
@@ -154,11 +154,11 @@ func _cmd_set_resource_property(params: Dictionary) -> Dictionary:
 
 
 func _cmd_register_autoload(params: Dictionary) -> Dictionary:
-	var path_error := MCPHelpers.optional_res_path_error(str(params.get("path", "")))
+	var path := str(params.get("path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
 	var autoload_name := str(params.get("name", ""))
-	var path := str(params.get("path", ""))
 	if autoload_name.is_empty():
 		return _router._fail("VALIDATION_ERROR", "'name' must be a non-empty string.")
 	# #646: an autoload name must be a valid identifier (no spaces/slashes, not

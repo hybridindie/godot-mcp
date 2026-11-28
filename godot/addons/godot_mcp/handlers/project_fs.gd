@@ -349,16 +349,13 @@ func _cmd_move_resource_file(params: Dictionary) -> Dictionary:
 		return _router._fail("VALIDATION_ERROR", "'path' and 'new_path' are required.")
 	# Defense-in-depth containment (server validates first, #205/#217).
 	# `required` names the failing parameter, so iterate keys, not values.
+	# One check per candidate: the helper's hint already distinguishes a missing
+	# scheme from an escape, so it is forwarded as-is.
 	for key: String in ["path", "new_path"]:
 		var candidate := path if key == "path" else new_path
-		if not candidate.begins_with("res://"):  # scheme test, not containment (next check)
-			return _router._fail("VALIDATION_ERROR", "%s must be a res:// path." % candidate, key)
-		if Remap.escapes_res_root(candidate):
-			return _router._fail(
-				"VALIDATION_ERROR",
-				"Path escapes the project root (res://). Got: '%s'" % candidate,
-				key,
-			)
+		var path_error := Remap.res_root_error(candidate)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error, key)
 	if path == new_path:
 		return _router._fail("VALIDATION_ERROR", "'new_path' must differ from 'path'.")
 	if not FileAccess.file_exists(path):

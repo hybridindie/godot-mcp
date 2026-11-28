@@ -31,6 +31,12 @@ func register(handlers: Dictionary) -> void:
 func _build_node(
 	node_type: String, node_name: String, properties: Dictionary, script_path: String
 ) -> Dictionary:
+	# _cmd_compose_node already refuses every escaping script_path up front
+	# (before the editor is touched); re-asserted here at the load sink so the
+	# boundary holds for any future caller, not just today's two (#909).
+	var path_error := MCPHelpers.optional_res_path_error(script_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "script_path")
 	if not ClassDB.class_exists(node_type) or not ClassDB.can_instantiate(node_type):
 		return _router._fail(
 			"VALIDATION_ERROR", "Unknown or non-instantiable node type '%s'." % node_type
@@ -53,8 +59,6 @@ func _build_node(
 		if Coerce.values_equal(node.get(prop_name), coerced):
 			set_names.append(prop_name)
 			property_values[prop_name] = coerced
-	# script_path is already contained: _cmd_compose_node validates the root's
-	# and every child's before touching the editor (#909).
 	if not script_path.is_empty():
 		if not ResourceLoader.exists(script_path):
 			node.free()

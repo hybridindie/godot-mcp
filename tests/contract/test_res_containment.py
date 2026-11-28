@@ -27,7 +27,10 @@ COERCE_GD = ADDON_DIR / "type_coerce.gd"
 SMOKE = "res_containment_smoke.gd"
 # A scheme test that is not a containment check stays, marked on its line.
 SCHEME_MARKER = "scheme test, not containment"
-_BARE_CHECK = re.compile(r'begins_with\("res://"\)')
+# Either quote style, optional padding, with or without the "//" — a literal
+# res:// prefix test. A prefix assembled at runtime is out of reach of a source
+# scan; the headless smoke is the behavioral pin for that.
+_BARE_CHECK = re.compile(r"""begins_with\(\s*(["'])res:(//)?\1\s*\)""")
 
 
 def _code_lines(src: str) -> str:
@@ -73,8 +76,24 @@ def test_helpers_delegate_and_coerce_avoids_the_cycle() -> None:
     assert "MCPPaths." in coerce
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        'if p.begins_with("res://"):',
+        "if p.begins_with('res://'):",
+        'if p.begins_with( "res://" ):',
+        'if p.begins_with("res:"):',
+        "if not p.begins_with('res:'):",
+    ],
+)
+def test_bare_check_pattern_catches_quote_and_spacing_variants(line: str) -> None:
+    """The scan is not fooled by single quotes, padding, or a scheme-only prefix."""
+    assert _BARE_CHECK.search(line)
+
+
 def test_no_bare_res_prefix_check_outside_helper() -> None:
-    """Every res:// containment check goes through the helper."""
+    """No literal res:// prefix test (quote/spacing variants included) stands in
+    for containment outside the helper, unless marked as a pure scheme test."""
     offenders: list[str] = []
     for gd in sorted(ADDON_DIR.rglob("*.gd")):
         if gd == PATHS_GD:
@@ -83,6 +102,7 @@ def test_no_bare_res_prefix_check_outside_helper() -> None:
             if _BARE_CHECK.search(line) and SCHEME_MARKER not in line:
                 offenders.append(f"{gd.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
     assert not offenders, (
-        'bare begins_with("res://") checks remain; use MCPHelpers.res_path_error '
+        'literal begins_with("res://") / begins_with("res:") prefix tests remain; '
+        "use MCPHelpers.res_path_error "
         f"(or mark a pure scheme test with '# {SCHEME_MARKER}'):\n" + "\n".join(offenders)
     )
