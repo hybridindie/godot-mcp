@@ -208,8 +208,12 @@ func _apply_action(action_name: String, value: Variant) -> void:
 ## containers but shares Resources, so each InputEvent is duplicated as well.
 func _copy_action(value: Dictionary) -> Dictionary:
 	var data: Dictionary = value.duplicate(true)
-	var events: Array = []
-	for ev: Variant in value.get("events", []):
-		events.append((ev as InputEvent).duplicate() if ev is InputEvent else ev)
-	data["events"] = events
+	if not data.has("events"):
+		return data  # keep the stored shape: never inject an empty events list
+	# Walk the already deep-duplicated list (so other entries are copies too) and
+	# duplicate each InputEvent, which duplicate(true) shares as a Resource.
+	var events: Array = data["events"]
+	for i in events.size():
+		if events[i] is InputEvent:
+			events[i] = (events[i] as InputEvent).duplicate()
 	return data

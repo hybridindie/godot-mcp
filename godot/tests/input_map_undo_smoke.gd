@@ -78,6 +78,16 @@ func _initialize() -> void:
 				keycode = int((restored_events[0] as InputEventKey).keycode)
 			_eq(failures, "alias.restored_keycode", keycode, int(KEY_SPACE))
 
+	# A setting with no `events` key keeps that shape through undo (#921 review):
+	# the copy must not inject an "events": [] the stored value never had.
+	_cleanup()
+	ProjectSettings.set_setting(KEY, {"deadzone": 0.4})
+	var bare := _call(router, "cmd_clear_input_action_events", {"action": ACTION, "confirm": true})
+	_eq(failures, "bare.clear.ok", bare.get("ok"), true)
+	_eq(failures, "bare.undo", _undo(), true)
+	var bare_data: Dictionary = ProjectSettings.get_setting(KEY, {})
+	_eq(failures, "bare.no_events_key", bare_data.has("events"), false)
+
 	var ur := _global_history()
 	if ur != null:
 		ur.clear_history()
