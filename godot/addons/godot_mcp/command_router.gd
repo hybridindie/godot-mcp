@@ -284,9 +284,12 @@ func handle(envelope: Dictionary) -> Dictionary:
 ##
 ## The marker carries the request id (`marker["id"]`): keep it and pass it to
 ## complete() — it is the public way to learn which id to answer. A second
-## defer() in the same dispatch is idempotent: it returns the live marker again.
+## defer() in the same dispatch is idempotent: it returns the marker again and
+## never registers the id twice — even after this dispatch's own complete()
+## answered it, when a fresh registration would arm a timer that later sends a
+## second (TIMEOUT) response for the same id.
 func defer() -> Dictionary:
-	if _deferred_this_call and _pending_deferred.has(_current_id):
+	if _deferred_this_call:
 		return {DEFERRED_KEY: true, "id": _current_id}
 	if _in_batch:
 		return _fail("VALIDATION_ERROR", "'%s' answers asynchronously and cannot run inside run_commands; call it on its own." % _current_sub_command)
