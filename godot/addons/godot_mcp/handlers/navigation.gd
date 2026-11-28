@@ -93,7 +93,7 @@ func _cmd_bake_navigation_mesh(params: Dictionary) -> Dictionary:
 	var found := _router._resolve(params.get("node_path", ""))
 	if not found["ok"]:
 		return found
-	return start_bake(found["node"], str(params.get("node_path")))
+	return start_bake(found["node"], str(params.get("node_path", "")))
 
 
 ## Start a threaded bake of `region` and answer the current request when it
@@ -239,18 +239,36 @@ func _on_request_answered(_command: String, response: Dictionary, _exec_ms: floa
 			_release_lock(key)
 
 
-# Drop locks whose request is gone and whose region is freed or idle (belt and
-# braces for a lock _on_request_answered could not clear).
+# Drop locks that can no longer guard a bake (belt and braces for a lock
+# _on_request_answered could not clear). A freed region is released at once,
+# even while its request is pending: it can never emit bake_finished, and its
+# instance id may be recycled by a live region this lock would then refuse with
+# a false EDITOR_BUSY until the TIMEOUT. Its request is answered now instead.
+# A live, idle region is released only once its request is gone.
 func _prune_stale() -> void:
 	for key: int in _baking.keys():
+		if not _baking.has(key):
+			continue  # released by a re-entrant answer below
 		var entry: Dictionary = _baking[key]
-		if not _router.has_pending(str(entry.get("id", ""))) and _is_stale(entry):
+		var id := str(entry.get("id", ""))
+		if _region_of(entry) == null:
+			_release_lock(key)
+			_router.complete(id, _router._fail(
+				"RESOURCE_NOT_FOUND",
+				"The navigation region was freed while its bake ran; nothing was baked. Re-select the region and retry.",
+				"node_path",
+			))
+		elif not _router.has_pending(id) and _is_stale(entry):
 			_release_lock(key)
 
 
 func _is_stale(entry: Dictionary) -> bool:
-	var region: Node = (entry.get("region") as WeakRef).get_ref() if entry.get("region") is WeakRef else null
+	var region := _region_of(entry)
 	return region == null or not bool(region.call("is_baking"))
+
+
+func _region_of(entry: Dictionary) -> Node:
+	return (entry.get("region") as WeakRef).get_ref() if entry.get("region") is WeakRef else null
 
 
 # Release a lock and its bake_finished connection: a connection left behind
@@ -258,7 +276,7 @@ func _is_stale(entry: Dictionary) -> bool:
 func _release_lock(key: int) -> void:
 	var entry: Dictionary = _baking[key]
 	_baking.erase(key)
-	var region: Node = (entry.get("region") as WeakRef).get_ref() if entry.get("region") is WeakRef else null
+	var region := _region_of(entry)
 	var on_finished: Callable = entry.get("callable", Callable())
 	if region != null and on_finished.is_valid() and region.is_connected("bake_finished", on_finished):
 		region.disconnect("bake_finished", on_finished)
@@ -285,7 +303,7 @@ func _cmd_get_navigation_region(params: Dictionary) -> Dictionary:
 	if not found["ok"]:
 		return found
 	var region: Node = found["node"]
-	var path := str(params.get("node_path"))
+	var path := str(params.get("node_path", ""))
 	if region is NavigationRegion2D:
 		var navpoly: NavigationPolygon = region.navigation_polygon
 		if navpoly == null:
@@ -343,6 +361,6 @@ func _cmd_set_navigation_layers(params: Dictionary) -> Dictionary:
 	ur.add_do_property(node, "navigation_layers", mask)
 	ur.add_undo_property(node, "navigation_layers", node.navigation_layers)
 	ur.commit_action()
-	return _router._ok(_router._helpers.with_persistence({"node_path": str(params.get("node_path")), "navigation_layers": mask}, _router._helpers.persistent_target(node)))
+	return _router._ok(_router._helpers.with_persistence({"node_path": str(params.get("node_path", "")), "navigation_layers": mask}, _router._helpers.persistent_target(node)))
 
 

@@ -12,8 +12,10 @@ extends SceneTree
 ## region's previous navigation mesh. Also: an empty 2D region answers
 ## synchronously with one response; a mid-bake property edit is not clobbered
 ## (baked:false, no undo step); a region sharing an in-flight mesh is refused;
-## a region freed mid-bake is answered by TIMEOUT and its lock cleared; a stale
-## lock does not refuse a later bake.
+## a region freed mid-bake is answered by TIMEOUT and its lock cleared; a freed
+## region's lock never refuses a live region that reuses its instance id (and
+## its pending request is answered then); a stale lock does not refuse a later
+## bake and its bake_finished connection is dropped with it.
 ##
 ## Headless -s has no edited scene and no EditorUndoRedoManager, so the smoke
 ## drives the handler's bake entry on a region it built (a test command in the
@@ -288,17 +290,57 @@ func _run() -> void:
 	_eq(failures, "freed: bake lock cleared", nav._baking.has(doomed_key), false)
 	router.deferred_timeout_sec = HEALTHY_TIMEOUT_SEC
 
+	# 9b. A region freed mid-bake while its request is still pending (the TIMEOUT
+	# is far off), and a live region now holds the freed one's instance id (an
+	# ObjectID can be recycled). The dead lock must not refuse the live region:
+	# it is released at once, and its request answered now instead of at TIMEOUT.
+	var ghost := _build_region()
+	ghost.name = "Ghost"
+	var ghost_key := ghost.get_instance_id()
+	router._handlers["cmd_test_bake_ghost"] = func(_params: Dictionary) -> Dictionary:
+		return nav.start_bake(ghost, "Ghost")
+	bridge._handle_text(JSON.stringify({"id": "f2", "command": "cmd_test_bake_ghost", "params": {}}))
+	_eq(failures, "recycled id: ghost request pending", router.has_pending("f2"), true)
+	ghost.free()
+	# Simulate the recycled id: move the dead lock under the live region's key.
+	nav._baking[region.get_instance_id()] = nav._baking[ghost_key]
+	nav._baking.erase(ghost_key)
+	bridge._handle_text(JSON.stringify({"id": "h1", "command": "cmd_test_bake", "params": {}}))
+	_eq(failures, "recycled id: the live region's bake starts (no EDITOR_BUSY)", _responses(peer, "h1").size(), 0)
+	_eq(failures, "recycled id: live request pending", router.has_pending("h1"), true)
+	var ghost_answers := _responses(peer, "f2")
+	_eq(failures, "recycled id: the freed region's request answered at once", ghost_answers.size(), 1)
+	if ghost_answers.size() == 1:
+		_eq(failures, "recycled id: RESOURCE_NOT_FOUND", str(ghost_answers[0].get("error", "")), "RESOURCE_NOT_FOUND")
+	_eq(failures, "recycled id: nothing pending for the freed region", router.has_pending("f2"), false)
+	frames = 0
+	while _responses(peer, "h1").is_empty() and frames < MAX_BAKE_FRAMES:
+		await process_frame
+		frames += 1
+	var live_answers := _responses(peer, "h1")
+	_eq(failures, "recycled id: the live bake answers once", live_answers.size(), 1)
+	if live_answers.size() == 1:
+		_eq(failures, "recycled id: the live bake succeeds", live_answers[0].get("ok", false), true)
+
 	# 10. A lock whose request is gone and whose region is idle is stale: a new
-	# bake proceeds instead of answering EDITOR_BUSY forever.
-	nav._baking[region.get_instance_id()] = {"id": "gone", "region": weakref(region), "resources": [], "callable": Callable()}
+	# bake proceeds instead of answering EDITOR_BUSY forever, and releasing the
+	# lock also drops its bake_finished connection — left attached, it would fire
+	# on this new bake and answer for the wrong request.
+	var stale_fired: Array[int] = [0]
+	var stale_cb := func() -> void:
+		stale_fired[0] += 1
+	region.bake_finished.connect(stale_cb, CONNECT_ONE_SHOT)
+	nav._baking[region.get_instance_id()] = {"id": "gone", "region": weakref(region), "resources": [], "callable": stale_cb}
 	bridge._handle_text(JSON.stringify({"id": "g1", "command": "cmd_test_bake", "params": {}}))
 	_eq(failures, "stale lock: the bake starts (no EDITOR_BUSY)", _responses(peer, "g1").size(), 0)
 	_eq(failures, "stale lock: request pending", router.has_pending("g1"), true)
+	_eq(failures, "stale lock: its bake_finished connection is dropped", region.bake_finished.is_connected(stale_cb), false)
 	frames = 0
 	while _responses(peer, "g1").is_empty() and frames < MAX_BAKE_FRAMES:
 		await process_frame
 		frames += 1
 	_eq(failures, "stale lock: the bake answers", _responses(peer, "g1").size(), 1)
+	_eq(failures, "stale lock: the released connection never fired", stale_fired[0], 0)
 
 	bridge.dispose()
 	bridge.free()
