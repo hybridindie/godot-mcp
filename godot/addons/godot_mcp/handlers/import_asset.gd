@@ -218,6 +218,7 @@ func _cmd_create_material_from_textures(params: Dictionary) -> Dictionary:
 		var channel_error := MCPHelpers.optional_res_path_error(value)
 		if channel_error != "":
 			return _router._fail("VALIDATION_ERROR", channel_error)
+
 	var material: StandardMaterial3D = StandardMaterial3D.new()
 	var channels_set: Array = []
 

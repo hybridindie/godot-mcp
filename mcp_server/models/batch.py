@@ -57,6 +57,9 @@ class CrossSceneSceneResult(BaseModel):
     scene: str
     modified: int = 0
     error: str = ""
+    # #909: the addon's containment guard says why a scene path was refused
+    # (traversal/backslash/drive/absolute); without this field pydantic drops it.
+    hint: str | None = None
 
 
 class CrossSceneResult(BaseModel):

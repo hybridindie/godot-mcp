@@ -16,6 +16,22 @@ from tests.fakes import FakeAddonConnection, connector_for
 pytestmark = pytest.mark.asyncio
 
 
+ESCAPE_HINT = "Path escapes the project root (res://). Got: 'res://../escape.tscn'"
+
+
+def _cross_scene_entry(scene: str) -> dict[str, object]:
+    # Mirrors batch.gd::_cross_scene_one: an escaping entry is refused per scene
+    # with the containment guard's reason in `hint` (#909).
+    if ".." in scene:
+        return {
+            "scene": scene,
+            "modified": 0,
+            "error": "not a res:// scene file",
+            "hint": ESCAPE_HINT,
+        }
+    return {"scene": scene, "modified": 1, "error": ""}
+
+
 def _responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
     p = cmd.params
     match cmd.command:
@@ -48,7 +64,7 @@ def _responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
             return ResponseEnvelope.success(
                 cmd.id,
                 {
-                    "results": [{"scene": s, "modified": 1, "error": ""} for s in p["scenes"]],
+                    "results": [_cross_scene_entry(s) for s in p["scenes"]],
                     "total_modified": len(p["scenes"]),
                     "scenes": len(p["scenes"]),
                     "dry_run": p.get("dry_run", False),
@@ -134,6 +150,27 @@ async def test_cross_scene_and_dependencies() -> None:
     assert cross.structured_content["total_modified"] == 2
     assert cross.structured_content["results"][0]["scene"] == "res://a.tscn"
     assert deps.structured_content["dependencies"][0]["path"] == "res://icon.png"
+
+
+async def test_cross_scene_escaping_entry_delivers_hint() -> None:
+    """The addon's per-scene containment hint reaches the client (#909 review)."""
+    server, _ = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "batch"})
+        cross = await client.call_tool(
+            "godot_batch_cross_scene_set_property",
+            {
+                "scenes": ["res://../escape.tscn", "res://a.tscn"],
+                "node_type": "Camera2D",
+                "property": "enabled",
+                "value": True,
+                "confirm": True,
+            },
+        )
+    escaped, contained = cross.structured_content["results"]
+    assert escaped["error"] == "not a res:// scene file"
+    assert escaped["hint"] == ESCAPE_HINT
+    assert contained["hint"] is None
 
 
 async def test_batch_set_dry_run_forwards_flag() -> None:

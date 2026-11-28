@@ -83,6 +83,11 @@ const COMMANDS := [
 	["cmd_get_import_status", "target_path", ".png", {}],
 	["cmd_create_material_from_textures", "path", ".tres", {}],
 	["cmd_create_material_from_textures", "albedo", ".png", {"path": "res://mcp_containment_mat.tres"}],
+	["cmd_create_material_from_textures", "normal", ".png", {"path": "res://mcp_containment_mat.tres"}],
+	["cmd_create_material_from_textures", "roughness", ".png", {"path": "res://mcp_containment_mat.tres"}],
+	["cmd_create_material_from_textures", "metallic", ".png", {"path": "res://mcp_containment_mat.tres"}],
+	["cmd_create_material_from_textures", "ao", ".png", {"path": "res://mcp_containment_mat.tres"}],
+	["cmd_create_material_from_textures", "emission", ".png", {"path": "res://mcp_containment_mat.tres"}],
 	["cmd_get_dependencies", "path", ".tscn", {}],
 	["cmd_create_mesh_library", "save_path", ".tres", {}],
 	["cmd_add_mesh_library_item", "library_path", ".tres", {"mesh_type": "BoxMesh"}],
@@ -132,6 +137,8 @@ func _initialize() -> void:
 	_test_helper(failures)
 	_test_handlers(router, failures)
 	_test_cross_scene(router, failures)
+	_test_compose_child(router, failures)
+	_test_move_required(router, failures)
 	_test_contained(router, failures)
 	_test_object_from_json(failures)
 	_cleanup(failures)
@@ -245,6 +252,53 @@ func _test_cross_scene(router: RefCounted, failures: Array[String]) -> void:
 			failures.append("cmd_cross_scene_set_property('%s'): expected a per-scene refusal, got %s" % [path, str(body)])
 		elif not str(first.get("hint", "")).contains("res://"):
 			failures.append("cmd_cross_scene_set_property('%s'): hint should name the res:// rule, got %s" % [path, str(first)])
+
+
+## cmd_compose_node validates each child's script_path in _build_node, separate
+## from the root-level check, so an escaping child path with a clean root must
+## still be refused before ResourceLoader sees it.
+func _test_compose_child(router: RefCounted, failures: Array[String]) -> void:
+	for pair: Array in _escaping_paths(".gd"):
+		var path: String = pair[0]
+		var probe: String = pair[1]
+		if probe != "":
+			_write(probe, PROBE_TEXT)
+		var body: Dictionary = router.call("handle", {
+			"id": "4", "command": "cmd_compose_node",
+			"params": {
+				"node_type": "Node", "name": "Probe",
+				"children": [{"node_type": "Node", "name": "C", "script_path": path}],
+			},
+		})
+		var label := "cmd_compose_node(children[0].script_path='%s')" % path
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("%s: expected VALIDATION_ERROR, got %s" % [label, str(body)])
+		elif not str(body.get("hint", "")).contains("res://"):
+			failures.append("%s: hint should name the res:// rule, got '%s'" % [label, str(body.get("hint", ""))])
+		if probe != "":
+			DirAccess.remove_absolute(probe)
+
+
+## cmd_move_resource_file names the parameter that failed in `required`, for
+## both the scheme check and the containment check.
+func _test_move_required(router: RefCounted, failures: Array[String]) -> void:
+	var good := "res://mcp_containment_missing.gd"
+	var cases := [
+		[{"path": good, "new_path": "/tmp/mcp_containment_out.gd"}, "new_path"],
+		[{"path": good, "new_path": "user://mcp_containment_out.gd"}, "new_path"],
+		[{"path": good, "new_path": "res://../mcp_containment_out.gd"}, "new_path"],
+		[{"path": "/tmp/mcp_containment_in.gd", "new_path": "res://mcp_containment_out.gd"}, "path"],
+		[{"path": "res://../mcp_containment_in.gd", "new_path": "res://mcp_containment_out.gd"}, "path"],
+	]
+	for c: Array in cases:
+		var params: Dictionary = c[0]
+		var want: String = c[1]
+		var body: Dictionary = router.call("handle", {"id": "5", "command": "cmd_move_resource_file", "params": params})
+		var label := "cmd_move_resource_file(%s)" % str(params)
+		if str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("%s: expected VALIDATION_ERROR, got %s" % [label, str(body)])
+		elif str(body.get("required", "")) != want:
+			failures.append("%s: required should be '%s', got %s" % [label, want, str(body)])
 
 
 ## Contained-but-missing paths pass validation and reach the existence check

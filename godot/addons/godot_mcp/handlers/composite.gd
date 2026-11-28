@@ -53,10 +53,8 @@ func _build_node(
 		if Coerce.values_equal(node.get(prop_name), coerced):
 			set_names.append(prop_name)
 			property_values[prop_name] = coerced
-	var path_error := MCPHelpers.optional_res_path_error(script_path)
-	if path_error != "":
-		node.free()
-		return _router._fail("VALIDATION_ERROR", path_error)
+	# script_path is already contained: _cmd_compose_node validates the root's
+	# and every child's before touching the editor (#909).
 	if not script_path.is_empty():
 		if not ResourceLoader.exists(script_path):
 			node.free()
@@ -78,9 +76,15 @@ func _maybe_save(params: Dictionary) -> bool:
 # -- handlers ----------------------------------------------------------------
 
 func _cmd_compose_node(params: Dictionary) -> Dictionary:
-	var path_error := MCPHelpers.optional_res_path_error(str(params.get("script_path", "")))
-	if path_error != "":
-		return _router._fail("VALIDATION_ERROR", path_error)
+	# #909: every script_path (root and children) is checked up front, before
+	# the editor is touched, so the refusal does not depend on an open scene.
+	var script_paths: Array[String] = [str(params.get("script_path", ""))]
+	for child in params.get("children", []):
+		script_paths.append(str(child.get("script_path", "")))
+	for script_path: String in script_paths:
+		var path_error := MCPHelpers.optional_res_path_error(script_path)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error)
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")
