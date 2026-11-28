@@ -110,7 +110,13 @@ def unseal_request_state(key: bytes, state: str | None) -> dict[str, Any] | None
     signature = payload.pop(_SIG_KEY, None)
     if not isinstance(signature, str) or not _SIG_RE.fullmatch(signature):
         return None
-    if not hmac.compare_digest(_sign(key, payload), signature):
+    try:
+        # Re-serializing the client-controlled payload can hit the encoder's
+        # recursion budget even though it parsed (#918).
+        expected = _sign(key, payload)
+    except (ValueError, RecursionError):
+        return None
+    if not hmac.compare_digest(expected, signature):
         return None
     return payload
 
@@ -172,7 +178,8 @@ class ApprovalMiddleware(Middleware):
     """
 
     # Cap the spent-nonce set so a flood of approvals cannot grow it without
-    # bound; expired entries are pruned on every accepted continuation.
+    # bound; expired entries are pruned first, and a still-full set denies the
+    # continuation rather than evicting a live nonce (which could be replayed).
     _MAX_USED = 10_000
 
     def __init__(
@@ -181,6 +188,7 @@ class ApprovalMiddleware(Middleware):
         *,
         ttl_seconds: float = _DEFAULT_TTL_SECONDS,
         clock: Callable[[], float] = time.time,
+        max_used: int = _MAX_USED,
     ) -> None:
         self._approval = approval
         # Per-process key: a restart invalidates in-flight approvals, which
@@ -188,6 +196,7 @@ class ApprovalMiddleware(Middleware):
         self._state_key = secrets.token_bytes(32)
         self._ttl = ttl_seconds
         self._clock = clock
+        self._max_used = max_used
         # nonce -> exp of each approval already spent (replay prevention).
         self._used: dict[str, float] = {}
 
@@ -288,8 +297,8 @@ class ApprovalMiddleware(Middleware):
         if approved and not self._state_matches(context, fctx, safety_class):
             raise PreconditionError(
                 f"'{context.message.name}' continuation does not match the approved "
-                "call (missing, tampered, expired, already used, or different "
-                "tool/params/safety class). Call the tool "
+                "call (missing, tampered, expired, already used, approval store full, or "
+                "different tool/params/safety class). Call the tool "
                 "again without input responses to request a fresh approval.",
                 required="human_approval",
                 error=ErrorCode.APPROVAL_DENIED,
@@ -322,9 +331,12 @@ class ApprovalMiddleware(Middleware):
             return False
         if payload.get("safety_class") != safety_class:
             return False
-        if not hmac.compare_digest(
-            canonical_args(params), canonical_args(context.message.arguments or {})
-        ):
+        try:
+            sealed_args = canonical_args(params)
+            called_args = canonical_args(context.message.arguments or {})
+        except (ValueError, RecursionError):
+            return False
+        if not hmac.compare_digest(sealed_args, called_args):
             return False
         exp = payload.get("exp")
         nonce = payload.get("nonce")
@@ -336,11 +348,12 @@ class ApprovalMiddleware(Middleware):
         now = self._clock()
         if exp < now or nonce in self._used:
             return False
-        self._used[nonce] = float(exp)
         self._prune(now)
-        while len(self._used) > self._MAX_USED:
-            # Drop the oldest-inserted entry; it expires soonest.
-            self._used.pop(next(iter(self._used)))
+        if len(self._used) >= self._max_used:
+            # Fail closed (#918): every spent nonce is still live, and evicting
+            # one would let its approval be replayed.
+            return False
+        self._used[nonce] = float(exp)
         return True
 
     def _prune(self, now: float) -> None:
