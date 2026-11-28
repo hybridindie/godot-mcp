@@ -266,11 +266,27 @@ async def test_state_that_parses_but_cannot_reserialize_is_a_structured_denial(
     import json.encoder
 
     monkeypatch.setattr(json.encoder, "c_make_encoder", None)
-    depth = 2_000
-    state = '{"params":' + "[" * depth + "]" * depth + ', "sig": "' + "0" * 64 + '"}'
-    parsed = json.loads(state)  # the parser accepts this depth ...
-    with pytest.raises(RecursionError):  # ... and the serializer rejects it
-        json.dumps(parsed, sort_keys=True, separators=(",", ":"), default=str)
+
+    def nested(depth: int) -> str:
+        return '{"params":' + "[" * depth + "]" * depth + ', "sig": "' + "0" * 64 + '"}'
+
+    def opens_the_gap(depth: int) -> bool:
+        try:
+            parsed = json.loads(nested(depth))  # the parser must accept it ...
+        except RecursionError:
+            return False
+        try:
+            json.dumps(parsed, sort_keys=True, separators=(",", ":"), default=str)
+        except RecursionError:
+            return True  # ... and the (pure-Python) serializer must reject it
+        return False
+
+    # The decoder's and the pure-Python encoder's budgets differ by interpreter
+    # version (3.11's decoder already refuses depth 2000), so find a depth that
+    # opens the gap on this interpreter rather than hard-coding one.
+    depth = next((d for d in range(100, 5_001, 100) if opens_the_gap(d)), None)
+    assert depth is not None, "no parse-but-not-serialize depth found on this interpreter"
+    state = nested(depth)
 
     middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
     context = _context(arguments=dict(_ARGS), request_state=state)
