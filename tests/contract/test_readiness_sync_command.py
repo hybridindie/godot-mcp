@@ -100,3 +100,44 @@ async def test_cancelled_send_leaves_nothing_pending() -> None:
         assert bridge.editor_status == "stale"  # nothing pending, no heartbeat
     finally:
         await bridge.close()
+
+
+class _BlockingSend(FakeAddonConnection):
+    """A connection whose send() blocks until released (flow control / write lock)."""
+
+    def __init__(self) -> None:
+        super().__init__(_responder)
+        self.release = asyncio.Event()
+        self.blocking = False
+
+    async def send(self, message: str) -> None:
+        if self.blocking and '"cmd_bake_navigation_mesh"' in message:
+            await self.release.wait()
+        await super().send(message)
+
+
+async def test_cancelled_during_send_leaves_nothing_pending() -> None:
+    """Cancellation while send() is suspended in conn.send must also clean up:
+    CancelledError is a BaseException, so an `except Exception` doesn't run."""
+    clock = [1_000.0]
+    conn = _BlockingSend()
+    bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn), clock=lambda: clock[0])
+    await bridge.connect()
+    await _heartbeat(conn, bridge, clock)
+    conn.blocking = True
+    slow = asyncio.create_task(
+        bridge.send("cmd_bake_navigation_mesh", {"node_path": "Nav"}, timeout=_TIMEOUT)
+    )
+    await asyncio.sleep(0.01)
+    try:
+        assert bridge._pending_started  # noqa: SLF001 — suspended inside conn.send
+        slow.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await slow
+        assert not bridge._pending  # noqa: SLF001
+        assert not bridge._pending_commands  # noqa: SLF001
+        assert not bridge._pending_started  # noqa: SLF001
+        assert not bridge._pending_deadline  # noqa: SLF001
+    finally:
+        conn.release.set()
+        await bridge.close()

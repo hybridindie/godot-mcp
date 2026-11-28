@@ -529,34 +529,35 @@ class Bridge:
         self._pending_deadline[msg_id] = self._pending_started[msg_id] + effective_timeout
 
         try:
-            await conn.send(envelope.model_dump_json())
-        except Exception:
-            # The transport dropped mid-send: don't leak the waiter or raise.
-            self._pending.pop(msg_id, None)
-            self._pending_commands.pop(msg_id, None)
-            self._pending_started.pop(msg_id, None)
-            self._pending_deadline.pop(msg_id, None)
-            if not future.done():
-                future.cancel()
-            # #635: fail the wider pending set only when THIS conn is still the
-            # active peer; a stale send (replaced mid-flight) must not fail the
-            # new peer's requests.
-            if self._conn is conn:
-                self._conn = None
-                self._fail_pending("BRIDGE_DISCONNECTED", "Editor connection lost.")
-            return ResponseEnvelope.failure(
-                msg_id, ErrorCode.BRIDGE_DISCONNECTED, "Lost connection to Godot while sending."
-            )
-        try:
+            try:
+                await conn.send(envelope.model_dump_json())
+            except Exception:
+                # The transport dropped mid-send: don't leak the waiter or raise.
+                if not future.done():
+                    future.cancel()
+                # #635: fail the wider pending set only when THIS conn is still the
+                # active peer; a stale send (replaced mid-flight) must not fail the
+                # new peer's requests.
+                if self._conn is conn:
+                    self._conn = None
+                    self._fail_pending("BRIDGE_DISCONNECTED", "Editor connection lost.")
+                return ResponseEnvelope.failure(
+                    msg_id, ErrorCode.BRIDGE_DISCONNECTED, "Lost connection to Godot while sending."
+                )
             response = await self._await_response(msg_id, future, timeout)
         finally:
-            # Also on cancellation (a client cancelling an in-flight call): a
-            # leaked entry would otherwise decide editor_status (#905).
-            self._pending.pop(msg_id, None)
-            self._pending_commands.pop(msg_id, None)
-            self._pending_started.pop(msg_id, None)
-            self._pending_deadline.pop(msg_id, None)
+            # Every exit, including a caller cancelled while suspended in
+            # conn.send or the await (CancelledError is a BaseException): a leaked
+            # entry would otherwise decide editor_status (#905).
+            self._forget_pending(msg_id)
         return self._flag_may_have_applied(command, response)
+
+    def _forget_pending(self, msg_id: str) -> None:
+        """Drop every trace of one request from the pending tables."""
+        self._pending.pop(msg_id, None)
+        self._pending_commands.pop(msg_id, None)
+        self._pending_started.pop(msg_id, None)
+        self._pending_deadline.pop(msg_id, None)
 
     def _flag_may_have_applied(self, command: str, response: ResponseEnvelope) -> ResponseEnvelope:
         """#644: a TIMEOUT on a mutating command may still apply — say so.
