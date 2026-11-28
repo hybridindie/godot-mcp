@@ -866,8 +866,8 @@ polygons (no source geometry parsed) is refused with a VALIDATION_ERROR naming t
 `polygon_count`/`vertex_count` for verification. The bake is task-enabled (`task=True`,
 #315) and its bridge command waits for the **long-operation timeout** instead of the 10 s
 default request timeout (#875): `120` seconds, overridable with
-`GODOT_MCP_LONG_REQUEST_TIMEOUT` (seconds; a missing, non-numeric or non-positive value
-falls back to `120`). The other task-enabled tools, `godot_runtime_run_and_capture` and
+`GODOT_MCP_LONG_REQUEST_TIMEOUT` (seconds; a missing, non-numeric, non-finite (`inf`, `1e999`) or
+non-positive value falls back to `120`). The other task-enabled tools, `godot_runtime_run_and_capture` and
 `godot_export_project`, do not wait on the bridge for their long phase: they run a
 headless Godot subprocess through the runner, bounded by their own `timeout_seconds`, and
 use the bridge only for short default-timeout lookups. `godot_navigation_set_layers`
