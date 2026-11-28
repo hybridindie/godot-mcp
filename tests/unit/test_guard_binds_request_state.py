@@ -217,3 +217,62 @@ async def test_deeply_nested_state_is_a_structured_denial() -> None:
     context = _context(arguments=dict(_ARGS), request_state="[" * depth + "]" * depth)
     with pytest.raises(ToolError, match=_MISMATCH):
         await _run(middleware, context)
+
+
+def _nonce(state: str) -> str:
+    nonce = json.loads(state)["nonce"]
+    assert isinstance(nonce, str)
+    return nonce
+
+
+async def test_spent_nonce_cap_denies_instead_of_evicting_a_live_nonce() -> None:
+    """#918: at the cap with every nonce live, deny the new continuation; never
+    drop a live nonce (that would let its approval be replayed once)."""
+    now = [1_000.0]
+    middleware = ApprovalMiddleware(
+        ApprovalGate(require_approval=True), clock=lambda: now[0], max_used=2
+    )
+    spent = [await _first_round_state(middleware, dict(_ARGS)) for _ in range(2)]
+    for state in spent:
+        assert await _run(middleware, _context(arguments=dict(_ARGS), request_state=state)) == [
+            True
+        ]
+
+    overflow = await _first_round_state(middleware, dict(_ARGS))
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, _context(arguments=dict(_ARGS), request_state=overflow))
+    assert set(middleware._used) == {_nonce(s) for s in spent}  # noqa: SLF001
+    # The oldest approval is still spent, so replaying it is still refused.
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, _context(arguments=dict(_ARGS), request_state=spent[0]))
+
+    # Once the spent approvals expire they are pruned first, freeing capacity.
+    now[0] += 121.0
+    fresh = await _first_round_state(middleware, dict(_ARGS))
+    assert await _run(middleware, _context(arguments=dict(_ARGS), request_state=fresh)) == [True]
+    assert set(middleware._used) == {_nonce(fresh)}  # noqa: SLF001
+
+
+async def test_state_that_parses_but_cannot_reserialize_is_a_structured_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#918: re-signing (json.dumps) the client payload must deny, not raise
+    RecursionError, when the state parses but nests past the serializer's budget.
+
+    CPython 3.13's C encoder and decoder share one budget, so the gap only
+    opens where the encoder is the pure-Python one (no ``_json`` speedups, or
+    other interpreters). Force that encoder so the gap is reproducible here.
+    """
+    import json.encoder
+
+    monkeypatch.setattr(json.encoder, "c_make_encoder", None)
+    depth = 2_000
+    state = '{"params":' + "[" * depth + "]" * depth + ', "sig": "' + "0" * 64 + '"}'
+    parsed = json.loads(state)  # the parser accepts this depth ...
+    with pytest.raises(RecursionError):  # ... and the serializer rejects it
+        json.dumps(parsed, sort_keys=True, separators=(",", ":"), default=str)
+
+    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    context = _context(arguments=dict(_ARGS), request_state=state)
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, context)
