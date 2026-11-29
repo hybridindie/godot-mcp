@@ -7,8 +7,9 @@ each other). Three properties keep concurrent runs from interfering:
 1. No e2e file hard-codes the bridge port — every listener/editor pair gets an
    ephemeral port from :func:`tests.integration._godot.e2e_bridge_url`, so a
    stale/orphaned editor from another job can never answer the wrong test.
-2. The e2e workflow serializes live-editor runs with a repo-wide ``concurrency``
-   mutex so two live-editor jobs never share the runner at the same time.
+2. The e2e workflow keeps at most one in-flight run per ref, and the
+   self-hosted runner label is a max-1 scale set, so live-editor jobs queue one
+   at a time across PRs instead of contending (issues #444, #899).
 3. The bridge-connect wait retries the *whole* editor-boot path with bounded
    backoff instead of one fixed-deadline poll loop that a cold, contended
    editor can miss.
@@ -55,10 +56,10 @@ def test_e2e_workflow_serializes_live_editor_runs() -> None:
         (_REPO_ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
     )
     concurrency = workflow["concurrency"]
-    # A repo-wide group (not per-ref): two different PRs' live-editor jobs are
-    # exactly the overlap #444 documents, so the group must span the repo.
-    assert concurrency["group"] == "e2e", concurrency
-    # Superseded pushes within one PR should still cancel in place.
+    # Per-ref (#899): a new push supersedes this PR's own older run, while the
+    # max-1 self-hosted label queues live-editor jobs across PRs. A repo-wide
+    # group here would cancel another PR's run, the #899 defect.
+    assert "github.ref" in concurrency["group"], concurrency
     assert concurrency["cancel-in-progress"] is True
 
 
