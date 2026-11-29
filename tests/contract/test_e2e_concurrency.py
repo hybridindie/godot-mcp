@@ -30,7 +30,7 @@ def _workflow() -> dict[str, Any]:
 def test_concurrency_group_is_per_ref() -> None:
     """A new PR's run must not cancel another PR's run (#899)."""
     concurrency = _workflow()["concurrency"]
-    assert "github.ref" in concurrency["group"], (
+    assert concurrency["group"] == "e2e-${{ github.ref }}", (
         "the e2e concurrency group must be per-ref, or one PR's run cancels another's"
     )
     assert concurrency["cancel-in-progress"] is True
@@ -47,7 +47,10 @@ def test_live_editor_jobs_stay_on_the_max_one_runner() -> None:
     }
     assert not wrong, f"live-editor jobs must run on {LIVE_EDITOR_LABEL}: {wrong}"
     infra = RUNNER_INFRA.read_text(encoding="utf-8")
-    assert "max 1" in infra, (
-        "infra/k8s-runner-godot.yml must keep documenting the max-1 scale set; "
+    # "max 1" is a comment, not a field: the real maxRunners lives in the brix
+    # repo (scale-sets/godot-mcp-godot.yaml), so this catches doc drift only — it
+    # does not enforce the cap itself.
+    assert "max 1" in infra and "scale-sets/godot-mcp-godot.yaml" in infra, (
+        "infra/k8s-runner-godot.yml must keep documenting the max-1 brix scale set; "
         "raising it reintroduces #444's contention"
     )
