@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
+import mcp_server.approval_middleware as approval_middleware
 from mcp_server.approval_middleware import APPROVE_KEY, ApprovalMiddleware, seal_request_state
 from mcp_server.safety import ApprovalGate
 
@@ -256,39 +257,22 @@ async def test_spent_nonce_cap_denies_instead_of_evicting_a_live_nonce() -> None
 async def test_state_that_parses_but_cannot_reserialize_is_a_structured_denial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#918: re-signing (json.dumps) the client payload must deny, not raise
-    RecursionError, when the state parses but nests past the serializer's budget.
+    """#918: re-signing the client payload must deny, not raise RecursionError,
+    when the state parses but its canonical form cannot be serialized.
 
-    CPython 3.13's C encoder and decoder share one budget, so the gap only
-    opens where the encoder is the pure-Python one (no ``_json`` speedups, or
-    other interpreters). Force that encoder so the gap is reproducible here.
+    A real payload cannot open that gap on every supported interpreter: CPython
+    3.11's C decoder and pure-Python encoder share one recursion budget, so the
+    decoder refuses a depth the encoder would also refuse. Inject the failure at
+    the serializer instead, so the test pins the guard rather than the
+    interpreter's depth behaviour.
     """
-    import json.encoder
-
-    monkeypatch.setattr(json.encoder, "c_make_encoder", None)
-
-    def nested(depth: int) -> str:
-        return '{"params":' + "[" * depth + "]" * depth + ', "sig": "' + "0" * 64 + '"}'
-
-    def opens_the_gap(depth: int) -> bool:
-        try:
-            parsed = json.loads(nested(depth))  # the parser must accept it ...
-        except RecursionError:
-            return False
-        try:
-            json.dumps(parsed, sort_keys=True, separators=(",", ":"), default=str)
-        except RecursionError:
-            return True  # ... and the (pure-Python) serializer must reject it
-        return False
-
-    # The decoder's and the pure-Python encoder's budgets differ by interpreter
-    # version (3.11's decoder already refuses depth 2000), so find a depth that
-    # opens the gap on this interpreter rather than hard-coding one.
-    depth = next((d for d in range(100, 5_001, 100) if opens_the_gap(d)), None)
-    assert depth is not None, "no parse-but-not-serialize depth found on this interpreter"
-    state = nested(depth)
-
     middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    state = _sealed(middleware, dict(_ARGS))
+
+    def cannot_reserialize(_payload: dict[str, Any]) -> bytes:
+        raise RecursionError("payload nests past the encoder's budget")
+
+    monkeypatch.setattr(approval_middleware, "_canonical", cannot_reserialize)
     context = _context(arguments=dict(_ARGS), request_state=state)
     with pytest.raises(ToolError, match=_MISMATCH):
         await _run(middleware, context)
