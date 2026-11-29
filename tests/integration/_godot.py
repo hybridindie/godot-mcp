@@ -17,7 +17,8 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Awaitable, Callable
+import warnings
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,41 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GODOT_PROJECT = REPO_ROOT / "godot"
+
+# The integration suite's own artifacts in the shared godot/ project (#931), in
+# one place: a suite that writes a new scratch file or project setting names it
+# here so a killed run's leftovers are healed. Enumerated from the suites'
+# own cleanup (``rg -n "tmp_e2e|register_autoload|GODOT_PROJECT /" tests/integration``).
+PROBE_AUTOLOAD = "GodotMcpProbe"
+
+# ``project.godot`` entries a test writes: ``(section, key, value)``. ``None``
+# matches any value; a string matches only that exact raw value, for a setting a
+# developer may also own (their ``config/description`` stays).
+TEST_OWNED_SETTINGS: tuple[tuple[str, str, str | None], ...] = (
+    ("autoload", PROBE_AUTOLOAD, None),  # the runtime e2e suites
+    ("autoload", "E2EAuto", None),  # test_resource_files_e2e
+    ("input", "mcp_e2e_input_action", None),  # test_input_map_e2e
+    ("godot_mcp_e2e", "custom_key", None),  # test_project_fs_e2e
+    ("application", "config/description", '"e2e test description"'),  # test_project_fs_e2e
+)
+
+# Scratch paths (globs relative to godot/), each with a trailing ``*`` so the
+# editor's ``.uid``/``.import`` sidecars go too. A directory match is emptied of
+# untracked files and removed if that leaves it empty; tracked files always stay.
+SCRATCH_GLOBS: tuple[str, ...] = (
+    "tmp_e2e_*",  # most suites: .tscn/.gd/.tres/.gdshader/.png/.txt, tmp_e2e_sub/
+    "tmp_rename_refusal_*",  # test_rename_refusal_e2e
+    "tmp_inspection_norm_*",  # test_inspection_e2e
+    "e2e_scratch*",  # test_mutation_e2e: e2e_scratch.tscn, e2e_scratch_dir/
+    "e2e_obj_prop*",  # test_mutation_e2e
+    "e2e_physics3d_scratch.tscn*",  # test_physics_e2e
+    "e2e_project_tools.gd*",  # test_project_tools_e2e
+    "session_a.tscn*",  # test_scene_session_e2e
+    "session_b.tscn*",
+    "__meta_roundtrip.tscn*",  # test_metadata_e2e
+    ".mcp/validators/e2e_validator.gd*",  # test_validate_project_e2e
+    "scenes/main.tscn/keep.gd*",  # test_project_scaffold_e2e's obstruction
+)
 
 # Common macOS install location; extend as needed for other platforms.
 _MAC_APP = Path("/Applications/Godot.app/Contents/MacOS/Godot")
@@ -307,3 +343,185 @@ async def serve_and_launch_editor(
         stop_editor(proc)
         raise AssertionError("the addon never connected to the bridge")
     return proc
+
+
+_SECTION = re.compile(r"^\[[^\]\"]+\]\s*$")
+_KEY_LINE = re.compile(r"^[A-Za-z0-9_][^\s=\"]*=")
+
+
+def _owned(section: str, line: str) -> bool:
+    key, _, value = line.partition("=")
+    return any(
+        section == s and key.strip() == k and (v is None or value.strip() == v)
+        for s, k, v in TEST_OWNED_SETTINGS
+    )
+
+
+def _strip_owned_settings(text: str) -> tuple[str, list[str]]:
+    """``text`` without :data:`TEST_OWNED_SETTINGS` entries; also what went.
+
+    Line-based on purpose: only the owned entries go (a multi-line value such as
+    an input action's ``{...}`` goes with its key), and a section they leave
+    empty goes with them, so every other byte of a developer's
+    ``project.godot`` (comments, ordering, line endings) survives.
+    """
+    chunks: list[tuple[str, list[str]]] = [("", [])]  # (header line, body lines)
+    for line in text.splitlines(keepends=True):
+        if _SECTION.match(line):
+            chunks.append((line, []))
+        else:
+            chunks[-1][1].append(line)
+
+    removed: list[str] = []
+    kept: list[tuple[str, list[str]]] = []
+    for header, body in chunks:
+        section = header.strip()[1:-1]
+        out: list[str] = []
+        dropping = False
+        for line in body:
+            if _KEY_LINE.match(line):
+                dropping = bool(section) and _owned(section, line)
+                if dropping:
+                    removed.append(f"project.godot [{section}] {line.partition('=')[0].strip()}")
+            elif not line.strip():
+                dropping = False
+            if not dropping:
+                out.append(line)
+        if header and len(out) != len(body) and not any(line.strip() for line in out):
+            continue  # the tests' entries were all it held: the section goes too
+        kept.append((header, out))
+    if not removed:
+        return text, []
+    if kept[-1][0] != chunks[-1][0]:
+        last = kept[-1][1]  # the last section went: drop the blank line that led into it
+        if last and not last[-1].strip():
+            last.pop()
+    return "".join(header + "".join(body) for header, body in kept), removed
+
+
+def _tracked(godot_dir: Path) -> set[Path]:
+    """Files under ``godot_dir`` that git tracks (a local read, no network).
+
+    Outside a git work tree nothing is tracked, so nothing can be lost to git.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(godot_dir), "ls-files", "-z"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if result.returncode != 0:
+        return set()
+    names = result.stdout.decode("utf-8", "replace").split("\0")
+    return {godot_dir / name for name in names if name}
+
+
+def _remove_scratch(godot_dir: Path) -> list[str]:
+    """Delete untracked :data:`SCRATCH_GLOBS` matches, tolerating concurrent removal."""
+    tracked = _tracked(godot_dir)
+    removed: list[str] = []
+    dirs: set[Path] = set()
+    for pattern in SCRATCH_GLOBS:
+        for match in sorted(godot_dir.glob(pattern)):
+            if match.is_dir():
+                dirs.add(match)
+                files = sorted(p for p in match.rglob("*") if not p.is_dir())
+            else:
+                files = [match]
+            for path in files:
+                if path in tracked:
+                    continue
+                # may vanish: an orphaned editor or a second session races this
+                path.unlink(missing_ok=True)
+                removed.append(path.relative_to(godot_dir).as_posix())
+                dirs.update(p for p in path.parents if godot_dir in p.parents)
+    for directory in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
+        try:
+            directory.rmdir()  # only when empty: a developer's files keep it
+        except OSError:
+            pass
+    return removed
+
+
+def heal_project(godot_dir: Path) -> list[str]:
+    """Remove the integration tests' leftovers from ``godot_dir``; return what went (#931).
+
+    A live-editor test restores ``project.godot`` in ``finally``, which a killed run
+    never reaches. This removes only the suites' own artifacts — the
+    :data:`TEST_OWNED_SETTINGS` entries and untracked :data:`SCRATCH_GLOBS` files —
+    never a developer's settings or files. Best-effort: a ``project.godot`` that is
+    not valid UTF-8 (torn by a kill mid-save) is left alone with a warning.
+    """
+    removed: list[str] = []
+    project = godot_dir / "project.godot"
+    try:
+        raw: bytes | None = project.read_bytes()
+    except FileNotFoundError:
+        raw = None
+    if raw is not None:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            warnings.warn(
+                f"{project.name} is not valid UTF-8 ({exc.reason} at byte {exc.start}); "
+                "left untouched: restore it from git before opening the editor",
+                UserWarning,
+                stacklevel=2,
+            )
+        else:
+            healed, stripped = _strip_owned_settings(text)
+            if stripped:
+                project.write_bytes(healed.encode("utf-8"))
+                removed.extend(stripped)
+    removed.extend(_remove_scratch(godot_dir))
+    return removed
+
+
+def _restore_project(project: Path, snapshot: bytes | None) -> None:
+    if snapshot is None:
+        project.unlink(missing_ok=True)  # created mid-session: not ours to keep
+        return
+    try:
+        current: bytes | None = project.read_bytes()
+    except FileNotFoundError:
+        current = None
+    if current != snapshot:
+        project.write_bytes(snapshot)
+
+
+def project_session(godot_dir: Path) -> Generator[list[str], None, None]:
+    """Heal ``godot_dir`` at start, then restore ``project.godot`` at end (#931).
+
+    The body of the integration suite's session fixture, kept here so its
+    teardown is unit-testable. Yields what the start-of-session heal removed; the
+    snapshot is taken after the heal, so it never holds a test's settings. At
+    teardown, scratch removal and the byte-for-byte restore run independently,
+    so one failing never skips the other. A teardown failure raises only when
+    the session ended cleanly; otherwise it is a warning, so it never shadows
+    the session's own error.
+    """
+    removed = heal_project(godot_dir)
+    project = godot_dir / "project.godot"
+    snapshot = project.read_bytes() if project.is_file() else None
+    ended_cleanly = False
+    try:
+        yield removed
+        ended_cleanly = True
+    finally:
+        errors: list[Exception] = []
+        steps: tuple[Callable[[], object], ...] = (
+            lambda: _remove_scratch(godot_dir),
+            lambda: _restore_project(project, snapshot),
+        )
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:  # each step is independent of the other
+                errors.append(exc)
+        if errors and ended_cleanly:
+            raise errors[0]
+        for error in errors:
+            warnings.warn(f"godot/ teardown failed: {error!r}", UserWarning, stacklevel=2)
