@@ -318,10 +318,10 @@ func describe_region(region: Node, path: String) -> Dictionary:
 				"vertex_count": 0,
 				"polygon_count": 0,
 			})
-		# NavigationPolygon has no get_vertex_count(); count the vertex array.
-		var polygon_vertices := 0
-		if navpoly.has_method("get_vertices"):
-			polygon_vertices = navpoly.get_vertices().size()
+		# NavigationPolygon has no get_vertex_count(); count the vertex array
+		# (get_vertices() is a stable NavigationPolygon API — same unguarded call
+		# as the bake path; a guard here would hide a wrong count as a silent 0).
+		var polygon_vertices := navpoly.get_vertices().size()
 		return _router._ok({
 			"node_path": path,
 			"has_polygon": true,
