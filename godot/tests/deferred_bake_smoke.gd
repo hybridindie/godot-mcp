@@ -15,7 +15,12 @@ extends SceneTree
 ## a region freed mid-bake is answered by TIMEOUT and its lock cleared; a freed
 ## region's lock never refuses a live region that reuses its instance id (and
 ## its pending request is answered then); a stale lock does not refuse a later
-## bake and its bake_finished connection is dropped with it.
+## bake and its bake_finished connection is dropped with it; a TIMEOUT answered
+## while the bake is still running keeps the landed bake's undo step; a stale
+## release waits for the queued frame so a late bake_finished gets its last
+## word; a refusing persistence probe and a disposed router surface
+## persisted:false with the right reason; dispose drops the handler's router
+## connection.
 ##
 ## Headless -s has no edited scene and no EditorUndoRedoManager, so the smoke
 ## drives the handler's bake entry on a region it built (a test command in the
@@ -342,7 +347,96 @@ func _run() -> void:
 	_eq(failures, "stale lock: the bake answers", _responses(peer, "g1").size(), 1)
 	_eq(failures, "stale lock: the released connection never fired", stale_fired[0], 0)
 
+	# 11. A TIMEOUT answered while the region is still genuinely baking, then the
+	# bake lands: the undo step must still be registered (the documented
+	# invariant), the landed mesh kept, the lock cleared, and one reply sent.
+	var timeout_original: NavigationMesh = region.navigation_mesh
+	var depth_before_timeout := ur.get_history_count()
+	bridge._handle_text(JSON.stringify({"id": "t1", "command": "cmd_test_bake", "params": {}}))
+	var timeout_target: NavigationMesh = region.navigation_mesh
+	var timeout_token := int((router._pending_deferred.get("t1", {}) as Dictionary).get("token", -1))
+	router._on_deferred_timeout("t1", timeout_token)
+	var timeout_answers := _responses(peer, "t1")
+	_eq(failures, "timeout-then-land: exactly one TIMEOUT reply", timeout_answers.size(), 1)
+	if timeout_answers.size() == 1:
+		_eq(failures, "timeout-then-land: TIMEOUT", str(timeout_answers[0].get("error", "")), "TIMEOUT")
+	_eq(failures, "timeout-then-land: the bake is still running", nav._baking.has(region.get_instance_id()), true)
+	frames = 0
+	while nav._baking.has(region.get_instance_id()) and frames < MAX_BAKE_FRAMES:
+		await process_frame
+		frames += 1
+	_eq(failures, "timeout-then-land: the lock clears when the bake lands", nav._baking.has(region.get_instance_id()), false)
+	_eq(failures, "timeout-then-land: the landed mesh is kept", region.navigation_mesh == timeout_target, true)
+	_eq(failures, "timeout-then-land: the undo step is kept", ur.get_history_count(), depth_before_timeout + 1)
+	router.handle({"id": "tu1", "command": "cmd_undo", "params": {"count": 1}})
+	_eq(failures, "timeout-then-land: undo restores the previous mesh", region.navigation_mesh == timeout_original, true)
+	_eq(failures, "timeout-then-land: still exactly one reply", _responses(peer, "t1").size(), 1)
+
+	# 12. A live-but-idle lock is released after the queued-frame flush, not inside
+	# the answer, so an engine-queued bake_finished gets its last word (#939).
+	nav._baking[region.get_instance_id()] = {
+		"id": "queued",
+		"region": weakref(region),
+		"resources": [],
+		"callable": Callable(),
+	}
+	nav._on_request_answered("cmd_test_bake", {"id": "queued"}, 0.0)
+	_eq(failures, "queued release: the lock survives the answer", nav._baking.has(region.get_instance_id()), true)
+	await process_frame
+	_eq(failures, "queued release: the lock is released after the flush", nav._baking.has(region.get_instance_id()), false)
+
+	# 13. The completion's persistence verdict comes from the probe, not a
+	# constant: a refusing probe surfaces persisted:false with its reason.
+	var refused := _build_region()
+	refused.name = "Refused"
+	router._handlers["cmd_test_bake_refused"] = func(_params: Dictionary) -> Dictionary:
+		return nav.start_bake(refused, "Refused")
+	nav.persistence_probe = func(_node: Node) -> Dictionary:
+		return {"ok": false, "reason": "node_not_owned", "hint": "probe refused"}
+	bridge._handle_text(JSON.stringify({"id": "p1", "command": "cmd_test_bake_refused", "params": {}}))
+	frames = 0
+	while _responses(peer, "p1").is_empty() and frames < MAX_BAKE_FRAMES:
+		await process_frame
+		frames += 1
+	var refused_answers := _responses(peer, "p1")
+	_eq(failures, "refusing probe: exactly one response", refused_answers.size(), 1)
+	if refused_answers.size() == 1:
+		var rr: Dictionary = refused_answers[0].get("result", {})
+		_eq(failures, "refusing probe: baked", refused_answers[0].get("ok", false), true)
+		_eq(failures, "refusing probe: persisted false", rr.get("persisted", true), false)
+		_eq(failures, "refusing probe: reason rides through", str(rr.get("reason", "")), "node_not_owned")
+		_eq(failures, "refusing probe: hint rides through", str(rr.get("hint", "")), "probe refused")
+	nav.persistence_probe = func(_node: Node) -> Dictionary:
+		return {"ok": true}
+
+	# 14. The plugin shuts down mid-bake (the router's helpers are gone): the bake
+	# still lands, its undo step is kept, and the reply carries a neutral verdict
+	# instead of a null-instance error (#939).
+	var orphan := _build_region()
+	orphan.name = "Orphan"
+	router._handlers["cmd_test_bake_orphan"] = func(_params: Dictionary) -> Dictionary:
+		return nav.start_bake(orphan, "Orphan")
+	bridge._handle_text(JSON.stringify({"id": "o1", "command": "cmd_test_bake_orphan", "params": {}}))
+	var orphan_target: NavigationMesh = orphan.navigation_mesh
+	var helpers := router._helpers
+	router._helpers = null
+	frames = 0
+	while _responses(peer, "o1").is_empty() and frames < MAX_BAKE_FRAMES:
+		await process_frame
+		frames += 1
+	var orphan_answers := _responses(peer, "o1")
+	_eq(failures, "disposed: exactly one response", orphan_answers.size(), 1)
+	if orphan_answers.size() == 1:
+		var oa: Dictionary = orphan_answers[0].get("result", {})
+		_eq(failures, "disposed: baked", orphan_answers[0].get("ok", false), true)
+		_eq(failures, "disposed: the landed mesh is kept", orphan.navigation_mesh == orphan_target, true)
+		_eq(failures, "disposed: persisted false", oa.get("persisted", true), false)
+		_eq(failures, "disposed: plugin_disposed", str(oa.get("reason", "")), "plugin_disposed")
+	router._helpers = helpers
+
 	bridge.dispose()
+	_eq(failures, "dispose: the navigation handler dropped its router connection",
+		router.deferred_completed.is_connected(Callable(nav, "_on_request_answered")), false)
 	bridge.free()
 	ur.free()
 	region.queue_free()

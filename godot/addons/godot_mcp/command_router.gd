@@ -174,6 +174,12 @@ func dispose() -> void:
 	_handlers.clear()
 	_debugger = null
 	_plugin = null
+	# Let each handler drop the router signal connections it holds: a connection
+	# keeps its RefCounted target alive, so the cycle dispose() exists to break
+	# would survive _instances.clear() (#939).
+	for handler in _instances:
+		if handler.has_method("teardown"):
+			handler.teardown()
 	_instances.clear()
 	_helpers = null
 	_guards = null
