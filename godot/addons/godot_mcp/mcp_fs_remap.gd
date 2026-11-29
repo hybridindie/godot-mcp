@@ -23,13 +23,17 @@ static func is_text_resource(path: String) -> bool:
 	return false
 
 
-## True when `path` escapes the res:// project root (path traversal) — the
-## GDScript mirror of the server-side posixpath containment check (#205/#217).
+## "" when `path` is a contained res:// path, else the containment helper's
+## specific hint (missing scheme, backslash, drive, absolute rest, traversal),
+## so a caller can forward it instead of writing its own (#205/#217/#909).
+static func res_root_error(path: String) -> String:
+	return MCPHelpers.res_path_error(path)
+
+
+## True when `path` escapes the res:// project root or lacks the scheme; the
+## bool form of res_root_error for callers that only branch on it.
 static func escapes_res_root(path: String) -> bool:
-	if not path.begins_with("res://"):
-		return true
-	var norm := path.substr(6).replace("\\", "/")
-	return norm == ".." or norm.begins_with("../") or norm.begins_with("/")
+	return res_root_error(path) != ""
 
 
 ## Project-wide walk collecting text files that reference `path` (path-form)

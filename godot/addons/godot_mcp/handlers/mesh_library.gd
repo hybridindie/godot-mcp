@@ -28,8 +28,9 @@ func _cmd_create_mesh_library(params: Dictionary) -> Dictionary:
 	var library := MeshLibrary.new()
 	var persistence := {"ok": true}  # a file-only library is already on disk
 	if not save_path.is_empty():
-		if not save_path.begins_with("res://"):
-			return _router._fail("VALIDATION_ERROR", "save_path must be a res:// path.")
+		var path_error := MCPHelpers.res_path_error(save_path)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error)
 		var saved := _save_mesh_library_file(library, save_path)
 		if not saved["ok"]:
 			return saved
@@ -60,11 +61,21 @@ func _cmd_create_mesh_library(params: Dictionary) -> Dictionary:
 
 
 func _cmd_add_mesh_library_item(params: Dictionary) -> Dictionary:
-	var resolved := _resolve_mesh_library(params)
+	# Each path is read once and that same value is guarded and handed to the
+	# resolver that loads or saves it, so the guard cannot drift from the sink.
+	var library_path := str(params.get("library_path", ""))
+	var mesh_path := str(params.get("mesh_path", ""))
+	var library_error := MCPHelpers.optional_res_path_error(library_path)
+	if library_error != "":
+		return _router._fail("VALIDATION_ERROR", library_error)
+	var mesh_error := MCPHelpers.optional_res_path_error(mesh_path)
+	if mesh_error != "":
+		return _router._fail("VALIDATION_ERROR", mesh_error)
+	var resolved := _resolve_mesh_library(params, library_path)
 	if not resolved["ok"]:
 		return resolved
 	var library: MeshLibrary = resolved["library"]
-	var mesh_res := _resolve_mesh(params)
+	var mesh_res := _resolve_mesh(params, mesh_path)
 	if not mesh_res["ok"]:
 		return mesh_res
 	var mesh: Mesh = mesh_res["mesh"]
@@ -97,17 +108,17 @@ func _cmd_add_mesh_library_item(params: Dictionary) -> Dictionary:
 	var persistence: Dictionary = _router._helpers.resource_persistence(resolved["node"], [library]) if resolved["backing"] == "node" else {"ok": true}
 	return _router._ok(_router._helpers.with_persistence({
 		"node_path": str(params.get("node_path", "")),
-		"library_path": str(params.get("library_path", "")),
+		"library_path": library_path,
 		"item_id": item_id,
 		"name": item_name,
 		"mesh_type": str(params.get("mesh_type", "")),
-		"mesh_path": str(params.get("mesh_path", "")),
+		"mesh_path": mesh_path,
 	}, persistence))
 
 
-func _resolve_mesh_library(params: Dictionary) -> Dictionary:
+## `library_path` is the caller's already-guarded value (see _cmd_add_mesh_library_item).
+func _resolve_mesh_library(params: Dictionary, library_path: String) -> Dictionary:
 	var node_path := str(params.get("node_path", ""))
-	var library_path := str(params.get("library_path", ""))
 	if not node_path.is_empty() and not library_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "Pass only one of 'node_path' or 'library_path', not both.")
 	if not node_path.is_empty():
@@ -131,9 +142,9 @@ func _resolve_mesh_library(params: Dictionary) -> Dictionary:
 	return _router._fail("VALIDATION_ERROR", "Provide a 'node_path' (GridMap) or a 'library_path' (.tres).")
 
 
-func _resolve_mesh(params: Dictionary) -> Dictionary:
+## `mesh_path` is the caller's already-guarded value (see _cmd_add_mesh_library_item).
+func _resolve_mesh(params: Dictionary, mesh_path: String) -> Dictionary:
 	var mesh_type := str(params.get("mesh_type", ""))
-	var mesh_path := str(params.get("mesh_path", ""))
 	if not mesh_type.is_empty() and not mesh_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "Pass only one of 'mesh_type' or 'mesh_path', not both.")
 	if not mesh_path.is_empty():

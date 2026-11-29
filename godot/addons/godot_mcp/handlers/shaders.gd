@@ -7,6 +7,9 @@ const Coerce := preload("../type_coerce.gd")
 ## Registered by the router on _init().  Each handler receives params dict and
 ## returns a response body (without id) via the router's _ok / _fail builders.
 
+## Extensions cmd_assign_shader_material accepts: a text shader or a saved VisualShader.
+const SHADER_EXTENSIONS := ["gdshader", "tres", "res"]
+
 var _router: MCPCommandRouter
 
 
@@ -26,7 +29,10 @@ func register(handlers: Dictionary) -> void:
 
 func _cmd_create_shader(params: Dictionary) -> Dictionary:
 	var path := str(params.get("shader_path", ""))
-	if not path.begins_with("res://") or not path.ends_with(".gdshader"):
+	var path_error := MCPHelpers.res_path_error(path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
+	if not path.ends_with(".gdshader"):
 		return _router._fail("VALIDATION_ERROR", "shader_path must be a res:// .gdshader file.")
 	var code := str(params.get("code", ""))
 	if code.is_empty():
@@ -64,6 +70,9 @@ func _cmd_create_shader(params: Dictionary) -> Dictionary:
 
 func _cmd_read_shader(params: Dictionary) -> Dictionary:
 	var path := str(params.get("shader_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	if not path.ends_with(".gdshader"):
 		return _router._fail("VALIDATION_ERROR", "shader_path must be a .gdshader file.")
 	if not FileAccess.file_exists(path):
@@ -73,6 +82,15 @@ func _cmd_read_shader(params: Dictionary) -> Dictionary:
 
 
 func _cmd_assign_shader_material(params: Dictionary) -> Dictionary:
+	var shader_path := str(params.get("shader_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(shader_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
+	# Like read/create_shader, refuse a non-shader path up front instead of letting
+	# it fall through to a RESOURCE_NOT_FOUND. A VisualShader saves as .tres/.res,
+	# and a uid:// reference carries no extension.
+	if not (shader_path.begins_with("uid://") or shader_path.get_extension() in SHADER_EXTENSIONS):
+		return _router._fail("VALIDATION_ERROR", "shader_path must be a .gdshader, or a .tres/.res VisualShader, file. Got: '%s'." % shader_path, "shader_path")
 	var found := _router._resolve(params.get("node_path", ""))
 	if not found["ok"]:
 		return found
@@ -80,7 +98,6 @@ func _cmd_assign_shader_material(params: Dictionary) -> Dictionary:
 	var prop := _material_property_for(node)
 	if prop.is_empty():
 		return _router._fail("VALIDATION_ERROR", "Node has no material slot (not a CanvasItem/GeometryInstance3D).")
-	var shader_path := str(params.get("shader_path", ""))
 	if not ResourceLoader.exists(shader_path):
 		return _router._fail("RESOURCE_NOT_FOUND", "No shader at '%s'." % shader_path)
 	var shader: Resource = ResourceLoader.load(shader_path)

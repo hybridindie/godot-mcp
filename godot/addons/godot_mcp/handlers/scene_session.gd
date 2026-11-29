@@ -30,6 +30,10 @@ func register(handlers: Dictionary) -> void:
 # -- handlers ----------------------------------------------------------------
 
 func _cmd_close_scene(params: Dictionary) -> Dictionary:
+	var scene_path := str(params.get("scene_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(scene_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
 	# Closes a scene tab, discarding unsaved changes (confirm is enforced
 	# server-side; honored defensively here). EditorInterface.close_scene() (4.5+)
 	# closes the currently active scene; to close a specific open scene by path
@@ -47,7 +51,6 @@ func _cmd_close_scene(params: Dictionary) -> Dictionary:
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")
-	var scene_path := str(params.get("scene_path", ""))
 	# Resolve the path of the scene we will actually close.
 	var target_path := scene_path
 	if target_path.is_empty():
@@ -78,6 +81,9 @@ func _cmd_close_scene(params: Dictionary) -> Dictionary:
 
 func _cmd_open_scene(params: Dictionary) -> Dictionary:
 	var scene_path := str(params.get("scene_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(scene_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
 	if scene_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "scene_path is required.")
 	if not FileAccess.file_exists(scene_path):
@@ -95,6 +101,9 @@ func _cmd_open_scene(params: Dictionary) -> Dictionary:
 
 func _cmd_reload_scene(params: Dictionary) -> Dictionary:
 	var scene_path := str(params.get("scene_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(scene_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
 	if scene_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "scene_path is required.")
 	# confirm is a server-side safety gate; we honor it defensively addon-side too.
@@ -155,6 +164,10 @@ func _cmd_select_nodes(params: Dictionary) -> Dictionary:
 
 
 func _cmd_instance_scene(params: Dictionary) -> Dictionary:
+	var scene_path := str(params.get("scene_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(scene_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")
@@ -167,7 +180,6 @@ func _cmd_instance_scene(params: Dictionary) -> Dictionary:
 	if parent == null:
 		return _router._fail("RESOURCE_NOT_FOUND", "No node at '%s'." % parent_path)
 
-	var scene_path := str(params.get("scene_path", ""))
 	if not FileAccess.file_exists(scene_path):
 		return _router._fail("RESOURCE_NOT_FOUND", "No scene at '%s'." % scene_path)
 	var packed: PackedScene = load(scene_path)
@@ -214,17 +226,20 @@ func _cmd_instance_scene(params: Dictionary) -> Dictionary:
 ## save_current saves the edited scene after the extract (prefab + tree on disk
 ## together). The persistence verdict keys on the subtree root (#477 family).
 func _cmd_extract_scene(params: Dictionary) -> Dictionary:
+	var scene_path := str(params.get("scene_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(scene_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")
 	var node_path := Inspect.normalize_node_path(str(params.get("node_path", "")))
-	var scene_path := str(params.get("scene_path", ""))
 	var replace := bool(params.get("replace_with_instance", false))
 	var save_current := bool(params.get("save_current", false))
 	var preview := bool(params.get("preview", false))
 	if node_path.is_empty() or scene_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "'node_path' and 'scene_path' are required.")
-	if not scene_path.begins_with("res://") or not scene_path.ends_with(".tscn"):
+	if not scene_path.ends_with(".tscn"):
 		return _router._fail("VALIDATION_ERROR", "'scene_path' must be a res:// path ending in .tscn.", "scene_path")
 	var node: Node = root.get_node_or_null(NodePath(node_path))
 	if node == null:
