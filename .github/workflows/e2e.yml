@@ -176,6 +176,7 @@ jobs:
             tests/contract/test_addon_handshake.py \
             tests/contract/test_deferred_response.py \
             tests/contract/test_deferred_bake.py \
+            tests/contract/test_navigation_region_2d.py \
             tests/contract/test_router_refactor.py \
             tests/contract/test_undo_threshold.py
 
@@ -294,6 +295,7 @@ jobs:
             tests/contract/test_addon_handshake.py \
             tests/contract/test_deferred_response.py \
             tests/contract/test_deferred_bake.py \
+            tests/contract/test_navigation_region_2d.py \
             tests/contract/test_router_refactor.py \
             tests/contract/test_undo_threshold.py
 

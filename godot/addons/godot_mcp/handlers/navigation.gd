@@ -302,8 +302,12 @@ func _cmd_get_navigation_region(params: Dictionary) -> Dictionary:
 	var found := _router._resolve(params.get("node_path", ""))
 	if not found["ok"]:
 		return found
-	var region: Node = found["node"]
-	var path := str(params.get("node_path", ""))
+	return describe_region(found["node"], str(params.get("node_path", "")))
+
+
+## The read half of cmd_get_navigation_region, on a resolved region. Public so
+## the headless smoke (no edited scene to resolve against) can drive it.
+func describe_region(region: Node, path: String) -> Dictionary:
 	if region is NavigationRegion2D:
 		var navpoly: NavigationPolygon = region.navigation_polygon
 		if navpoly == null:
@@ -314,11 +318,15 @@ func _cmd_get_navigation_region(params: Dictionary) -> Dictionary:
 				"vertex_count": 0,
 				"polygon_count": 0,
 			})
+		# NavigationPolygon has no get_vertex_count(); count the vertex array
+		# (get_vertices() is a stable NavigationPolygon API — same unguarded call
+		# as the bake path; a guard here would hide a wrong count as a silent 0).
+		var polygon_vertices := navpoly.get_vertices().size()
 		return _router._ok({
 			"node_path": path,
 			"has_polygon": true,
 			"outline_count": navpoly.get_outline_count(),
-			"vertex_count": navpoly.get_vertex_count(),
+			"vertex_count": polygon_vertices,
 			"polygon_count": navpoly.get_polygon_count(),
 		})
 	elif region is NavigationRegion3D:
