@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
+import mcp_server.approval_middleware as approval_middleware
 from mcp_server.approval_middleware import APPROVE_KEY, ApprovalMiddleware, seal_request_state
 from mcp_server.safety import ApprovalGate
 
@@ -215,5 +216,63 @@ async def test_deeply_nested_state_is_a_structured_denial() -> None:
     middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
     depth = 100_000
     context = _context(arguments=dict(_ARGS), request_state="[" * depth + "]" * depth)
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, context)
+
+
+def _nonce(state: str) -> str:
+    nonce = json.loads(state)["nonce"]
+    assert isinstance(nonce, str)
+    return nonce
+
+
+async def test_spent_nonce_cap_denies_instead_of_evicting_a_live_nonce() -> None:
+    """#918: at the cap with every nonce live, deny the new continuation; never
+    drop a live nonce (that would let its approval be replayed once)."""
+    now = [1_000.0]
+    middleware = ApprovalMiddleware(
+        ApprovalGate(require_approval=True), clock=lambda: now[0], max_used=2
+    )
+    spent = [await _first_round_state(middleware, dict(_ARGS)) for _ in range(2)]
+    for state in spent:
+        assert await _run(middleware, _context(arguments=dict(_ARGS), request_state=state)) == [
+            True
+        ]
+
+    overflow = await _first_round_state(middleware, dict(_ARGS))
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, _context(arguments=dict(_ARGS), request_state=overflow))
+    assert set(middleware._used) == {_nonce(s) for s in spent}  # noqa: SLF001
+    # The oldest approval is still spent, so replaying it is still refused.
+    with pytest.raises(ToolError, match=_MISMATCH):
+        await _run(middleware, _context(arguments=dict(_ARGS), request_state=spent[0]))
+
+    # Once the spent approvals expire they are pruned first, freeing capacity.
+    now[0] += 121.0
+    fresh = await _first_round_state(middleware, dict(_ARGS))
+    assert await _run(middleware, _context(arguments=dict(_ARGS), request_state=fresh)) == [True]
+    assert set(middleware._used) == {_nonce(fresh)}  # noqa: SLF001
+
+
+async def test_state_that_parses_but_cannot_reserialize_is_a_structured_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#918: re-signing the client payload must deny, not raise RecursionError,
+    when the state parses but its canonical form cannot be serialized.
+
+    A real payload cannot open that gap on every supported interpreter: CPython
+    3.11's C decoder and pure-Python encoder share one recursion budget, so the
+    decoder refuses a depth the encoder would also refuse. Inject the failure at
+    the serializer instead, so the test pins the guard rather than the
+    interpreter's depth behaviour.
+    """
+    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    state = _sealed(middleware, dict(_ARGS))
+
+    def cannot_reserialize(_payload: dict[str, Any]) -> bytes:
+        raise RecursionError("payload nests past the encoder's budget")
+
+    monkeypatch.setattr(approval_middleware, "_canonical", cannot_reserialize)
+    context = _context(arguments=dict(_ARGS), request_state=state)
     with pytest.raises(ToolError, match=_MISMATCH):
         await _run(middleware, context)
