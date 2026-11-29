@@ -71,11 +71,14 @@ def _strip_lines(lines: list[str]) -> list[str]:
             else:
                 out.append("")
             continue
-        if line.count('"""') % 2 == 1:
+        # Count delimiters on the stripped text: a """ inside a single-quoted
+        # string or a comment is not a block delimiter (#937).
+        stripped = _strip_code(line)
+        if stripped.count('"""') % 2 == 1:
             in_block = True
-            out.append(_strip_code(line.split('"""', 1)[0]))
+            out.append(stripped.split('"""', 1)[0])
             continue
-        out.append(_strip_code(line))
+        out.append(stripped)
     return out
 
 
@@ -139,6 +142,16 @@ def test_scanner_blanks_triple_quoted_blocks() -> None:
     lines = _strip_lines(['const SRC := """', "\tprint(message)", '"""', 'print("x")'])
     assert not _BARE_PRINT.search(lines[1]), 'a print inside a """ block is string text'
     assert _BARE_PRINT.search(lines[3]), "code after the block is scanned again"
+
+
+def test_scanner_ignores_a_triple_quote_inside_a_single_quoted_string() -> None:
+    lines = _strip_lines(['var q := \'"""\'', 'print("dbg")'])
+    assert _BARE_PRINT.search(lines[1]), 'a """ inside a string must not open a block'
+
+
+def test_scanner_ignores_a_triple_quote_inside_a_comment() -> None:
+    lines = _strip_lines(['# """', 'print("dbg")'])
+    assert _BARE_PRINT.search(lines[1]), 'a """ inside a comment must not open a block'
 
 
 def test_scanner_catches_a_cast_free_inline_vector2() -> None:
