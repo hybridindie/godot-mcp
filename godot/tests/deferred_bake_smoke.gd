@@ -360,6 +360,10 @@ func _run() -> void:
 	_eq(failures, "timeout-then-land: exactly one TIMEOUT reply", timeout_answers.size(), 1)
 	if timeout_answers.size() == 1:
 		_eq(failures, "timeout-then-land: TIMEOUT", str(timeout_answers[0].get("error", "")), "TIMEOUT")
+	# The one-shot connection is what lets the landed bake keep its undo step.
+	var timeout_cb: Callable = (nav._baking.get(region.get_instance_id(), {}) as Dictionary).get("callable", Callable())
+	_eq(failures, "timeout-then-land: the bake_finished connection survives the answer",
+		region.bake_finished.is_connected(timeout_cb), true)
 	_eq(failures, "timeout-then-land: the bake is still running", nav._baking.has(region.get_instance_id()), true)
 	frames = 0
 	while nav._baking.has(region.get_instance_id()) and frames < MAX_BAKE_FRAMES:

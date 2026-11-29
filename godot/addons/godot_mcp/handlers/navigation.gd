@@ -24,10 +24,10 @@ func _init(router: MCPCommandRouter) -> void:
 	_router.deferred_completed.connect(_on_request_answered)
 
 
-## Drop the router signal connection before the router is cleared: a connection
-## keeps this RefCounted alive, so the cycle dispose() exists to break would
-## survive _instances.clear() (#939).
-func teardown() -> void:
+## Drop the router signal connections this handler holds (the HANDLERS contract
+## in command_router.gd): a connection keeps this RefCounted alive, so the cycle
+## dispose() exists to break would survive _instances.clear() (#939).
+func drop_router_connections() -> void:
 	if _router != null and _router.deferred_completed.is_connected(_on_request_answered):
 		_router.deferred_completed.disconnect(_on_request_answered)
 

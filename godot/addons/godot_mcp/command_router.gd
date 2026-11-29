@@ -19,6 +19,9 @@ const Coerce := preload("./type_coerce.gd")
 ## The domain handler table (#522): adding a domain = one entry here, nothing
 ## else. Each script extends RefCounted, takes the router in _init, and exposes
 ## register(handlers) — the same contract every handler already satisfies.
+## A handler that connects to a router signal must also expose
+## drop_router_connections() and disconnect them there: dispose() calls it before
+## clearing _instances, or the connection keeps the router/handler cycle alive.
 ## Order is irrelevant (registration is name-keyed); entries are alphabetical
 ## by file for readability.
 const HANDLERS: Array = [
@@ -174,12 +177,12 @@ func dispose() -> void:
 	_handlers.clear()
 	_debugger = null
 	_plugin = null
-	# Let each handler drop the router signal connections it holds: a connection
-	# keeps its RefCounted target alive, so the cycle dispose() exists to break
-	# would survive _instances.clear() (#939).
+	# Let each handler drop the router signal connections it holds (see the
+	# HANDLERS contract): a connection keeps its RefCounted target alive, so the
+	# cycle dispose() exists to break would survive _instances.clear() (#939).
 	for handler in _instances:
-		if handler.has_method("teardown"):
-			handler.teardown()
+		if handler.has_method("drop_router_connections"):
+			handler.drop_router_connections()
 	_instances.clear()
 	_helpers = null
 	_guards = null
