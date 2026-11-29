@@ -79,12 +79,14 @@ on:
       - "uv.lock"
       - ".github/workflows/e2e.yml"
 
-# One in-flight live-editor run across the whole repo (issue #444): the single
-# self-hosted runner is shared, and two concurrent PRs' jobs contend for the
-# editor, `godot/.godot/`, and the bridge port — the documented flake source.
-# Superseded pushes within a ref still cancel in place.
+# One in-flight live-editor run per ref (issue #899): a new push to the same
+# PR supersedes its own older run, while another PR's run is left alone. The
+# ARC scale set behind `hybridindie-godot-mcp-godot` has max 1 runner
+# (infra/k8s-runner-godot.yml), so GitHub already queues live-editor jobs one
+# at a time across refs — they cannot contend for the editor, `godot/.godot/`,
+# or the bridge port (#444). Raising that max would reintroduce the contention.
 concurrency:
-  group: e2e
+  group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
