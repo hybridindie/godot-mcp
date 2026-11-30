@@ -639,7 +639,7 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 | `godot_project_get_setting` | `name` | `SettingValue { name, value, exists }` | `read_only` |
 | `godot_project_set_setting` | `name, value, confirm=False, dry_run=False` | `SetSettingResult { name, value, set, dry_run }` | `destructive` |
 | `godot_project_resolve_uid` | `value` (a `res://` path or `uid://…`) | `UidResolution { uid?, path? }` | `read_only` |
-| `godot_project_delete_resource_file` | `path, confirm=False, dry_run=False` | `DeleteResourceFileResult { path, deleted, had_uid, tab_closed, dry_run }` | `destructive` |
+| `godot_project_delete_resource_file` | `path, confirm=False, dry_run=False` | `DeleteResourceFileResult { path, deleted, had_uid, tab_closed, undoable, reversible_by, hint?, receipt, dry_run }` | `destructive` |
 | `godot_project_move_file` | `path, new_path, dry_run=False` | `MoveResourceFileResult { old_path, new_path, updated_refs: [MovedRef{file,count}], moved, undoable, hint?, dry_run }` | `mutating` |
 
 Hidden entries (`.godot`, `.git`, …) are skipped. `godot_project_search_files` matches `name_glob`

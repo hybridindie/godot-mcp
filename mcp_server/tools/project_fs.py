@@ -126,7 +126,10 @@ def register_project_fs(mcp: FastMCP, bridge: Bridge) -> None:
         DESTRUCTIVE: requires ``confirm=True`` to actually delete; ``dry_run=True``
         previews without confirming or deleting. ``res://`` containment is enforced (a
         traversal or non-``res://`` path is rejected). Undoable in the editor (the file
-        bytes are restored on undo). Errors RESOURCE_NOT_FOUND if no file is at ``path``.
+        bytes are restored on undo), except a file over the undo byte cap
+        (``GODOT_MCP_UNDO_MAX_BYTES``, default 16 MiB): it is deleted without holding its
+        bytes and the result reports ``undoable: false`` with a VCS hint. Errors
+        RESOURCE_NOT_FOUND if no file is at ``path``.
         """
         require_bridge_connected(bridge)
         params = {"path": path}
