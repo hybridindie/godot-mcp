@@ -1,0 +1,113 @@
+"""Pin the shipped skills' factual claims to the live server (#914).
+
+The skills tell agents which error codes exist, what a gated tool returns, which
+Godot versions CI validates and how the workflow prompts are named. Each claim
+here is checked against the code or a live in-process call, so drift fails the
+suite instead of misleading an agent.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+
+from mcp_server.bridge import Bridge
+from mcp_server.config import ServerConfig
+from mcp_server.models.envelope import ErrorCode
+from mcp_server.server import create_server
+from tests.fakes import FakeAddonConnection, connector_for, make_addon_responder
+
+SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
+SKILL_FILES = sorted(SKILLS_DIR.rglob("*.md"))
+GETTING_STARTED = SKILLS_DIR / "godot-getting-started" / "SKILL.md"
+PLAYTEST = SKILLS_DIR / "godot-playtest-and-debug" / "SKILL.md"
+
+# A backticked all-caps token shaped like an error code.
+_CODE_TOKEN = re.compile(r"`([A-Z][A-Z_]{3,})`")
+# Code-shaped constants that are not error codes: environment variables and
+# Godot engine enums.
+_NON_ERROR_PREFIXES = ("GODOT_MCP_", "PROCESS_MODE_", "TYPE_")
+
+
+def _skill_id(path: Path) -> str:
+    return str(path.relative_to(SKILLS_DIR))
+
+
+def _error_code_tokens(text: str) -> set[str]:
+    return {
+        token for token in _CODE_TOKEN.findall(text) if not token.startswith(_NON_ERROR_PREFIXES)
+    }
+
+
+def test_skill_files_found() -> None:
+    assert GETTING_STARTED in SKILL_FILES
+    assert PLAYTEST in SKILL_FILES
+
+
+@pytest.mark.parametrize("path", SKILL_FILES, ids=_skill_id)
+def test_named_error_codes_exist(path: Path) -> None:
+    known = {code.value for code in ErrorCode}
+    unknown = _error_code_tokens(path.read_text(encoding="utf-8")) - known
+    assert not unknown, f"{_skill_id(path)} names error codes not in ErrorCode: {unknown}"
+
+
+def test_getting_started_describes_gated_tool_recovery() -> None:
+    text = GETTING_STARTED.read_text(encoding="utf-8")
+    assert "unknown tool" not in text, "a gated tool returns PRECONDITION_FAILED, not unknown tool"
+    assert "next_call" in text
+    assert '`required: "toolset"`' in text
+
+
+def test_getting_started_names_recovery_codes() -> None:
+    codes = _error_code_tokens(GETTING_STARTED.read_text(encoding="utf-8"))
+    for code in (
+        "PRECONDITION_FAILED",
+        "UNDECLARED_PARAMETER",
+        "CONSENT_MISMATCH",
+        "EDITOR_BUSY",
+        "BRIDGE_DISCONNECTED",
+    ):
+        assert code in codes, f"getting-started does not name {code}"
+
+
+async def test_gated_tool_call_returns_toolset_precondition() -> None:
+    config = ServerConfig()
+    responder = make_addon_responder(godot_version="4.7.2-stable")
+    bridge = Bridge(config.bridge, connector=connector_for(FakeAddonConnection(responder)))
+    async with Client(create_server(config, bridge=bridge), mode="legacy") as client:
+        result = await client.call_tool(
+            "godot_scene_edit_create_node",
+            {"parent_path": ".", "node_type": "Node2D", "node_name": "X"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    payload = result.structured_content
+    assert payload is not None
+    assert payload["error"] == ErrorCode.PRECONDITION_FAILED
+    assert payload["required"] == "toolset"
+    assert payload["next_call"]["tool"] == "godot_enable_toolset"
+    assert payload["next_call"]["args"] == {"category": "scene_edit"}
+
+
+@pytest.mark.parametrize("path", SKILL_FILES, ids=_skill_id)
+def test_no_stale_versions_or_prompt_prefix(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert "4.8-beta2" not in text, "the beta lane is pinned to 4.8-beta3"
+    assert "/mcp__godot-mcp__" not in text, "the documented registration name is `godot`"
+
+
+def test_getting_started_names_current_beta_and_prompt_prefix() -> None:
+    text = GETTING_STARTED.read_text(encoding="utf-8")
+    assert "4.8-beta3" in text
+    assert "/mcp__godot__" in text
+    assert "/mcp__<" in text, "say the prefix is the name the server was registered under"
+    assert "Some toolsets require Godot 4.4+" not in text, "4.4 is the addon's floor"
+
+
+def test_playtest_uses_registered_prompt_prefix() -> None:
+    text = PLAYTEST.read_text(encoding="utf-8")
+    assert "/mcp__godot__" in text
+    assert "/mcp__<" in text, "say the prefix is the name the server was registered under"

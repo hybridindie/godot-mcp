@@ -19,11 +19,11 @@ godot_get_server_info()   # version, contract_version, toolsets, active scene, n
 - `godot_health_check()` returns `version` — if it isn't **2026.11.04b2**, this skill may be stale; rely on `godot_get_server_info()`'s live toolset/tool inventory over anything here.
 - `godot_get_server_info()` returns `contract_version` (tool-surface compatibility, currently 1) — a client is compatible when `min_compatible_contract <= yours <= contract_version`.
 - **Version drift & updates.** `godot_health_check()` / `godot_get_server_info()` report the connected addon's version and flag a server↔addon mismatch (`version_notice`) — if the two differ, both sides need the same release. If update checks are enabled (`GODOT_MCP_CHECK_UPDATES`), call `godot_check_for_updates()` to see whether a newer Godot Editor MCP release exists; a known update also shows up in `next_steps`.
-- If disconnected: open **your Godot project** with the addon enabled (addons are installed per-project; for a smoke test you can open the `godot/` folder of the Godot Editor MCP checkout). Requires Godot 4.4+ (the beta line is validated on 4.8-beta2; the stable line validates 4.7). Enable it in Project Settings → Plugins → godot_mcp, then check the status dock.
+- If disconnected: open **your Godot project** with the addon enabled (addons are installed per-project; for a smoke test you can open the `godot/` folder of the Godot Editor MCP checkout). Requires Godot 4.4+ (the beta line is validated on 4.8-beta3; the stable line validates 4.7). Enable it in Project Settings → Plugins → godot_mcp, then check the status dock.
 
 ## 2. Toolsets are gated — enable before you use
 
-Only `core` (always on) and `inspection` (read-only) are enabled by default — unless the server was started with `GODOT_MCP_DEFAULT_TOOLSETS` seeding more (check `godot_list_toolsets()` for the live state; it is authoritative). **Every toolset reported disabled is hidden until you enable it.** Calling such a tool returns `unknown tool` — there is no fallback. Some toolsets require Godot 4.4+ (`scene_edit`, `input_map`, `tilemap`, `scene_3d`); `godot_list_toolsets()` reports `min_godot` per toolset.
+Only `core` (always on) and `inspection` (read-only) are enabled by default — unless the server was started with `GODOT_MCP_DEFAULT_TOOLSETS` seeding more (check `godot_list_toolsets()` for the live state; it is authoritative). **Every toolset reported disabled is hidden until you enable it.** Calling such a tool returns `PRECONDITION_FAILED` with `required: "toolset"` and a `next_call` of `godot_enable_toolset` with the toolset's `category` — make that call, then retry. `godot_list_toolsets()` reports `min_godot` per toolset.
 
 ```
 godot_list_toolsets()                 # what exists / what's enabled / min Godot
@@ -54,7 +54,7 @@ Read results as ground truth, not decoration: every mutation carries a `receipt`
 
 ## 4. Use the built-in workflow prompts
 
-The server ships step-by-step recipes as MCP prompts (slash commands like `/mcp__godot-mcp__build_scene`): `toolset_discovery`, `build_scene`, `play_test`, `script_edit`, `debug_scene`, `troubleshoot`, `author_resource`, `export_build`, `batch_refactor`. Reach for them, or use the companion skills `godot-playtest-and-debug` and `godot-expert`.
+The server ships step-by-step recipes as MCP prompts (slash commands named `/mcp__<the name you registered the server under>__<prompt>`; registered as `godot`, as in `claude mcp add godot …`, that is `/mcp__godot__build_scene`): `toolset_discovery`, `build_scene`, `play_test`, `script_edit`, `debug_scene`, `troubleshoot`, `author_resource`, `export_build`, `batch_refactor`. Reach for them, or use the companion skills `godot-playtest-and-debug` and `godot-expert`.
 
 ## 5. Read context as resources (cheaper than tool round-trips)
 
@@ -97,20 +97,23 @@ save will drop it, and `reason` + `hint` name the fix (usually
 
 ## When something fails
 
-- `unknown tool` → the toolset isn't enabled (step 2), or you mixed up a server-side tool with an editor tool.
+**When a result carries `next_call`, make that call.** It names the tool, its args and the reason; it is the one-step recovery.
+
+- `PRECONDITION_FAILED` with `required: "toolset"` → the tool's toolset is disabled (step 2); `next_call` is the `godot_enable_toolset` call that exposes it.
+- `UNDECLARED_PARAMETER` → you passed an argument the tool does not declare (misspelled or unknown). The hint lists the accepted names; on a near miss, `next_call` is the corrected call.
+- `CONSENT_MISMATCH` → the destructive call needs a consent token, or the token does not match these exact args (or expired, or was reused). Call `godot_describe_tool(tool, args)` with the exact args and pass its `token` as `consent`.
+- `EDITOR_BUSY` (`required: "editor_ready"`) → the editor is importing, showing a modal, or running another mutation; the call was not sent. Wait, then retry.
+- `BRIDGE_DISCONNECTED` → the editor is not connected or stopped responding; step 1.
 - `PRECONDITION_FAILED` → read `required`:
   - `active_scene` — open a scene (`godot_scene_edit_open_scene` / `create_scene`).
   - `confirm` — add `confirm=True` (preview with `dry_run=True` first).
-  - `consent` — `godot_describe_tool(tool, args)`, then pass its `token` as `consent`.
   - `bridge_connected` — step 1.
-  - `editor_ready` — the editor is importing/modal/busy; wait, then retry.
   - `play_session` — call `godot_runtime_play_scene(scene_path=…)` first.
   - `runtime_probe` — register `MCPRuntimeProbe` as an autoload.
   - `game_not_breaked` — the game is frozen at a debugger break: `godot_debugger_continue_execution()`.
   - `godot_version` — the toolset needs a newer editor.
   - `godot_bin` — install Godot / set `GODOT_MCP_GODOT_BIN`.
   - `project_dir` — set `GODOT_MCP_PROJECT_DIR` or open the project.
-  - `toolset` — enable the tool's toolset.
   - `human_approval` — configure/approve the approval gate.
 - `VALIDATION_ERROR` on `godot_project_set_setting` → the hint names the likely intended key (e.g. typo'd `application/config/main_scene` → did-you-mean `application/run/main_scene`).
 - `TIMEOUT` on a mutating tool with `may_have_applied: true` → re-read state before retrying; do not double-apply.
