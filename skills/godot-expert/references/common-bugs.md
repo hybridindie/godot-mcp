@@ -162,8 +162,10 @@ script (e.g., `hud.gd`) still connects to the old signal name. The editor's
 in-memory copy was updated but the on-disk file wasn't (or vice versa).
 
 **Fix:**
-1. Update every script that connects to the signal — `godot_scripts_write` flushes
-   to disk immediately, so the caller fixes are on disk as soon as they're written
+1. Update every script that connects to the signal with `godot_scripts_patch` (or
+   `godot_scripts_write`), which flushes to disk and keeps the editor in sync. If you
+   edit a caller directly with a file tool, run `godot_scene_edit_rescan_filesystem()`
+   afterwards, then `godot_scripts_get_parse_errors()` on it
 2. Save any *scene* edits with `godot_scene_edit_save_scene()` (scene mutations
    live in memory until saved; script writes do not)
 3. Write a test that pins the signal contract:
