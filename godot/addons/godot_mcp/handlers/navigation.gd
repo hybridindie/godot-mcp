@@ -24,6 +24,14 @@ func _init(router: MCPCommandRouter) -> void:
 	_router.deferred_completed.connect(_on_request_answered)
 
 
+## Drop the router signal connections this handler holds (the HANDLERS contract
+## in command_router.gd): a connection keeps this RefCounted alive, so the cycle
+## dispose() exists to break would survive _instances.clear() (#939).
+func drop_router_connections() -> void:
+	if _router != null and _router.deferred_completed.is_connected(_on_request_answered):
+		_router.deferred_completed.disconnect(_on_request_answered)
+
+
 func register(handlers: Dictionary) -> void:
 	handlers["cmd_bake_navigation_mesh"] = _cmd_bake_navigation_mesh
 	handlers["cmd_get_navigation_region"] = _cmd_get_navigation_region
@@ -119,11 +127,7 @@ func start_bake(region: Node, node_path: String) -> Dictionary:
 	# second bake of the same resource too, but only with a push_error.
 	_prune_stale()
 	var key := region.get_instance_id()
-	# is_baking goes through call(): it is bound on both region classes from the
-	# 4.4 floor up (verified in 4.4-stable), but on an engine without it call()
-	# errors and returns null, and this guard degrades to MCP-started bakes only —
-	# a bake the user started from the viewport would not be refused here.
-	if _baking.has(key) or bool(region.call("is_baking")):
+	if _baking.has(key) or _is_baking(region):
 		return _router._fail(
 			"EDITOR_BUSY",
 			"A navigation bake is already running on '%s'; wait for its response, then retry." % node_path,
@@ -220,12 +224,12 @@ func _on_bake_finished(region: Node, id: String, node_path: String, prop: String
 	ur.add_undo_reference(original)
 	ur.commit_action(false)
 	# The bake assigns a fresh duplicate to the region, so it saves like any node property.
-	_router.complete(id, _router._ok(_router._helpers.with_persistence({
+	_router.complete(id, _router._ok(_with_persistence({
 		"node_path": node_path,
 		"baked": true,
 		"polygon_count": polygon_count,
 		"vertex_count": vertex_count,
-	}, _persistence(region))))
+	}, region)))
 
 
 # A request was answered (#906). If it was a bake that bake_finished did not
@@ -235,8 +239,28 @@ func _on_request_answered(_command: String, response: Dictionary, _exec_ms: floa
 	var id := str(response.get("id", ""))
 	for key: int in _baking.keys():
 		var entry: Dictionary = _baking[key]
-		if str(entry.get("id", "")) == id and _is_stale(entry):
+		if str(entry.get("id", "")) != id:
+			continue
+		if _region_of(entry) == null:
+			# A freed region can never emit bake_finished: release at once.
 			_release_lock(key)
+		elif _is_stale(entry):
+			# A live-but-idle region may still have a bake_finished queued by the
+			# engine's call_deferred (a frame whose TIMEOUT tick precedes that
+			# flush). Let the emission run first, or releasing here would drop
+			# the landed bake's undo step (#939).
+			_release_lock_if_stale.call_deferred(key, id)
+
+
+## The deferred half of the stale release above: re-checks the entry after the
+## engine's queued bake_finished has had its turn, so a landed bake keeps its
+## undo step and a recycled key is not touched.
+func _release_lock_if_stale(key: int, id: String) -> void:
+	if not _baking.has(key):
+		return
+	var entry: Dictionary = _baking[key]
+	if str(entry.get("id", "")) == id and _is_stale(entry):
+		_release_lock(key)
 
 
 # Drop locks that can no longer guard a bake (belt and braces for a lock
@@ -264,7 +288,18 @@ func _prune_stale() -> void:
 
 func _is_stale(entry: Dictionary) -> bool:
 	var region := _region_of(entry)
-	return region == null or not bool(region.call("is_baking"))
+	return region == null or not _is_baking(region)
+
+
+## The engine's own bake flag, as a static call. Both region classes bind
+## is_baking() from the 4.4 floor, so call()'s unguessable-string error path was
+## dead code (#939).
+func _is_baking(region: Node) -> bool:
+	if region is NavigationRegion2D:
+		return (region as NavigationRegion2D).is_baking()
+	if region is NavigationRegion3D:
+		return (region as NavigationRegion3D).is_baking()
+	return false
 
 
 func _region_of(entry: Dictionary) -> Node:
@@ -296,6 +331,19 @@ func _persistence(region: Node) -> Dictionary:
 		return persistence_probe.call(region)
 	return _router._helpers.persistent_target(region)
 
+
+## The completion verdict, or a neutral one when the plugin shut down mid-bake:
+## the bake still landed and its undo step is registered before this, but a
+## disposed router can no longer judge persistence (#939).
+func _with_persistence(result: Dictionary, region: Node) -> Dictionary:
+	if _router._helpers == null:
+		result["persisted"] = false
+		result["reason"] = "plugin_disposed"
+		result["hint"] = (
+			"The Godot MCP plugin shut down before the bake was judged; re-enable it and save the scene."
+		)
+		return result
+	return _router._helpers.with_persistence(result, _persistence(region))
 
 
 func _cmd_get_navigation_region(params: Dictionary) -> Dictionary:
