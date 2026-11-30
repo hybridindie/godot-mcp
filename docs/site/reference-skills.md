@@ -20,7 +20,7 @@ writing a prompt for each.
 
 ## Skills vs prompts — different jobs
 
-| | Prompts (`/mcp__godot-mcp__build_scene`) | Skills (`godot-getting-started`) |
+| | Prompts (`/mcp__godot__build_scene`) | Skills (`godot-getting-started`) |
 |---|---|---|
 | Who invokes | The user picks a slash command | The **agent** auto-loads on a matching task |
 | Shape | A step-numbered recipe naming tools in order | Prose knowledge + rules + a map |
