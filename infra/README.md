@@ -11,7 +11,7 @@ infra/
 ├── runner.Dockerfile       # CI runner image (Godot + uv)
 ├── runner-linux.Dockerfile # CI runner image (stock actions-runner + uv)
 ├── k8s-runner-godot.yml    # K8s deployment for Godot runner
-├── k8s-runner-linux.yml    # K8s deployment for Linux runner
+├── k8s-runner-linux.md     # Notes: the Linux pool lives in brix (shared uv cache)
 └── README.md               # This file
 ```
 

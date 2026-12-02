@@ -20,7 +20,7 @@ DOCKERFILES = {
     "godot": REPO_ROOT / "infra" / "runner.Dockerfile",
     "linux": REPO_ROOT / "infra" / "runner-linux.Dockerfile",
 }
-LINUX_MANIFEST = REPO_ROOT / "infra" / "k8s-runner-linux.yml"
+LINUX_MANIFEST = REPO_ROOT / "infra" / "k8s-runner-linux.md"
 
 
 def _pinned_uv() -> str:
@@ -60,7 +60,8 @@ def test_linux_image_uses_the_arc_runner_base() -> None:
     assert "summerwind/actions-runner" not in text
 
 
-def test_linux_manifest_documents_the_brix_scale_set_and_image() -> None:
+def test_linux_manifest_documents_the_brix_scale_set_and_shared_cache() -> None:
     text = LINUX_MANIFEST.read_text(encoding="utf-8")
-    assert "ghcr.io/hybridindie/godot-mcp-runner-linux:ubuntu-24.04" in text
+    assert "ghcr.io/hybridindie/godot-mcp-runner-linux:18922a6" in text
     assert "brix" in text, "the scale set itself lives in the brix repo"
+    assert "ci-uv-cache" in text, "the shared uv cache is owned by brix"
