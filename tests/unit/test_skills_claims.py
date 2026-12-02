@@ -82,6 +82,40 @@ def test_skills_index_stops_teaching_unknown_tool_recovery() -> None:
     )
 
 
+# -- Approval, readiness and gate order (Epic #889, story #917) --------------
+
+APPROVALS = SKILLS_DIR / "godot-getting-started" / "references" / "approvals-and-readiness.md"
+
+
+def test_approval_guidance_matches_the_middleware_ttl() -> None:
+    from mcp_server.approval_middleware import _DEFAULT_TTL_SECONDS
+
+    text = APPROVALS.read_text(encoding="utf-8")
+    ttl = f"{int(_DEFAULT_TTL_SECONDS)}s"
+    assert re.search(rf"(?<!\d){ttl}(?!\d)", text), (
+        f"the skill must state the code's approval TTL ({ttl})"
+    )
+    assert "bound to" in text, "an approval is bound to the exact call"
+    assert "single-use" in text, "an approval can be used once"
+    assert "APPROVAL_DENIED" in text, "a stale or replayed approval is APPROVAL_DENIED"
+
+
+def test_editor_busy_guidance_names_a_mutation_in_flight() -> None:
+    text = APPROVALS.read_text(encoding="utf-8")
+    assert "EDITOR_BUSY" in text
+    assert "running another **mutation**" in text, (
+        "EDITOR_BUSY means a mutation is in flight (or the editor is importing/modal)"
+    )
+    assert "never blocks a mutation" in text, "a pending read does not block a mutation"
+
+
+def test_gating_guidance_says_refused_before_approval() -> None:
+    text = APPROVALS.read_text(encoding="utf-8")
+    assert "before any approval" in text, (
+        "disabled/undeclared calls are refused before any approval prompt"
+    )
+
+
 def test_getting_started_names_recovery_codes() -> None:
     codes = _error_code_tokens(GETTING_STARTED.read_text(encoding="utf-8"))
     for code in (
