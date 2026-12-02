@@ -182,6 +182,9 @@ static func _in_skip_dir(path: String) -> bool:
 
 
 static func _is_tagged_tool(path: String, function_name: String) -> bool:
+	# A skip-dir path never enters the cache: refuse without re-reading it.
+	if _in_skip_dir(path):
+		return false
 	for tool: Dictionary in _cached_entry(path)["tools"]:
 		if str(tool.get("function", "")) == function_name:
 			return true

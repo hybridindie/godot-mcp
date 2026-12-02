@@ -13,7 +13,7 @@ extends SceneTree
 
 const ProjectTools := preload("res://addons/godot_mcp/project_tools.gd")
 
-const TMP_DIR := "res://mcp_project_tools_scan_tmp"
+const TMP_DIR := "res://tmp_e2e_project_tools_scan"
 const A_PATH := TMP_DIR + "/tool_a.gd"
 const B_PATH := TMP_DIR + "/tool_b.gd"
 const ADDON_PATH := "res://addons/godot_mcp/project_tools.gd"
@@ -103,20 +103,37 @@ func _check_run_refusals() -> void:
 	_expect_refused(untagged, "an untagged function")
 	_expect(OS.get_environment("MCP_SCAN_SMOKE_CALLED") != "1", "the untagged function was not called")
 
-	_expect_refused(ProjectTools.run(ADDON_PATH, "scan", {}), "a script under res://addons")
+	_expect_refused(
+		ProjectTools.run(ADDON_PATH, "scan", {}), "a script under res://addons", "not a project tool script"
+	)
 	_expect_refused(
 		ProjectTools.run("res://mcp_x/../addons/godot_mcp/project_tools.gd", "scan", {}),
-		"a dotted path into res://addons"
+		"a dotted path into res://addons",
+		"not a project tool script"
 	)
-	_expect_refused(ProjectTools.run("res://.godot/x.gd", "alpha", {}), "a script under res://.godot")
-	_expect_refused(ProjectTools.run("res://Addons/godot_mcp/project_tools.gd", "scan", {}), "res://Addons")
-	_expect_refused(ProjectTools.run("res://.hidden/x.gd", "alpha", {}), "a dot-prefixed folder")
+	_expect_refused(
+		ProjectTools.run("res://.godot/x.gd", "alpha", {}),
+		"a script under res://.godot",
+		"not a project tool script"
+	)
+	_expect_refused(
+		ProjectTools.run("res://Addons/godot_mcp/project_tools.gd", "scan", {}),
+		"res://Addons",
+		"not a project tool script"
+	)
+	_expect_refused(
+		ProjectTools.run("res://.hidden/x.gd", "alpha", {}),
+		"a dot-prefixed folder",
+		"not a project tool script"
+	)
 	_expect_refused(ProjectTools.run("res://../outside.gd", "alpha", {}), "a traversal path")
 
 
-func _expect_refused(outcome: Dictionary, what: String) -> void:
+func _expect_refused(outcome: Dictionary, what: String, hint_part := "") -> void:
 	_expect(
-		outcome.get("error", "") == "VALIDATION_ERROR" and str(outcome.get("hint", "")) != "",
+		outcome.get("error", "") == "VALIDATION_ERROR"
+		and str(outcome.get("hint", "")) != ""
+		and (hint_part.is_empty() or str(outcome.get("hint", "")).contains(hint_part)),
 		"%s is refused with VALIDATION_ERROR + hint: %s" % [what, outcome]
 	)
 
@@ -129,8 +146,12 @@ func _write(path: String, text: String) -> void:
 
 func _cleanup() -> void:
 	for path in [A_PATH, B_PATH]:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(TMP_DIR))
+		var err := DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+		if err != OK and err != ERR_FILE_NOT_FOUND:
+			push_warning("project_tools_scan_smoke: could not remove %s (%d)" % [path, err])
+	var dir_err := DirAccess.remove_absolute(ProjectSettings.globalize_path(TMP_DIR))
+	if dir_err != OK and dir_err != ERR_FILE_NOT_FOUND:
+		push_warning("project_tools_scan_smoke: could not remove %s (%d)" % [TMP_DIR, dir_err])
 
 
 func _expect(condition: bool, message: String) -> void:
