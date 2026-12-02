@@ -77,12 +77,18 @@ func _test_large_delete(failures: Array[String]) -> void:
 	# must not move the UndoRedo version. Headless -s has no editor undo manager.
 	if Engine.is_editor_hint():
 		_write_probe()
-		var version: int = EditorInterface.get_editor_undo_redo().get_version()
+		# The manager hands out the UndoRedo histories; get_version() is on the
+		# history, not the manager. It creates a history lazily on the first
+		# action, so a null before/after is part of the comparison.
+		var manager := EditorInterface.get_editor_undo_redo()
+		var before := manager.get_history_undo_redo(EditorUndoRedoManager.GLOBAL_HISTORY)
+		var version := before.get_version() if before != null else -1
 		var again: Dictionary = router.handle({
 			"id": "2", "command": "cmd_delete_resource_file", "params": {"path": PROBE},
 		})
 		_eq(failures, "large.no_undo.ok", again.get("ok"), true)
-		if EditorInterface.get_editor_undo_redo().get_version() != version:
+		var after := manager.get_history_undo_redo(EditorUndoRedoManager.GLOBAL_HISTORY)
+		if (after == null) != (before == null) or (after != null and after.get_version() != version):
 			failures.append("large.no_undo: the editor UndoRedo history changed on an over-cap delete")
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(PROBE))
 
