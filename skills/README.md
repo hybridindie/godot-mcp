@@ -52,7 +52,9 @@ cp -r godot-getting-started godot-playtest-and-debug godot-expert \
 
 Copy **all three** folders — `godot-getting-started/`, `godot-playtest-and-debug/`,
 and `godot-expert/` — and keep `godot-expert/references/` intact: its 12 guides load
-on demand. Then reload your skills.
+on demand. `godot-getting-started/references/` (the gated-toolset map and the
+result-field catalogue) loads the same way — keep it with the skill. Then reload
+your skills.
 
 ### Verify
 
