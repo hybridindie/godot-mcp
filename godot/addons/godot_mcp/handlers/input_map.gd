@@ -196,7 +196,10 @@ func _save_failed(action_name: String, err: Error) -> Dictionary:
 		"INTERNAL_ERROR",
 		(
 			"'%s' was applied in memory but project.godot could not be saved (error %d); "
-			+ "it will be lost on reload. Check that the project file is writable."
+			+ "it will be lost on reload. It is still live for this session, so a retried "
+			+ "add_input_action reports 'already exists' and a retried add_input_event "
+			+ "appends a duplicate. Fix the save failure (file permissions, disk space, "
+			+ "file in use), then undo, remove, or re-add."
 		) % [action_name, err],
 	)
 
@@ -236,6 +239,9 @@ func _apply_action(action_name: String, value: Variant) -> void:
 
 ## Persist and remember the error: the undo path cannot fail the original command,
 ## but the command handlers read it before replying success (#938).
+## Undo/redo executions also land here without a wrapping command, so a save
+## failure there stays a push_error (the router's cmd_undo/cmd_redo replies have
+## no per-handler error channel); the editor-initiated Ctrl+Z path is the same.
 func _save_settings() -> void:
 	_last_save_error = ProjectSettings.save()
 	if _last_save_error != OK:

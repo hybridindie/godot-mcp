@@ -79,6 +79,13 @@ def test_editor_contract_list_has_one_source() -> None:
     ]
     editor_runs = [run for run in runs if "uv run pytest -q -p no:cacheprovider" in run]
     assert len(editor_runs) == 2, "expected the two editor lanes"
+    # A job-level `env:` shadows the workflow-level value, so either lane could
+    # silently run a narrowed contract list while the top-level check stays green.
+    for job in workflow["jobs"].values():
+        assert "E2E_CONTRACTS" not in (job.get("env") or {}), (
+            "E2E_CONTRACTS must stay workflow-level; a job-level override "
+            "silently narrows the affected lane's contract coverage"
+        )
     for run in editor_runs:
         assert "$E2E_CONTRACTS" in run
         assert "tests/contract/test_input_map_undo.py" not in run, (
