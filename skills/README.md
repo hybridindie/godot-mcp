@@ -103,8 +103,8 @@ unconfirmed destructive edits.
 
 **Triggers on:** the start of any Godot task when the MCP tools are available:
 "create a script", "add a node", "edit the scene", "set a property", "attach a
-script". Also on "Godot Editor MCP tools aren't showing up" and "unknown tool from
-godot".
+script". Also on "Godot Editor MCP tools aren't showing up" and "PRECONDITION_FAILED
+from godot".
 
 **What it teaches:**
 - Checking the server version + bridge connection (`godot_health_check`, `godot_get_server_info`)
@@ -112,7 +112,7 @@ godot".
 - The safety convention (read-only / mutating with `dry_run` / destructive
   with `confirm`)
 - Using built-in workflow prompts (`/build_scene`, `/play_test`, `/author_resource`, `/export_build`, `/batch_refactor`, etc.)
-- Error recovery (`unknown tool`, `PRECONDITION_FAILED`, `BRIDGE_DISCONNECTED`)
+- Error recovery (`PRECONDITION_FAILED` + `next_call`, `BRIDGE_DISCONNECTED`)
 
 **When to use:** First thing in any session that involves Godot Editor MCP.
 

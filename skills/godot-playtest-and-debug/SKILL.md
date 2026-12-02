@@ -5,7 +5,7 @@ description: "Use to run a Godot game and check it — play a scene, read the li
 
 # godot: play-test and debug
 
-Drive a live game session and diagnose failures. Godot must be open with the addon enabled (see `godot-getting-started`). The server's `/mcp__godot-mcp__play_test`, `/mcp__godot-mcp__debug_scene`, and `/mcp__godot-mcp__troubleshoot` prompts cover the parameterized flows.
+Drive a live game session and diagnose failures. Godot must be open with the addon enabled (see `godot-getting-started`). The server's `play_test`, `debug_scene`, and `troubleshoot` prompts cover the parameterized flows; their slash commands are `/mcp__<the name you registered the server under>__<prompt>` (registered as `godot`: `/mcp__godot__play_test`, `/mcp__godot__debug_scene`, `/mcp__godot__troubleshoot`).
 
 **Two run modes — pick the right one:**
 
