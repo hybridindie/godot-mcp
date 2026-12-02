@@ -149,10 +149,24 @@ async def _prompt_names() -> set[str]:
 
 def test_getting_started_map_covers_every_toolset() -> None:
     """The quick-map names every gated toolset — a stale map teaches the agent
-    to hunt for tools that were renamed or added since the skill was written."""
-    body = _body("godot-getting-started")
+    to hunt for tools that were renamed or added since the skill was written.
+
+    The map lives in ``references/toolsets.md`` (loaded on demand, #916) so the
+    always-on SKILL.md pays less context per session."""
+    reference = SKILLS_DIR / "godot-getting-started" / "references" / "toolsets.md"
+    text = reference.read_text(encoding="utf-8")
     for toolset in sorted(asyncio.run(_toolsets())):
-        assert toolset in body, f"getting-started quick-map is missing the '{toolset}' toolset"
+        assert toolset in text, f"references/toolsets.md is missing the '{toolset}' toolset"
+
+
+def test_getting_started_stays_small() -> None:
+    """The always-on skill is at most 75 lines: catalogues belong in references."""
+    path = SKILLS_DIR / "godot-getting-started" / "SKILL.md"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) <= 75, (
+        f"getting-started/SKILL.md is {len(lines)} lines; move catalogues into "
+        "references/ (the budget is 75 lines)"
+    )
 
 
 def test_skill_prompt_lists_cover_registered_prompts() -> None:
