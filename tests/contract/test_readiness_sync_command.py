@@ -31,6 +31,14 @@ def _responder(command: Any) -> ResponseEnvelope | None:
     return make_addon_responder(godot_version="4.7.2-stable")(command)
 
 
+async def _never_sleep(_seconds: float) -> None:
+    """The response wait's real timer must never be a second clock: a runner
+    starved for the 10s timeout could clear the pending entry under the test
+    (#938). Awaiting forever keeps only the injected clock in play; the wait
+    cancels it in its finally."""
+    await asyncio.Event().wait()
+
+
 async def _heartbeat(conn: FakeAddonConnection, bridge: Bridge, clock: list[float]) -> None:
     await conn.push({"command": "cmd_editor_status", "params": {"status": "ready"}})
     for _ in range(100):
@@ -42,7 +50,12 @@ async def _heartbeat(conn: FakeAddonConnection, bridge: Bridge, clock: list[floa
 
 async def _bridge(clock: list[float]) -> tuple[Bridge, FakeAddonConnection]:
     conn = FakeAddonConnection(_responder)
-    bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn), clock=lambda: clock[0])
+    bridge = Bridge(
+        ServerConfig().bridge,
+        connector=connector_for(conn),
+        clock=lambda: clock[0],
+        sleep=_never_sleep,
+    )
     await bridge.connect()
     await _heartbeat(conn, bridge, clock)
     return bridge, conn
@@ -121,7 +134,12 @@ async def test_cancelled_during_send_leaves_nothing_pending() -> None:
     CancelledError is a BaseException, so an `except Exception` doesn't run."""
     clock = [1_000.0]
     conn = _BlockingSend()
-    bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn), clock=lambda: clock[0])
+    bridge = Bridge(
+        ServerConfig().bridge,
+        connector=connector_for(conn),
+        clock=lambda: clock[0],
+        sleep=_never_sleep,
+    )
     await bridge.connect()
     await _heartbeat(conn, bridge, clock)
     conn.blocking = True

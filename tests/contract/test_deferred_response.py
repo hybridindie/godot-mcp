@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_server.config import DEFAULT_LONG_REQUEST_TIMEOUT, LONG_REQUEST_TIMEOUT_ENV
+from mcp_server.config import DEFAULT_LONG_REQUEST_TIMEOUT
 from tests.integration._godot import GODOT_BIN, run_godot
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -67,7 +67,12 @@ def test_addon_timeout_is_just_under_the_server_long_timeout() -> None:
     addon_timeout = float(match.group(1))
     assert DEFAULT_LONG_REQUEST_TIMEOUT - 15.0 <= addon_timeout < DEFAULT_LONG_REQUEST_TIMEOUT
     # An operator who raises the server's long timeout raises the addon's too.
-    assert LONG_REQUEST_TIMEOUT_ENV in src
+    # Pin the resolver body (not just the env name somewhere in the file): it must
+    # read the env and clamp just under the server value (#938).
+    body = "\n".join(_func_body(src, "_resolve_deferred_timeout"))
+    assert "_LONG_REQUEST_TIMEOUT_ENV" in body, "_resolve_deferred_timeout must read the env"
+    assert "server_timeout - 5.0" in body, "the addon timeout must stay 5s under the server's"
+    assert "server_timeout * 0.9" in body, "and under 0.9x it, above the default"
 
 
 def test_bridge_sends_on_completion() -> None:

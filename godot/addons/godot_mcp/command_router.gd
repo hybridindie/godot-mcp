@@ -266,8 +266,16 @@ func handle(envelope: Dictionary) -> Dictionary:
 	_in_batch = false
 	_current_sub_command = ""
 	if is_deferred(body):
-		body["id"] = str(envelope.get("id", ""))
-		return body
+		var marker_id := str(envelope.get("id", ""))
+		if deferred_here or _pending_deferred.has(marker_id):
+			body["id"] = marker_id
+			return body
+		# A hand-built marker that never registered would be swallowed by the
+		# bridge, and the request would hang until the server's timeout (#938).
+		body = _fail(
+			"INTERNAL_ERROR",
+			"'%s' returned a deferred marker it never registered; the request would hang. Call defer() and return its result." % str(envelope.get("command", "")),
+		)
 	if deferred_here:
 		var id := str(envelope.get("id", ""))
 		if not _pending_deferred.has(id):
@@ -319,6 +327,9 @@ func defer() -> Dictionary:
 		"start_usec": _current_start_usec,
 		"token": _deferred_token,
 		"timer": timer,
+		# The budget this deadline was armed with: the hint must name it even if
+		# deferred_timeout_sec changes before the timer fires (#938).
+		"timeout": deferred_timeout_sec,
 	}
 	_deferred_this_call = true
 	return {DEFERRED_KEY: true, "id": _current_id}
@@ -385,10 +396,11 @@ func fail_pending_deferred(code: String, hint: String) -> void:
 func _on_deferred_timeout(id: String, token: int) -> void:
 	if not _pending_deferred.has(id):
 		return
-	if int((_pending_deferred[id] as Dictionary).get("token", -1)) != token:
+	var entry: Dictionary = _pending_deferred[id]
+	if int(entry.get("token", -1)) != token:
 		return
-	complete(id, _fail("TIMEOUT", "'%s' did not finish within %.0fs in the addon; it may still be running in the editor. Check the editor, then retry." % [
-		str((_pending_deferred[id] as Dictionary).get("command", "")), deferred_timeout_sec,
+	complete(id, _fail("TIMEOUT", "'%s' did not finish within %.1fs in the addon; it may still be running in the editor. Check the editor, then retry." % [
+		str(entry.get("command", "")), float(entry.get("timeout", deferred_timeout_sec)),
 	]))
 
 

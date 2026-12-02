@@ -39,14 +39,30 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var failures: Array[String] = []
+	# Engine.max_fps is load-bearing for the wall-clock waits and --quit-after's
+	# frame budget; if headless ignored it, the run would be thousands of uncapped
+	# frames. Fail loudly instead of dying mid-test with no diagnosis.
+	var pace_start := Time.get_ticks_usec()
+	for i in 10:
+		await process_frame
+	var avg_frame_ms := (Time.get_ticks_usec() - pace_start) / 10_000.0
+	if avg_frame_ms < 4.0:
+		failures.append(
+			"frame pacing: average %.1fms over 10 frames; the 120 fps cap is not honored, so the wall-clock waits and frame budget are invalid" % avg_frame_ms
+		)
 	var router: MCPCommandRouter = Router.new()
 	router.deferred_timeout_sec = COMPLETING_TIMEOUT_SEC
 	# Test handlers: one defers and is completed later by the test; one defers
 	# and then answers immediately anyway (must not leak a later TIMEOUT).
 	router._handlers["cmd_test_deferred"] = func(_params: Dictionary) -> Dictionary:
 		return router.defer()
+	# Defers and then answers immediately anyway (must not leak a later TIMEOUT).
+	# Capture the armed timer inside the dispatch, while the entry still exists.
+	var answer_timer: Array = [null]
 	router._handlers["cmd_test_defer_then_answer"] = func(_params: Dictionary) -> Dictionary:
-		router.defer()
+		var m: Dictionary = router.defer()
+		var entry: Dictionary = router._pending_deferred.get(str(m.get("id", "")), {})
+		answer_timer[0] = entry.get("timer", null)
 		return router._ok({"answered": "now"})
 	# Defers, completes synchronously, then returns a body too: one response only.
 	router._handlers["cmd_test_complete_then_return"] = func(_params: Dictionary) -> Dictionary:
@@ -204,10 +220,35 @@ func _run() -> void:
 	peer.sent.clear()
 	completions.clear()
 
-	# 2. Deferred then answered at once: one immediate reply, no later TIMEOUT.
+	# 1f. A hand-built marker that never registered would be swallowed by the
+	# bridge and hang until the server's timeout: refuse it at dispatch (#938).
+	router._handlers["cmd_test_bogus_marker"] = func(_params: Dictionary) -> Dictionary:
+		return {Router.DEFERRED_KEY: true, "id": "bogus"}
+	bridge._handle_text(JSON.stringify({"id": "bm1", "command": "cmd_test_bogus_marker", "params": {}}))
+	_eq(failures, "bogus marker: one reply instead of a swallowed marker", peer.sent.size(), 1)
+	if peer.sent.size() == 1:
+		var bm := _parse(peer.sent[0])
+		_eq(failures, "bogus marker: INTERNAL_ERROR", str(bm.get("error", "")), "INTERNAL_ERROR")
+		_eq(failures, "bogus marker: answers the request id", str(bm.get("id", "")), "bm1")
+		_eq(failures, "bogus marker: not a deferred body", bm.has(Router.DEFERRED_KEY), false)
+	_eq(failures, "bogus marker: nothing pending", router.has_pending("bm1"), false)
+	peer.sent.clear()
+	completions.clear()
+
+	# 2. Deferred then answered at once: one immediate reply, and the armed
+	# timer is retired (a leaked timer would send a TIMEOUT after the smoke ends).
 	bridge._handle_text(JSON.stringify({"id": "a1", "command": "cmd_test_defer_then_answer", "params": {}}))
 	_eq(failures, "defer-then-answer: one immediate reply", peer.sent.size(), 1)
 	_eq(failures, "defer-then-answer: nothing pending", router.has_pending("a1"), false)
+	if answer_timer[0] == null:
+		failures.append("defer-then-answer: handler never saw the armed timer")
+	else:
+		_eq(
+			failures,
+			"defer-then-answer: its timeout timer is retired",
+			(answer_timer[0] as SceneTreeTimer).timeout.get_connections().size(),
+			0,
+		)
 
 	peer.sent.clear()
 	completions.clear()
@@ -235,26 +276,27 @@ func _run() -> void:
 	peer.sent.clear()
 	completions.clear()
 
-	# 3b. Id reuse with distinct deadlines: request 1's (stale) timer is due at
-	# 1.0x, the reused request's (live) timer at 1.6x. A checkpoint between the
-	# two catches a stale timer that fails the live request early; only after
-	# 1.6x does exactly one TIMEOUT arrive, for the live request.
+	# 3b. Id reuse: request 1's timer is retired by complete(), so a reused id arms
+	# a fresh timer. Pin the order synchronously (capture both timers and the stale
+	# one's connections) and keep one wall-clock check for the single TIMEOUT.
 	router.deferred_timeout_sec = REUSE_TIMEOUT_SEC
 	bridge._handle_text(JSON.stringify({"id": "r1", "command": "cmd_test_deferred", "params": {}}))
-	await _wait(REUSE_TIMEOUT_SEC * 0.6)
+	var stale_timer: SceneTreeTimer = (router._pending_deferred.get("r1", {}) as Dictionary).get("timer", null)
+	_eq(failures, "id reuse: the first request armed a timer", stale_timer != null, true)
 	router.complete("r1", router._ok({"first": true}))
+	if stale_timer != null:
+		_eq(failures, "id reuse: complete() retires the stale timer", stale_timer.timeout.get_connections().size(), 0)
 	bridge._handle_text(JSON.stringify({"id": "r1", "command": "cmd_test_deferred", "params": {}}))
-	await _wait(REUSE_TIMEOUT_SEC * 0.7)  # now ~1.3x: stale deadline passed, live not yet
+	var live_timer: SceneTreeTimer = (router._pending_deferred.get("r1", {}) as Dictionary).get("timer", null)
+	_eq(failures, "id reuse: the reused id arms a fresh timer", live_timer != null and live_timer != stale_timer, true)
+	_eq(failures, "id reuse: the live request is pending", router.has_pending("r1"), true)
+	_eq(failures, "id reuse: only the first completion sent so far", peer.sent.size(), 1)
 	var early := completions.filter(func(c: Dictionary) -> bool: return c["error"] == "TIMEOUT")
-	_eq(failures, "id reuse: no TIMEOUT between the stale and live deadlines", early.size(), 0)
-	_eq(failures, "id reuse: the live request is still pending at the checkpoint", router.has_pending("r1"), true)
-	_eq(failures, "id reuse: only the first completion sent by the checkpoint", peer.sent.size(), 1)
-	await _wait(REUSE_TIMEOUT_SEC * 0.8)  # now ~2.1x: past the live deadline
+	_eq(failures, "id reuse: no TIMEOUT before the live deadline", early.size(), 0)
+	await _wait(REUSE_TIMEOUT_SEC * 1.7)  # past the live deadline
 	var r1_timeouts := completions.filter(func(c: Dictionary) -> bool: return c["error"] == "TIMEOUT")
 	_eq(failures, "id reuse: exactly one TIMEOUT", r1_timeouts.size(), 1)
 	_eq(failures, "id reuse: two responses in all (complete + TIMEOUT)", peer.sent.size(), 2)
-	await _wait(REUSE_TIMEOUT_SEC * 0.5)
-	_eq(failures, "id reuse: still two responses later", peer.sent.size(), 2)
 	peer.sent.clear()
 	completions.clear()
 	router.deferred_timeout_sec = TEST_TIMEOUT_SEC
@@ -275,6 +317,21 @@ func _run() -> void:
 	_eq(failures, "timeout: still one response for t1", peer.sent.size(), 1)
 	var timeouts := completions.filter(func(c: Dictionary) -> bool: return c["error"] == "TIMEOUT")
 	_eq(failures, "timeout: one TIMEOUT command_completed", timeouts.size(), 1)
+	peer.sent.clear()
+	completions.clear()
+
+	# 4a. The hint names the budget the deadline was armed with, not the live var
+	# (the smoke changes deferred_timeout_sec between cases).
+	router.deferred_timeout_sec = TEST_TIMEOUT_SEC
+	bridge._handle_text(JSON.stringify({"id": "h1", "command": "cmd_test_deferred", "params": {}}))
+	router.deferred_timeout_sec = COMPLETING_TIMEOUT_SEC  # changed after arming
+	await _wait(TEST_TIMEOUT_SEC * 4.0)
+	if peer.sent.size() == 1:
+		var armed_hint := str(_parse(peer.sent[0]).get("hint", ""))
+		if not armed_hint.contains("within 0.1s"):
+			failures.append("armed timeout: hint should name the armed 0.1s, got '%s'" % armed_hint)
+	else:
+		failures.append("armed timeout: expected one TIMEOUT reply, got %d" % peer.sent.size())
 	peer.sent.clear()
 	completions.clear()
 
