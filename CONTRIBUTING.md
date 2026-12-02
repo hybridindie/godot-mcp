@@ -55,6 +55,14 @@ uv run mypy                         # type check
 uv run godot-editor-mcp             # start the MCP server (stdio)
 ```
 
+## CI
+
+CI runs on self-hosted ARC runners: `ci.yml` on the `[self-hosted, linux]` pool
+and `e2e.yml` on the Godot pool. Both images bake the pinned uv, and the workflows'
+cache mounts (`/opt/uv-cache`, `/runner/_work/_cache`) keep dependencies warm
+between ephemeral runners — see [`infra/README.md`](infra/README.md) for the images
+and scale sets.
+
 ## Documentation site
 
 The docs site (https://hybridindie.github.io/godot-mcp/) is a VitePress site in
