@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Any
 
-from mcp_server.godot_support import GodotSupportInfo
+from pydantic import BaseModel
 
 
 class HealthStatus(BaseModel):
@@ -18,7 +18,7 @@ class HealthStatus(BaseModel):
     # The engine actually attached (from the peer hello), and how it relates to
     # the support surface. None/"disconnected" when no editor is connected.
     godot_version: str | None = None
-    godot_support: GodotSupportInfo | None = None
+    godot_support: dict[str, Any] | None = None
     # The connected addon's version (from the handshake, #530) and a hint when it
     # differs from the server's (#629). Both None when no addon is connected or it
     # predates the handshake.

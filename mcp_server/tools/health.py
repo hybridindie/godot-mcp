@@ -37,7 +37,7 @@ def build_health(
         bridge_url=config.bridge.url,
         bridge_connected=bridge.connected,
         godot_version=godot_version,
-        godot_support=classify_godot_version(godot_version),
+        godot_support=classify_godot_version(godot_version).model_dump(),
         addon_version=addon_version,
         version_notice=notice,
         bridge_bind_error=bridge.bind_error,
