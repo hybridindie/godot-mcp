@@ -36,6 +36,9 @@ func _initialize() -> void:
 	_eq(failures, "event.undo", _undo(), true)
 	_eq(failures, "event.undone", _event_count(), 0)
 	_eq(failures, "event.undone.input_map", _runtime_event_count(), 0)
+	# An event-less action is settings-only (#907): the runtime action added by the
+	# do-side must be gone after undo, not left as a zero-event phantom (#938).
+	_eq(failures, "event.undone.runtime_action_gone", InputMap.has_action(ACTION), false)
 
 	# Re-add the event for the clear/remove steps.
 	_call(router, "cmd_add_input_event", {"action": ACTION, "event_type": "key", "keycode": "Space"})
@@ -44,6 +47,9 @@ func _initialize() -> void:
 	var cleared := _call(router, "cmd_clear_input_action_events", {"action": ACTION, "confirm": true})
 	_eq(failures, "clear.ok", cleared.get("ok"), true)
 	_eq(failures, "clear.count", _event_count(), 0)
+	# Clearing every event leaves a settings-only action, so the do-side must drop
+	# the runtime action too (#938), matching add_input_action's shape.
+	_eq(failures, "clear.runtime_action_gone", InputMap.has_action(ACTION), false)
 	_eq(failures, "clear.undo", _undo(), true)
 	_eq(failures, "clear.restored", _event_count(), 1)
 	_eq(failures, "clear.restored.input_map", _runtime_event_count(), 1)

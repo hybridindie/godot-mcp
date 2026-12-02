@@ -9,6 +9,10 @@ extends RefCounted
 const InputActionRead := preload("../input_action_read.gd")
 
 var _router: MCPCommandRouter
+# The last ProjectSettings.save() during an apply; the command handlers refuse
+# with INTERNAL_ERROR when it failed, instead of reporting an unpersisted edit
+# as success (#938).
+var _last_save_error: Error = OK
 
 
 func _init(router: MCPCommandRouter) -> void:
@@ -50,7 +54,9 @@ func _cmd_add_input_action(params: Dictionary) -> Dictionary:
 	if ProjectSettings.has_setting(setting_key):
 		return _router._fail("VALIDATION_ERROR", "Action '%s' already exists." % action_name)
 	var action_data: Dictionary = {"deadzone": deadzone, "events": []}
-	_commit_action_change("Add input action %s" % action_name, action_name, null, action_data)
+	var save_err := _commit_action_change("Add input action %s" % action_name, action_name, null, action_data)
+	if save_err != OK:
+		return _save_failed(action_name, save_err)
 	return _router._ok({"name": action_name, "added": true, "deadzone": deadzone})
 
 
@@ -65,7 +71,9 @@ func _cmd_remove_input_action(params: Dictionary) -> Dictionary:
 	if not ProjectSettings.has_setting(setting_key):
 		return _router._fail("RESOURCE_NOT_FOUND", "No input action '%s'." % action_name)
 	var old_data: Dictionary = _read_action(setting_key)
-	_commit_action_change("Remove input action %s" % action_name, action_name, old_data, null)
+	var save_err := _commit_action_change("Remove input action %s" % action_name, action_name, old_data, null)
+	if save_err != OK:
+		return _save_failed(action_name, save_err)
 	return _router._ok({"name": action_name, "removed": true})
 
 
@@ -132,7 +140,9 @@ func _cmd_add_input_event(params: Dictionary) -> Dictionary:
 		return _router._fail("INTERNAL_ERROR", "Failed to build input event.")
 	events.append(ev)
 	action_data["events"] = events
-	_commit_action_change("Add input event to %s" % action_name, action_name, old_data, action_data)
+	var save_err := _commit_action_change("Add input event to %s" % action_name, action_name, old_data, action_data)
+	if save_err != OK:
+		return _save_failed(action_name, save_err)
 	return _router._ok({"action": action_name, "event_index": events.size() - 1, "added": true})
 
 
@@ -149,7 +159,9 @@ func _cmd_clear_input_action_events(params: Dictionary) -> Dictionary:
 	var old_data: Dictionary = _read_action(setting_key)
 	var action_data: Dictionary = old_data.duplicate(true)
 	action_data["events"] = []
-	_commit_action_change("Clear input events of %s" % action_name, action_name, old_data, action_data)
+	var save_err := _commit_action_change("Clear input events of %s" % action_name, action_name, old_data, action_data)
+	if save_err != OK:
+		return _save_failed(action_name, save_err)
 	return _router._ok({"action": action_name, "cleared": true})
 
 
@@ -167,20 +179,40 @@ func _read_action(setting_key: String) -> Dictionary:
 ## `old_value` and `new_value` (null erases the setting). Godot's own Input Map
 ## editor makes these edits undoable the same way. The scene-root context puts the
 ## action on the history godot_undo reads (#640); with no scene it stays global.
-func _commit_action_change(label: String, action_name: String, old_value: Variant, new_value: Variant) -> void:
+## Returns the save error from the do-side apply, so the command can refuse
+## instead of reporting an unpersisted edit as success (#938).
+func _commit_action_change(label: String, action_name: String, old_value: Variant, new_value: Variant) -> Error:
+	_last_save_error = OK
 	var ur := EditorInterface.get_editor_undo_redo()
 	ur.create_action(label, UndoRedo.MERGE_DISABLE, _router.asset_action_context())
 	ur.add_do_method(self, "_apply_action", action_name, new_value)
 	ur.add_undo_method(self, "_apply_action", action_name, old_value)
 	ur.commit_action()
+	return _last_save_error
+
+
+func _save_failed(action_name: String, err: Error) -> Dictionary:
+	return _router._fail(
+		"INTERNAL_ERROR",
+		(
+			"'%s' was applied in memory but project.godot could not be saved (error %d); "
+			+ "it will be lost on reload. It is still live for this session, so a retried "
+			+ "add_input_action reports 'already exists' and a retried add_input_event "
+			+ "appends a duplicate. Fix the save failure (file permissions, disk space, "
+			+ "file in use), then undo, remove, or re-add."
+		) % [action_name, err],
+	)
 
 
 ## Both sides of every input-map action: write + persist the setting, then mirror
-## it into the editor's runtime InputMap so the session stays consistent.
+## it into the editor's runtime InputMap so the session stays consistent. The
+## runtime shape follows the value being applied, never the current InputMap state
+## (#938): an event-less action is settings-only, so a zero-event runtime action is
+## removed rather than left behind by an undo or a clear.
 func _apply_action(action_name: String, value: Variant) -> void:
 	if value == null:
 		ProjectSettings.set_setting("input/" + action_name, null)
-		ProjectSettings.save()
+		_save_settings()
 		if InputMap.has_action(action_name):
 			InputMap.erase_action(action_name)
 		return
@@ -189,12 +221,13 @@ func _apply_action(action_name: String, value: Variant) -> void:
 	# would rewrite what undo/redo restores (#921 review).
 	var data: Dictionary = _copy_action(value)
 	ProjectSettings.set_setting("input/" + action_name, data)
-	ProjectSettings.save()
+	_save_settings()
 	var events: Array = data.get("events", [])
+	if events.is_empty():
+		if InputMap.has_action(action_name):
+			InputMap.erase_action(action_name)
+		return
 	if not InputMap.has_action(action_name):
-		# Match the pre-#907 behaviour: an event-less action is settings-only.
-		if events.is_empty():
-			return
 		InputMap.add_action(action_name, float(data.get("deadzone", 0.5)))
 	else:
 		InputMap.action_erase_events(action_name)
@@ -202,6 +235,17 @@ func _apply_action(action_name: String, value: Variant) -> void:
 	for ev: Variant in events:
 		if ev is InputEvent:
 			InputMap.action_add_event(action_name, ev)
+
+
+## Persist and remember the error: the undo path cannot fail the original command,
+## but the command handlers read it before replying success (#938).
+## Undo/redo executions also land here without a wrapping command, so a save
+## failure there stays a push_error (the router's cmd_undo/cmd_redo replies have
+## no per-handler error channel); the editor-initiated Ctrl+Z path is the same.
+func _save_settings() -> void:
+	_last_save_error = ProjectSettings.save()
+	if _last_save_error != OK:
+		push_error("input_map: could not save project.godot (error %d)" % _last_save_error)
 
 
 ## A deep copy of an input-action Dictionary: `duplicate(true)` copies the
