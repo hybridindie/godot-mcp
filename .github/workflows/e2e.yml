@@ -175,6 +175,7 @@ jobs:
             tests/contract/test_addon_guards.py \
             tests/contract/test_res_containment.py \
             tests/contract/test_delete_large_file.py \
+            tests/contract/test_project_tools_scan.py \
             tests/contract/test_input_map_undo.py \
             tests/contract/test_addon_handshake.py \
             tests/contract/test_deferred_response.py \
@@ -295,6 +296,7 @@ jobs:
             tests/contract/test_addon_guards.py \
             tests/contract/test_res_containment.py \
             tests/contract/test_delete_large_file.py \
+            tests/contract/test_project_tools_scan.py \
             tests/contract/test_input_map_undo.py \
             tests/contract/test_addon_handshake.py \
             tests/contract/test_deferred_response.py \
