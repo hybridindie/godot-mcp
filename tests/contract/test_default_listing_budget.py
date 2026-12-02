@@ -1,10 +1,10 @@
 """Budget the default ``tools/list`` payload (#881).
 
-An agent pays for the default listing before doing anything: the ~29 exposed
-tools are ~12k tokens. Output schemas are contractually required (#385), so the
-lever here is a ceiling rather than a schema change — keep the listing under
-48,000 bytes and no single tool over 5,200, so a verbose addition is a
-deliberate budget bump in review instead of silent creep.
+An agent pays for the default listing before doing anything. Output schemas
+are contractually required (#385), so the lever here is a ceiling plus
+flattening the snapshot internals (#955): the listing stays under 46,000 bytes
+and no single tool over 3,700, so a verbose addition is a deliberate budget
+bump in review instead of silent creep.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ from mcp_server.config import ServerConfig
 from mcp_server.server import create_server
 from tests.fakes import FakeAddonConnection, connector_for
 
-DEFAULT_LISTING_MAX_BYTES = 48_000
-MAX_SINGLE_TOOL_BYTES = 5_200
+DEFAULT_LISTING_MAX_BYTES = 46_000
+MAX_SINGLE_TOOL_BYTES = 3_700
 
 
 @pytest.fixture(autouse=True)

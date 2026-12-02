@@ -9,6 +9,8 @@ complete mental model.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastmcp import FastMCP
 from pydantic import BaseModel
 
@@ -16,7 +18,7 @@ from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
 from mcp_server.bridge import Bridge
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
-from mcp_server.godot_support import GodotSupportInfo, classify_godot_version
+from mcp_server.godot_support import classify_godot_version
 from mcp_server.safety import READ_ONLY
 from mcp_server.toolsets import ToolsetManager
 from mcp_server.updates import UpdateChecker, UpdateStatus
@@ -87,14 +89,17 @@ class ServerDiagnostics(BaseModel):
     contract_version: int
     min_compatible_contract: int
     transport: str
-    toolsets: list[ToolsetSummary]
+    # Snapshot internals are permissive objects: typing them out cost ~1.7 KB of
+    # the default tools/list for fields an agent reads at runtime, not branches
+    # on at compile time (#955). The values are unchanged in structuredContent.
+    toolsets: list[dict[str, Any]]
     prompts: list[str]
     resources: list[str]
     bridge: BridgeDiagnostics
     # How the *connected* engine relates to the support surface (floor 4.4,
     # validated 4.7, verified beta). "disconnected" when no editor is attached —
     # the bridge fields carry that too, but this makes support explicit.
-    godot_support: GodotSupportInfo
+    godot_support: dict[str, Any]
     active_scene: str | None = None
     # Server↔addon drift (issue #530): a hint naming the bridge commands the
     # connected addon does not register (None when in sync or handshake absent).
@@ -104,7 +109,7 @@ class ServerDiagnostics(BaseModel):
     version_notice: str | None = None
     # Update check (#629): the last result when GODOT_MCP_CHECK_UPDATES is enabled and
     # a check has run, else None. Populated from ``godot_check_for_updates``'s cache.
-    update: UpdateStatus | None = None
+    update: dict[str, Any] | None = None
     common_errors: list[dict[str, str]]
     next_steps: list[str]
 
@@ -367,21 +372,24 @@ def register_diagnostics(
         active_scene = await _fetch_active_scene(bridge)
         drift = _addon_drift_warning(bridge_diag.addon_commands, _bridge_command_set())
         update = checker.cached() if checker is not None else None
+        toolsets = [
+            summary.model_dump() for summary in await _build_toolset_summaries(mcp, manager)
+        ]
         return ServerDiagnostics(
             server="godot-mcp",
             version=__version__,
             contract_version=CONTRACT_VERSION,
             min_compatible_contract=MIN_COMPATIBLE_CONTRACT,
             transport=config.transport,
-            toolsets=await _build_toolset_summaries(mcp, manager),
+            toolsets=toolsets,
             prompts=await _list_prompts(mcp),
             resources=await _list_resources(mcp),
             bridge=bridge_diag,
-            godot_support=classify_godot_version(bridge_diag.godot_version),
+            godot_support=classify_godot_version(bridge_diag.godot_version).model_dump(),
             active_scene=active_scene,
             addon_drift_warning=drift,
             version_notice=version_notice(__version__, bridge_diag.addon_version),
-            update=update,
+            update=update.model_dump() if update is not None else None,
             common_errors=COMMON_ERRORS,
             next_steps=_next_steps(bridge_diag.connected, active_scene, update),
         )

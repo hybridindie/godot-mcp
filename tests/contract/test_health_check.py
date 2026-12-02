@@ -64,10 +64,11 @@ async def test_health_reports_the_attached_engine_support() -> None:
     bridge._peer_identity = {"godot_version": "4.8.beta3.official.c51ff06e8"}
     status = build_health(bridge, ServerConfig())
     assert status.godot_version == "4.8.beta3.official.c51ff06e8"
-    assert status.godot_support is not None
-    assert status.godot_support.status == "prerelease"
-    assert status.godot_support.validated == "4.7"
-    assert status.godot_support.verified_against == "4.8-beta3"
+    support = status.godot_support
+    assert support is not None
+    assert support["status"] == "prerelease"
+    assert support["validated"] == "4.7"
+    assert support["verified_against"] == "4.8-beta3"
 
 
 async def test_health_check_without_editor_reports_disconnected_support() -> None:
