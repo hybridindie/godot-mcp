@@ -52,7 +52,15 @@ def test_runner_image_workflow_builds_both_images() -> None:
     assert files == {f"infra/{path.name}" for path in DOCKERFILES.values()}
 
 
-def test_linux_manifest_uses_the_baked_linux_image() -> None:
-    text = LINUX_MANIFEST.read_text(encoding="utf-8")
-    assert "image: ghcr.io/hybridindie/godot-mcp-runner-linux:" in text
+def test_linux_image_uses_the_arc_runner_base() -> None:
+    """ARC scale sets exec /home/runner/run.sh; the summerwind base only ships
+    /runner/run.sh, so a summerwind-based image exits immediately in the pool."""
+    text = DOCKERFILES["linux"].read_text(encoding="utf-8")
+    assert "FROM ghcr.io/actions/actions-runner:" in text
     assert "summerwind/actions-runner" not in text
+
+
+def test_linux_manifest_documents_the_brix_scale_set_and_image() -> None:
+    text = LINUX_MANIFEST.read_text(encoding="utf-8")
+    assert "ghcr.io/hybridindie/godot-mcp-runner-linux:ubuntu-24.04" in text
+    assert "brix" in text, "the scale set itself lives in the brix repo"
