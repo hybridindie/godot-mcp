@@ -383,7 +383,7 @@ func _delete_without_undo(path: String, had_uid: bool, file_size: int, size: int
 		if err != OK:
 			errors.append("could not remove '%s' (error %d)" % [p, err])
 	if not errors.is_empty():
-		return _router._fail("FILE_IO_ERROR", "; ".join(errors))
+		return _router._fail("INTERNAL_ERROR", "; ".join(errors))
 	if FileAccess.file_exists(path):
 		return _router._ok({
 			"path": path, "deleted": false, "had_uid": had_uid, "tab_closed": tab_closed,
