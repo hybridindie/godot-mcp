@@ -107,6 +107,11 @@ godot_scene_edit_save_scene()
 lives in the editor's in-memory scene until you call `godot_scene_edit_save_scene()`
 (or `save_all_scenes`). Save the scene, not the script.
 
+Write new scripts and `class_name` changes with `godot_scripts_write`, and edits with
+`godot_scripts_patch`; both keep the editor in sync. A direct file-tool edit of an
+existing script triggers no editor rescan, so follow it with
+`godot_scene_edit_rescan_filesystem()` and then `godot_scripts_get_parse_errors()`.
+
 ### On disk (no editor needed)
 
 Use when the editor is closed or for bulk changes. If the editor has the scene open,
@@ -188,7 +193,9 @@ Moved from the `godot-expert` core (#788). Enable the matching toolset first
 | `godot_scene_edit_create_node()` | Add a node to the active scene |
 | `godot_scene_edit_set_node_property()` | Set a property (handles type coercion) |
 | `godot_scene_edit_attach_script()` | Attach a .gd script to a node |
-| `godot_scripts_write()` | Write/overwrite a .gd file (flushes to disk) |
+| `godot_scripts_write()` | Write/overwrite a .gd file (flushes to disk, editor stays in sync) |
+| `godot_scripts_patch()` | Find/replace inside a script (editor stays in sync) |
+| `godot_scene_edit_rescan_filesystem()` | Rescan after a direct file-tool edit of a script, then `godot_scripts_get_parse_errors()` |
 | `godot_scene_edit_add_to_group()` | Add a node to a group |
 | `godot_scene_edit_save_scene()` | Save the active scene to disk |
 | `godot_scene_edit_save_all_scenes()` | Save all open scenes |

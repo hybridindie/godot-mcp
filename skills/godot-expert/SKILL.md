@@ -108,6 +108,11 @@ resource path or `null` — it cannot construct an inline shape.
   `persisted: true`; otherwise call `godot_scene_edit_save_scene()` (or
   `godot_scene_edit_save_all_scenes()`). `godot_runtime_run_and_capture()` runs the
   **files on disk**, so save first.
+- New scripts and `class_name` changes go through `godot_scripts_write()`; edits through
+  `godot_scripts_write()` or `godot_scripts_patch()`. A direct file-tool edit of an
+  existing script needs `godot_scene_edit_rescan_filesystem()` and a
+  `godot_scripts_get_parse_errors()` check afterwards, or the editor keeps a stale
+  class cache and open tab.
 - `godot_scripts_get_parse_errors()` after every script write. `rescan_pending: true`
   right after a new `class_name` is stale cache; re-check before "fixing" correct code.
 - Guessing a property or method? `godot_describe_class("Tween")` gives the exact names,

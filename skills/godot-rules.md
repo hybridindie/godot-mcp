@@ -16,7 +16,10 @@ through the Godot Editor MCP server. The project root is your working directory.
 ## Which tool for which change
 - A tool category must be enabled before its tools exist:
   `godot_enable_toolset(category="scene_edit")`. `godot_list_toolsets()` lists them.
-- Scripts (`.gd`): write or edit the file directly, then run
+- Scripts (`.gd`): create a script or change its `class_name` with
+  `godot_scripts_write(…)`; edit one with `godot_scripts_patch(…)`. Both keep the
+  editor in sync. Edit an existing script with a file tool only if you then run
+  `godot_scene_edit_rescan_filesystem()`, or the editor keeps a stale copy. Then run
   `godot_scripts_get_parse_errors(script_path="res://…")` and fix every error before
   moving on.
 - Scenes (`.tscn`) and nodes: use the MCP scene tools, such as
