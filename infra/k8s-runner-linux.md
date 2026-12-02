@@ -21,7 +21,9 @@ The Godot pool keeps its own PVC: see `k8s-runner-godot.yml`.
 
 ## Image
 
-`ghcr.io/hybridindie/godot-mcp-runner-linux:18922a6`, built by
-`.github/workflows/runner-image.yml` FROM the upstream actions-runner image —
-ARC scale sets exec `/home/runner/run.sh`, and the summerwind base only ships
-`/runner/run.sh` (its pods exit immediately).
+`ghcr.io/hybridindie/godot-mcp-runner-linux:ubuntu-24.04` — the evergreen tag
+`runner-image.yml` republishes on every build; the brix values pin the
+currently deployed sha (today `18922a6`) so a node cannot reuse a cached older
+image. Built FROM the upstream actions-runner image: ARC scale sets exec
+`/home/runner/run.sh`, and the summerwind base only ships `/runner/run.sh` (its
+pods exit immediately).
