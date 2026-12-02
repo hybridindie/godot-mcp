@@ -20,9 +20,12 @@ runs:
       run: |
         set -euo pipefail
         version="${{ inputs.version }}"
+        # Exact version, not a substring: "0.11" must not accept 0.11.29, and the
+        # dot must not act as a regex wildcard.
+        uv_version_of() { "$1" --version 2>/dev/null | awk '{print $2}'; }
         # infra/runner.Dockerfile and infra/runner-linux.Dockerfile bake this
         # exact version; prefer it over a per-job download.
-        if command -v uv >/dev/null 2>&1 && uv --version | grep -q " ${version}"; then
+        if command -v uv >/dev/null 2>&1 && [ "$(uv_version_of "$(command -v uv)")" = "$version" ]; then
           uv_bin="$(command -v uv)"
           echo "using baked uv: $($uv_bin --version)"
         else
@@ -37,7 +40,7 @@ runs:
           bin_dir="${RUNNER_TEMP}/uv-bin"
           bin="${bin_dir}/uv-${version}"
           mkdir -p "$bin_dir"
-          if [ ! -x "$bin" ] || ! "$bin" --version | grep -q " ${version}"; then
+          if [ ! -x "$bin" ] || [ "$(uv_version_of "$bin")" != "$version" ]; then
             tmp="$(mktemp -d)"
             installed=0
             # GitHub first (actions already reach it), then the astral mirror.
@@ -78,7 +81,11 @@ runs:
             echo "UV_CACHE_DIR=$base/uv" >> "$GITHUB_ENV"
             echo "UV_PYTHON_INSTALL_DIR=$base/uv-python" >> "$GITHUB_ENV"
             echo "using persistent uv cache at $base/uv"
+            cache_mount="$base"
             break
           fi
         done
+        if [ "${cache_mount:-}" = "" ]; then
+          echo "::warning::no persistent uv cache mount found (/opt/uv-cache or /runner/_work/_cache); uv falls back to the ephemeral default and dependencies will download every run"
+        fi
         "$uv_bin" --version
