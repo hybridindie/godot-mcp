@@ -72,10 +72,14 @@ def _e2e() -> dict[str, Any]:
 
 
 def _e2e_run_text() -> str:
-    jobs = _e2e()["jobs"]
-    return "\n".join(
+    workflow = _e2e()
+    jobs = workflow["jobs"]
+    runs = "\n".join(
         str(step.get("run", "")) for job in jobs.values() for step in job.get("steps", [])
     )
+    # The editor contract list is single-sourced in env.E2E_CONTRACTS (#938).
+    contracts = str(workflow.get("env", {}).get("E2E_CONTRACTS", ""))
+    return runs + "\n" + contracts
 
 
 def _godot_backed_tests() -> list[Path]:

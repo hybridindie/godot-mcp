@@ -98,6 +98,22 @@ permissions:
 # start. .github/actions/setup-uv points uv's package and Python caches there
 # (and bakes the binary into the image) instead of setup-uv's actions/cache
 # restore, which hangs on the self-hosted cache service (#579).
+env:
+  # The editor-dependent contract suites, expanded by both editor lanes below:
+  # one list, so the gating 4.7 lane and the advisory 4.8 lane cannot drift
+  # (#938). Add a suite here once, not in two run steps.
+  E2E_CONTRACTS: >-
+    tests/contract/test_addon_guards.py
+    tests/contract/test_res_containment.py
+    tests/contract/test_delete_large_file.py
+    tests/contract/test_project_tools_scan.py
+    tests/contract/test_input_map_undo.py
+    tests/contract/test_addon_handshake.py
+    tests/contract/test_deferred_response.py
+    tests/contract/test_deferred_bake.py
+    tests/contract/test_navigation_region_2d.py
+    tests/contract/test_router_refactor.py
+    tests/contract/test_undo_threshold.py
 
 jobs:
   editor-suites:
@@ -170,17 +186,7 @@ jobs:
             timeout --signal=TERM --kill-after=10 900 \
             uv run pytest -q -p no:cacheprovider \
             tests/integration \
-            tests/contract/test_addon_guards.py \
-            tests/contract/test_res_containment.py \
-            tests/contract/test_delete_large_file.py \
-            tests/contract/test_project_tools_scan.py \
-            tests/contract/test_input_map_undo.py \
-            tests/contract/test_addon_handshake.py \
-            tests/contract/test_deferred_response.py \
-            tests/contract/test_deferred_bake.py \
-            tests/contract/test_navigation_region_2d.py \
-            tests/contract/test_router_refactor.py \
-            tests/contract/test_undo_threshold.py
+            $E2E_CONTRACTS
 
       - name: Reap stray Godot processes
         # Defense-in-depth for the hang mode above: a job that dies at its cap
@@ -291,17 +297,7 @@ jobs:
             timeout --signal=TERM --kill-after=10 900 \
             uv run pytest -q -p no:cacheprovider \
             tests/integration \
-            tests/contract/test_addon_guards.py \
-            tests/contract/test_res_containment.py \
-            tests/contract/test_delete_large_file.py \
-            tests/contract/test_project_tools_scan.py \
-            tests/contract/test_input_map_undo.py \
-            tests/contract/test_addon_handshake.py \
-            tests/contract/test_deferred_response.py \
-            tests/contract/test_deferred_bake.py \
-            tests/contract/test_navigation_region_2d.py \
-            tests/contract/test_router_refactor.py \
-            tests/contract/test_undo_threshold.py
+            $E2E_CONTRACTS
 
       - name: Reap stray Godot processes
         if: always()
