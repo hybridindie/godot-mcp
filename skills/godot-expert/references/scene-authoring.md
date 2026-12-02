@@ -195,7 +195,7 @@ Moved from the `godot-expert` core (#788). Enable the matching toolset first
 | `godot_scene_edit_attach_script()` | Attach a .gd script to a node |
 | `godot_scripts_write()` | Write/overwrite a .gd file (flushes to disk, editor stays in sync) |
 | `godot_scripts_patch()` | Find/replace inside a script (editor stays in sync) |
-| `godot_scene_edit_rescan_filesystem()` | Rescan after a direct file-tool edit of a script |
+| `godot_scene_edit_rescan_filesystem()` | Rescan after a direct file-tool edit of a script, then `godot_scripts_get_parse_errors()` |
 | `godot_scene_edit_add_to_group()` | Add a node to a group |
 | `godot_scene_edit_save_scene()` | Save the active scene to disk |
 | `godot_scene_edit_save_all_scenes()` | Save all open scenes |

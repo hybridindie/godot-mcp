@@ -33,7 +33,10 @@ _BLOCK_START_RE = re.compile(r"^\s*(?:[-*] |\d+\. |\|)")
 # ``\bscripts?\b`` skips tool names like ``attach_script`` (``_`` is a word char).
 _SCRIPT_RE = re.compile(r"\.gd\b|\bscripts?\b|class_name", re.IGNORECASE)
 _DIRECT_EDIT_RE = re.compile(
-    r"\bdirectly\b|\bdirect (?:file )?(?:edit|write)|\bfile[- ]tool|\bhand[- ]edit|\bby hand\b",
+    r"\bdirectly\b"
+    r"|\bdirect (?:file )?(?:edit|write)"
+    r"|\bfile[- ]tool|\bhand[- ](?:edit|write)|\bby hand\b"
+    r"|\bmanually\b",
     re.IGNORECASE,
 )
 
@@ -86,13 +89,21 @@ def test_rules_stays_one_page() -> None:
 @pytest.mark.parametrize("path", EXPERT_FILES, ids=lambda p: p.name)
 def test_expert_gives_the_same_rule(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    assert WRITE in text, f"{path.name} must name {WRITE}"
-    assert RESCAN in text, f"{path.name} must name {RESCAN} for direct edits"
+    for tool in (WRITE, PATCH, RESCAN, PARSE):
+        assert tool in text, f"{path.name} must name {tool}"
 
 
 @pytest.mark.parametrize("path", EXPERT_FILES, ids=lambda p: p.name)
 def test_expert_direct_edits_mention_rescan(path: Path) -> None:
     for block in _direct_script_edit_blocks(path.read_text(encoding="utf-8")):
-        assert RESCAN in block, (
-            f"{path.name} describes a direct script edit without {RESCAN}: {block.strip()!r}"
+        assert RESCAN in block and PARSE in block, (
+            f"{path.name} describes a direct script edit without {RESCAN} and a "
+            f"parse check: {block.strip()!r}"
         )
+
+
+def test_direct_edit_detector_fires_on_known_bad_blocks() -> None:
+    blocks = _direct_script_edit_blocks(
+        "- Edit the `.gd` directly with your editor.\n- Hand-write the `.gd` and reload manually."
+    )
+    assert len(blocks) == 2, "known-bad direct-edit phrasings must reach the assertions"
