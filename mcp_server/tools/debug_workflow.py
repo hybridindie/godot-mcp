@@ -30,21 +30,13 @@ def register_debug_workflow(
         timeout_seconds: TimeoutSeconds = 5.0,
         expected_timeout: bool = False,
     ) -> DebugWorkflowResult:
-        """Run a comprehensive debug check on the project and return a unified report.
+        """One-call debug report: GDScript parse errors, the active scene tree, a
+        headless run's errors/warnings, and bridge/version state. Use it instead of
+        calling the individual diagnostics first.
 
-        This aggregates multiple diagnostics into one call so you (or the LLM) can
-        spot problems quickly without calling each tool individually.
-
-        Checks performed:
-        1. Parse errors across all GDScript files
-        2. Active scene tree structure (nodes, scripts, properties)
-        3. Headless run of the project (or a specific scene) capturing errors/warnings
-        4. Bridge connection state and Godot version
-
-        ``scene`` — optional res:// path to focus the headless run on a specific scene.
-        ``expected_timeout`` — set true when the game legitimately runs until killed
-        (sandbox/live-service games with no quit path): a timeout then means the run
-        behaved as designed and is not reported as a finding.
+        ``scene`` focuses the headless run on a res:// scene.
+        ``expected_timeout=True`` is for games that legitimately run until killed, so
+        a timeout is not reported as a finding.
         """
         return await run_debug_workflow(
             bridge, config, runner, scene, timeout_seconds, expected_timeout

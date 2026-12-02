@@ -21,18 +21,13 @@ def register_class_info(mcp: FastMCP, bridge: Bridge) -> None:
     async def describe_class(
         class_name: str, include_inherited: bool = False, include_private: bool = False
     ) -> ClassInfo:
-        """Describe an engine class's ClassDB metadata: settable properties
-        (with defaults and types), methods (typed args + return), signals,
-        integer constants, enums, the inheritance chain, and instantiability.
-
-        Use BEFORE setting properties or calling methods by trial-and-error:
-        the ``type`` fields are Variant.Type names — exactly the shapes the
-        coercion layer accepts for ``set_node_property`` values. Engine classes
-        only (script ``class_name`` globals are not in ClassDB; an unknown name
-        returns VALIDATION_ERROR with did-you-mean suggestions). Default flags
-        list the class's OWN members; ``include_inherited=True`` widens every
-        list to the full ancestry; ``include_private=True`` keeps
-        ``_``-prefixed entries.
+        """ClassDB metadata for an engine class: settable properties (defaults and
+        Variant.Type names), typed methods, signals, constants, enums and the
+        inheritance chain. Use it before setting properties or calling methods by
+        trial-and-error: the ``type`` names are exactly the shapes the coercion layer
+        accepts. Engine classes only — an unknown name returns VALIDATION_ERROR with
+        did-you-mean suggestions. ``include_inherited`` widens the lists to the full
+        ancestry; ``include_private`` keeps ``_``-prefixed entries.
         """
         if not class_name.strip():
             raise ValueError("class_name must be a non-empty class name.")
