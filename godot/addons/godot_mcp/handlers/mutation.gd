@@ -479,7 +479,9 @@ func _cmd_create_scene(params: Dictionary) -> Dictionary:
 	if save_err != OK:
 		return _router._fail("INTERNAL_ERROR", "Failed to save scene to '%s' (error %d)." % [scene_path, save_err])
 	# Creating a file isn't an UndoRedo-tracked tree edit; open it for editing.
-	EditorInterface.open_scene_from_path(scene_path)
+	# Re-assert the tab switch: a just-written scene can open after the call
+	# returns (the editor's scan is async), leaving the previous tab active (#958).
+	_router._helpers.open_scene_activated(scene_path)
 	return _router._ok({"scene_path": scene_path, "root_type": root_type, "created": true})
 
 

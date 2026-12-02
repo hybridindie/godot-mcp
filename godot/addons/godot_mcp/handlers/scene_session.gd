@@ -94,7 +94,7 @@ func _cmd_open_scene(params: Dictionary) -> Dictionary:
 		if str(p) == scene_path:
 			already_open = true
 			break
-	EditorInterface.open_scene_from_path(scene_path)
+	_router._helpers.open_scene_activated(scene_path)
 	return _router._ok({"scene_path": scene_path, "opened": true, "already_open": already_open})
 
 
