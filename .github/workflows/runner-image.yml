@@ -1,9 +1,13 @@
-# Build and push the custom Godot-capable GitHub Actions runner image to GHCR.
-# The image is used by the `hybridindie-godot-mcp-godot` scale set (4.7-arc; see the tags block)
-# the e2e (godot-mcp) and gle-bench (godot-agents) workflows.
+# Build and push the custom GitHub Actions runner images to GHCR.
 #
-# Manual dispatch is the primary trigger (rebuild only when the Godot version
-# or base runner image bumps). Also runs on changes to the Dockerfile itself.
+# Two images:
+#   - godot-mcp-runner        the `hybridindie-godot-mcp-godot` scale set
+#                             (Godot 4.7/4.4/4.8 + uv baked)
+#   - godot-mcp-runner-linux  the `[self-hosted, linux, hybridindie]` pool
+#                             (stock actions-runner + uv baked)
+#
+# Manual dispatch is the primary trigger (rebuild only when the Godot version,
+# the uv pin or the base runner image bumps). Also runs on Dockerfile changes.
 name: runner-image
 
 on:
@@ -12,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "infra/runner.Dockerfile"
+      - "infra/runner-linux.Dockerfile"
       - ".github/workflows/runner-image.yml"
 
 permissions:
@@ -21,6 +26,18 @@ permissions:
 jobs:
   build:
     runs-on: hybridindie-godot-mcp-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: godot
+            image: ghcr.io/hybridindie/godot-mcp-runner
+            file: infra/runner.Dockerfile
+            tag: 4.7-arc
+          - name: linux
+            image: ghcr.io/hybridindie/godot-mcp-runner-linux
+            file: infra/runner-linux.Dockerfile
+            tag: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -38,21 +55,22 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6.2.0
         with:
-          images: ghcr.io/hybridindie/godot-mcp-runner
-          # `4.7` / `latest` are deliberately NOT published yet: they still point
-          # at the summerwind-based image the classic RunnerDeployments run, and
-          # the upstream-base image cannot exec under classic ARC (/runner/run.sh
-          # is gone). Flip these back to 4.7 + latest once the classic godot pools
-          # are deleted and only the scale sets remain.
+          images: ${{ matrix.image }}
+          # The godot image's `4.7`/`latest` tags are deliberately NOT published
+          # yet: they still point at the summerwind-based image the classic
+          # RunnerDeployments run, and the upstream-base image cannot exec under
+          # classic ARC (/runner/run.sh is gone). Flip these back to 4.7 +
+          # latest once the classic godot pools are deleted and only the scale
+          # sets remain.
           tags: |
-            type=raw,value=4.7-arc
+            type=raw,value=${{ matrix.tag }}
             type=sha,prefix=
 
-      - name: Build and push
+      - name: Build and push ${{ matrix.name }}
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
-          file: infra/runner.Dockerfile
+          file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

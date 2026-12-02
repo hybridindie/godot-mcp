@@ -2,7 +2,9 @@
 #
 # Generic Linux runner — serves the [self-hosted, linux, hybridindie] jobs:
 # the ci workflow's server job (lint · types · tests) and the eval workflow's
-# variant job. Uses the stock actions-runner image (no Godot, no GPU).
+# variant job. Uses our baked runner image (stock actions-runner + the pinned
+# uv binary), no Godot, no GPU; Python and the project deps live in the NFS
+# cache mount so they download once (#750/#752).
 #
 # Replaces the prior hybridindie-godot-mcp-linux RunnerDeployment (identical
 # shape, same cache PVC name). Applied to the ci namespace.
@@ -40,7 +42,7 @@ spec:
         app.kubernetes.io/name: actions-runner
     spec:
       ephemeral: true
-      image: summerwind/actions-runner:v2.336.0-ubuntu-24.04
+      image: ghcr.io/hybridindie/godot-mcp-runner-linux:ubuntu-24.04
       labels:
         - self-hosted
         - linux

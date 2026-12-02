@@ -1,9 +1,10 @@
 name: Setup uv (pinned, cached)
 description: >
-  Install the pinned uv binary, downloading it with hard timeouts on a cache
-  miss. Uses RUNNER_TEMP so it works on the classic and scale-set runner
-  images. Replaces astral-sh/setup-uv on the self-hosted pools, where the
-  binary download intermittently stalls for minutes (#750/#752).
+  Use the pinned uv binary baked into the runner image, or download it with
+  hard timeouts on a cache miss, then point uv at this runner's persistent
+  cache mount. Replaces astral-sh/setup-uv on the self-hosted pools, where the
+  binary download intermittently stalls (#750/#752) and the ephemeral /tmp
+  cache forced a full dependency download on every run.
 
 inputs:
   version:
@@ -19,44 +20,65 @@ runs:
       run: |
         set -euo pipefail
         version="${{ inputs.version }}"
-        case "$(uname -m)" in
-          x86_64) target="x86_64-unknown-linux-gnu" ;;
-          aarch64|arm64) target="aarch64-unknown-linux-gnu" ;;
-          *) echo "::error::unsupported runner arch $(uname -m)"; exit 1 ;;
-        esac
-        asset="uv-${target}.tar.gz"
-        # RUNNER_TEMP exists on every runner image. Scale-set runners are
-        # ephemeral, so there is no shared /runner volume to cache into.
-        bin_dir="${RUNNER_TEMP}/uv-bin"
-        bin="${bin_dir}/uv-${version}"
-        mkdir -p "$bin_dir"
-        if [ ! -x "$bin" ] || ! "$bin" --version | grep -q " ${version}"; then
-          tmp="$(mktemp -d)"
-          installed=0
-          # GitHub first (actions already reach it), then the astral mirror.
-          for base in \
-            "https://github.com/astral-sh/uv/releases/download/${version}" \
-            "https://releases.astral.sh/github/uv/releases/download/${version}"; do
-            if timeout 90 curl -fsSL "$base/$asset" -o "$tmp/$asset" \
-               && timeout 30 curl -fsSL "$base/$asset.sha256" -o "$tmp/$asset.sha256"; then
-              if (cd "$tmp" && sha256sum -c "$asset.sha256"); then
-                tar -xzf "$tmp/$asset" -C "$tmp"
-                # Atomic publish: concurrent cold-cache jobs on the shared PVC
-                # must never let a reader see a partially written binary.
-                tmp_bin="${bin}.tmp.$$"
-                install -m 0755 "$tmp/uv-${target}/uv" "$tmp_bin"
-                mv -f "$tmp_bin" "$bin"
-                installed=1
-                break
+        # infra/runner.Dockerfile and infra/runner-linux.Dockerfile bake this
+        # exact version; prefer it over a per-job download.
+        if command -v uv >/dev/null 2>&1 && uv --version | grep -q " ${version}"; then
+          uv_bin="$(command -v uv)"
+          echo "using baked uv: $($uv_bin --version)"
+        else
+          case "$(uname -m)" in
+            x86_64) target="x86_64-unknown-linux-gnu" ;;
+            aarch64|arm64) target="aarch64-unknown-linux-gnu" ;;
+            *) echo "::error::unsupported runner arch $(uname -m)"; exit 1 ;;
+          esac
+          asset="uv-${target}.tar.gz"
+          # The binary lives in RUNNER_TEMP (present on every image); the
+          # persistent dependency cache is detected below.
+          bin_dir="${RUNNER_TEMP}/uv-bin"
+          bin="${bin_dir}/uv-${version}"
+          mkdir -p "$bin_dir"
+          if [ ! -x "$bin" ] || ! "$bin" --version | grep -q " ${version}"; then
+            tmp="$(mktemp -d)"
+            installed=0
+            # GitHub first (actions already reach it), then the astral mirror.
+            for base in \
+              "https://github.com/astral-sh/uv/releases/download/${version}" \
+              "https://releases.astral.sh/github/uv/releases/download/${version}"; do
+              if timeout 90 curl -fsSL "$base/$asset" -o "$tmp/$asset" \
+                 && timeout 30 curl -fsSL "$base/$asset.sha256" -o "$tmp/$asset.sha256"; then
+                if (cd "$tmp" && sha256sum -c "$asset.sha256"); then
+                  tar -xzf "$tmp/$asset" -C "$tmp"
+                  # Atomic publish: concurrent cold-cache jobs on the shared PVC
+                  # must never let a reader see a partially written binary.
+                  tmp_bin="${bin}.tmp.$$"
+                  install -m 0755 "$tmp/uv-${target}/uv" "$tmp_bin"
+                  mv -f "$tmp_bin" "$bin"
+                  installed=1
+                  break
+                fi
               fi
+            done
+            rm -rf "$tmp"
+            if [ "$installed" != "1" ]; then
+              echo "::error::could not download uv ${version} from GitHub or the astral mirror"
+              exit 1
             fi
-          done
-          rm -rf "$tmp"
-          if [ "$installed" != "1" ]; then
-            echo "::error::could not download uv ${version} from GitHub or the astral mirror"
-            exit 1
           fi
+          ln -sf "$bin" "$bin_dir/uv"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          uv_bin="$bin_dir/uv"
         fi
-        ln -sf "$bin" "$bin_dir/uv"
-        echo "$bin_dir" >> "$GITHUB_PATH"
-        "$bin_dir/uv" --version
+        # Use the persistent cache mount this runner actually has: the godot
+        # pool mounts /opt/uv-cache, the linux pool /runner/_work/_cache. The
+        # /tmp fallbacks in the workflows are ephemeral, so without this every
+        # run re-downloads the project's dependencies (#750/#752).
+        for base in /opt/uv-cache /runner/_work/_cache; do
+          if [ -d "$base" ] && [ -w "$base" ]; then
+            mkdir -p "$base/uv" "$base/uv-python"
+            echo "UV_CACHE_DIR=$base/uv" >> "$GITHUB_ENV"
+            echo "UV_PYTHON_INSTALL_DIR=$base/uv-python" >> "$GITHUB_ENV"
+            echo "using persistent uv cache at $base/uv"
+            break
+          fi
+        done
+        "$uv_bin" --version

@@ -8,7 +8,8 @@ Containerized delivery and Kubernetes deployment for godot-mcp.
 infra/
 ├── Dockerfile              # MCP server image (HTTP transport)
 ├── docker-compose.yml      # Local container run
-├── runner.Dockerfile       # CI runner image (Godot + Python)
+├── runner.Dockerfile       # CI runner image (Godot + uv)
+├── runner-linux.Dockerfile # CI runner image (stock actions-runner + uv)
 ├── k8s-runner-godot.yml    # K8s deployment for Godot runner
 ├── k8s-runner-linux.yml    # K8s deployment for Linux runner
 └── README.md               # This file
@@ -21,11 +22,16 @@ here. The `[self-hosted, godot]` runner needs Godot 4.7 baked in for this repo's
 e2e suite; moving the runner build into a consumer would couple this repo's CI to
 that consumer.
 
-`.github/workflows/runner-image.yml` builds and pushes
-`ghcr.io/hybridindie/godot-mcp-runner`. Manual dispatch is the intended rebuild
-path; Dockerfile/workflow changes also trigger a build. The GHCR package must
-grant `hybridindie/godot-mcp` write access for the workflow's `GITHUB_TOKEN` to
-push (issue #706).
+`.github/workflows/runner-image.yml` builds and pushes both
+`ghcr.io/hybridindie/godot-mcp-runner` (Godot 4.7/4.4/4.8 + the pinned uv) and
+`ghcr.io/hybridindie/godot-mcp-runner-linux` (stock actions-runner + the pinned
+uv). Manual dispatch is the intended rebuild path; Dockerfile/workflow changes
+also trigger a build. Both bake the uv version `.github/actions/setup-uv` pins,
+so CI jobs do not download the binary on every ephemeral run; the action also
+points `UV_CACHE_DIR` at the runner's persistent mount (`/opt/uv-cache` on the
+Godot pool, `/runner/_work/_cache` on the Linux pool) instead of the ephemeral
+`/tmp`. The GHCR packages must grant `hybridindie/godot-mcp` write access for the
+workflow's `GITHUB_TOKEN` to push (issue #706).
 
 ## Godot Asset Store
 
