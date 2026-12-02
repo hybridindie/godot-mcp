@@ -19,8 +19,10 @@ from mcp_server.config import ServerConfig
 from mcp_server.server import create_server
 from tests.fakes import FakeAddonConnection, connector_for
 
-DEFAULT_LISTING_MAX_BYTES = 46_000
-MAX_SINGLE_TOOL_BYTES = 3_700
+# Keep working headroom (#792: a cap pinned to the measurement makes routine
+# description edits fail CI); the measured surface is 45,724 B.
+DEFAULT_LISTING_MAX_BYTES = 47_000
+MAX_SINGLE_TOOL_BYTES = 3_800
 
 
 @pytest.fixture(autouse=True)
