@@ -41,12 +41,15 @@ func _run() -> void:
 	var failures: Array[String] = []
 	# Engine.max_fps is load-bearing for the wall-clock waits and --quit-after's
 	# frame budget; if headless ignored it, the run would be thousands of uncapped
-	# frames. Fail loudly instead of dying mid-test with no diagnosis.
-	var pace_start := Time.get_ticks_usec()
-	for i in 10:
+	# frames. Fail loudly instead of dying mid-test with no diagnosis. Warm up
+	# first so the cap has taken effect before the sample.
+	for i in 5:
 		await process_frame
-	var avg_frame_ms := (Time.get_ticks_usec() - pace_start) / 10_000.0
-	if avg_frame_ms < 4.0:
+	var pace_start := Time.get_ticks_usec()
+	for i in 20:
+		await process_frame
+	var avg_frame_ms := (Time.get_ticks_usec() - pace_start) / 20_000.0
+	if avg_frame_ms < 7.5:  # honored 120 fps pace is ~8.33ms — anything faster means the cap is off
 		failures.append(
 			"frame pacing: average %.1fms over 10 frames; the 120 fps cap is not honored, so the wall-clock waits and frame budget are invalid" % avg_frame_ms
 		)
@@ -232,6 +235,20 @@ func _run() -> void:
 		_eq(failures, "bogus marker: answers the request id", str(bm.get("id", "")), "bm1")
 		_eq(failures, "bogus marker: not a deferred body", bm.has(Router.DEFERRED_KEY), false)
 	_eq(failures, "bogus marker: nothing pending", router.has_pending("bm1"), false)
+	peer.sent.clear()
+	completions.clear()
+
+	# 1g. A nested handle() resets the dispatch flags, but a marker this dispatch
+	# completed is still legitimate: one response, not a bogus-marker error (#938).
+	router._handlers["cmd_test_nested_dispatch"] = func(_params: Dictionary) -> Dictionary:
+		var m: Dictionary = router.defer()
+		router.handle({"id": "z1", "command": "cmd_ping", "params": {}})
+		router.complete(str(m.get("id", "")), router._ok({"nested": true}))
+		return m
+	bridge._handle_text(JSON.stringify({"id": "n1", "command": "cmd_test_nested_dispatch", "params": {}}))
+	_eq(failures, "nested dispatch: exactly one response", peer.sent.size(), 1)
+	if peer.sent.size() == 1:
+		_eq(failures, "nested dispatch: the completed body", _parse(peer.sent[0]).get("result", {}), {"nested": true})
 	peer.sent.clear()
 	completions.clear()
 

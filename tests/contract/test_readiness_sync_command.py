@@ -64,8 +64,8 @@ async def _bridge(clock: list[float]) -> tuple[Bridge, FakeAddonConnection]:
 async def test_synchronous_command_without_heartbeats_is_busy_until_its_timeout() -> None:
     clock = [1_000.0]
     bridge, _ = await _bridge(clock)
-    # The injected clock drives readiness; the real sleep of _TIMEOUT never
-    # elapses during the test, so the command stays pending throughout.
+    # _never_sleep keeps the pending entry alive: _await_response's finally
+    # cancels its timer task, so no real timeout can clear the entry under load.
     slow = asyncio.create_task(
         bridge.send("cmd_bake_navigation_mesh", {"node_path": "Nav"}, timeout=_TIMEOUT)
     )

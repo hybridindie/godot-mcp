@@ -121,6 +121,11 @@ var deferred_timeout_sec: float = _resolve_deferred_timeout()
 # earlier request that reused the id) apart from the live one.
 var _pending_deferred: Dictionary = {}
 var _deferred_token := 0
+## Ids completed recently, bounded. A dispatch may be re-entered (a handler may
+## call handle()), which resets _deferred_this_call; this set lets the outer
+## dispatch still recognise a marker it already answered as legitimate (#938).
+var _recently_completed: Dictionary = {}
+const _RECENTLY_COMPLETED_MAX := 64
 # The envelope being dispatched, so defer() knows which id it answers.
 var _current_id := ""
 var _current_command := ""
@@ -267,7 +272,10 @@ func handle(envelope: Dictionary) -> Dictionary:
 	_current_sub_command = ""
 	if is_deferred(body):
 		var marker_id := str(envelope.get("id", ""))
-		if deferred_here or _pending_deferred.has(marker_id):
+		var this_dispatch := str(body.get("id", "")) == marker_id
+		if this_dispatch and (
+			deferred_here or _pending_deferred.has(marker_id) or _recently_completed.has(marker_id)
+		):
 			body["id"] = marker_id
 			return body
 		# A hand-built marker that never registered would be swallowed by the
@@ -367,6 +375,9 @@ func complete(id: String, body: Dictionary) -> bool:
 		response = _fail("INTERNAL_ERROR", "'%s' finished inside the addon without producing a response (a GDScript error — see the editor Output panel)." % str(entry.get("command", "")))
 	response["id"] = id
 	var exec_ms := (Time.get_ticks_usec() - int(entry.get("start_usec", 0))) / 1000.0
+	_recently_completed[id] = true
+	if _recently_completed.size() > _RECENTLY_COMPLETED_MAX:
+		_recently_completed.erase(_recently_completed.keys()[0])
 	deferred_completed.emit(str(entry.get("command", "")), response, exec_ms)
 	return true
 
