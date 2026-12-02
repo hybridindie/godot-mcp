@@ -58,8 +58,7 @@ uv run godot-editor-mcp             # start the MCP server (stdio)
 ## Documentation site
 
 The docs site (https://hybridindie.github.io/godot-mcp/) is a VitePress site in
-`docs/site/` (same tooling and page conventions as the wiki-fabric project).
-It builds via `.github/workflows/deploy-docs.yml` on every push to `main`.
+`docs/site/`. It builds via `.github/workflows/deploy-docs.yml` on every push to `main`.
 
 ```bash
 cd docs/site

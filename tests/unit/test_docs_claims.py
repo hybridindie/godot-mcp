@@ -160,14 +160,6 @@ def test_canonical_contract_wording_is_not_reversed() -> None:
     assert "Below the floor, the client is too new" not in contracts
 
 
-def test_agents_has_one_canonical_wiki_fabric_block() -> None:
-    """AGENTS.md is shared by every harness; keep one wiki-fabric block."""
-    text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert text.count("## wiki-fabric") == 1
-    assert "## wiki-fabric (opencode)" not in text
-    assert text.count("This project is connected to a knowledge fabric") == 1
-
-
 def test_agents_names_the_pinned_fastmcp_version() -> None:
     """AGENTS.md states the FastMCP release; keep it locked to pyproject.toml."""
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
