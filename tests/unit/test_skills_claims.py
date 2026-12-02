@@ -28,8 +28,24 @@ PLAYTEST = SKILLS_DIR / "godot-playtest-and-debug" / "SKILL.md"
 # A backticked all-caps token shaped like an error code.
 _CODE_TOKEN = re.compile(r"`([A-Z][A-Z_]{3,})`")
 # Code-shaped constants that are not error codes: environment variables and
-# Godot engine enums.
-_NON_ERROR_PREFIXES = ("GODOT_MCP_", "PROCESS_MODE_", "TYPE_")
+# Godot engine enums. Listed explicitly (not by prefix) so a fabricated
+# GODOT_MCP_* name still fails the ErrorCode pin.
+_EXEMPT_TOKENS = {
+    "GODOT_MCP_CHECK_UPDATES",
+    "GODOT_MCP_DEFAULT_TOOLSETS",
+    "GODOT_MCP_GODOT_BIN",
+    "GODOT_MCP_PROJECT_DIR",
+    "PROCESS_MODE_ALWAYS",
+    "PROCESS_MODE_INHERIT",
+}
+
+
+@pytest.fixture(autouse=True)
+def _pinned_default_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the default surface: GODOT_MCP_DEFAULT_TOOLSETS from the developer's
+    shell (e.g. ``all``) is read at import time and would pre-enable scene_edit,
+    making the gated call pass the gate for a reason unrelated to the claim."""
+    monkeypatch.setattr("mcp_server.toolsets.DEFAULT_ENABLED", frozenset({"inspection"}))
 
 
 def _skill_id(path: Path) -> str:
@@ -37,9 +53,7 @@ def _skill_id(path: Path) -> str:
 
 
 def _error_code_tokens(text: str) -> set[str]:
-    return {
-        token for token in _CODE_TOKEN.findall(text) if not token.startswith(_NON_ERROR_PREFIXES)
-    }
+    return {token for token in _CODE_TOKEN.findall(text) if token not in _EXEMPT_TOKENS}
 
 
 def test_skill_files_found() -> None:
@@ -59,6 +73,13 @@ def test_getting_started_describes_gated_tool_recovery() -> None:
     assert "unknown tool" not in text, "a gated tool returns PRECONDITION_FAILED, not unknown tool"
     assert "next_call" in text
     assert '`required: "toolset"`' in text
+
+
+def test_skills_index_stops_teaching_unknown_tool_recovery() -> None:
+    text = (SKILLS_DIR / "README.md").read_text(encoding="utf-8")
+    assert "`unknown tool`" not in text, (
+        "a gated tool returns PRECONDITION_FAILED + next_call, not unknown tool"
+    )
 
 
 def test_getting_started_names_recovery_codes() -> None:
