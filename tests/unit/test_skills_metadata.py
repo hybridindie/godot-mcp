@@ -156,16 +156,27 @@ def test_getting_started_map_covers_every_toolset() -> None:
     reference = SKILLS_DIR / "godot-getting-started" / "references" / "toolsets.md"
     text = reference.read_text(encoding="utf-8")
     for toolset in sorted(asyncio.run(_toolsets())):
-        assert toolset in text, f"references/toolsets.md is missing the '{toolset}' toolset"
+        assert f"`{toolset}`" in text, f"references/toolsets.md is missing the '{toolset}' toolset"
+
+
+# Always-on text is paid on every model call; keep it a page, not a manual.
+# Lines alone don't bound that cost (a reflowed catalogue beats a line cap), so
+# pin both, mirroring RULES_MAX_CHARS / EXPERT_MAX_CHARS.
+GETTING_STARTED_MAX_CHARS = 7_000
 
 
 def test_getting_started_stays_small() -> None:
-    """The always-on skill is at most 75 lines: catalogues belong in references."""
+    """The always-on skill is at most 75 lines and fits the char budget:
+    catalogues belong in references."""
     path = SKILLS_DIR / "godot-getting-started" / "SKILL.md"
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert len(lines) <= 75, (
-        f"getting-started/SKILL.md is {len(lines)} lines; move catalogues into "
-        "references/ (the budget is 75 lines)"
+    text = path.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 75, (
+        f"getting-started/SKILL.md is {len(text.splitlines())} lines; move "
+        "catalogues into references/ (the budget is 75 lines)"
+    )
+    assert len(text) <= GETTING_STARTED_MAX_CHARS, (
+        f"getting-started/SKILL.md is {len(text)} chars; move catalogues into "
+        "references/ (mirror the RULES_MAX_CHARS / EXPERT_MAX_CHARS budgets)"
     )
 
 
