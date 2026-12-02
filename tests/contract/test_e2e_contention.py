@@ -63,6 +63,29 @@ def test_e2e_workflow_serializes_live_editor_runs() -> None:
     assert concurrency["cancel-in-progress"] is True
 
 
+def test_editor_contract_list_has_one_source() -> None:
+    """The editor-dependent contract list lives once in ``env.E2E_CONTRACTS`` and
+    is expanded by both editor lanes — two hand-maintained copies are how the
+    advisory 4.8 lane silently loses coverage (#938)."""
+    workflow = yaml.safe_load(
+        (_REPO_ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
+    )
+    contracts = workflow["env"]["E2E_CONTRACTS"]
+    assert "tests/contract/test_input_map_undo.py" in contracts
+    runs = [
+        str(step.get("run", ""))
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+    ]
+    editor_runs = [run for run in runs if "uv run pytest -q -p no:cacheprovider" in run]
+    assert len(editor_runs) == 2, "expected the two editor lanes"
+    for run in editor_runs:
+        assert "$E2E_CONTRACTS" in run
+        assert "tests/contract/test_input_map_undo.py" not in run, (
+            "the contract list must not be duplicated in the step"
+        )
+
+
 def test_e2e_bridge_url_is_loopback_ephemeral_and_free() -> None:
     # The OS may hand the same ephemeral port to two sequential probes (it reuses
     # the ephemeral range freely once closed), so *uniqueness across calls* is not
