@@ -375,10 +375,15 @@ func _delete_without_undo(path: String, had_uid: bool, file_size: int, size: int
 	var removed: Array[String] = [path]
 	if had_uid:
 		removed.append(path + ".uid")
+	var errors: Array[String] = []
 	for p: String in removed:
-		DirAccess.remove_absolute(p)
+		var err := DirAccess.remove_absolute(p)
 		if Engine.is_editor_hint():
 			EditorInterface.get_resource_filesystem().update_file(p)
+		if err != OK:
+			errors.append("could not remove '%s' (error %d)" % [p, err])
+	if not errors.is_empty():
+		return _router._fail("FILE_IO_ERROR", "; ".join(errors))
 	if FileAccess.file_exists(path):
 		return _router._ok({
 			"path": path, "deleted": false, "had_uid": had_uid, "tab_closed": tab_closed,

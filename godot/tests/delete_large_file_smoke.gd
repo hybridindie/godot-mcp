@@ -8,13 +8,15 @@ extends SceneTree
 ## reporting undoable=false / reversible_by="vcs" with a VCS-backstop hint.
 ## Headless -s has no EditorInterface.get_editor_undo_redo, so the large-file
 ## path reaching its result without a SCRIPT ERROR is itself the proof that no
-## undo action was created. Prints DELETE_LARGE_TEST_OK, quits 0 on success.
+## undo action was created. When this smoke runs in an editor session, an extra
+## branch captures the real UndoRedo version around a second over-cap delete and
+## asserts it did not move. Prints DELETE_LARGE_TEST_OK, quits 0 on success.
 
 const Router := preload("res://addons/godot_mcp/command_router.gd")
 const FS := preload("res://addons/godot_mcp/handlers/project_fs.gd")
 
 const ENV := "GODOT_MCP_UNDO_MAX_BYTES"
-const PROBE := "res://mcp_large_delete_probe.bin"
+const PROBE := "res://tmp_e2e_large_delete_probe.bin"
 
 
 func _initialize() -> void:
@@ -53,15 +55,7 @@ func _test_cap_parsing(failures: Array[String]) -> void:
 
 func _test_large_delete(failures: Array[String]) -> void:
 	OS.set_environment(ENV, "64")
-	var payload := PackedByteArray()
-	payload.resize(1024)
-	payload.fill(7)
-	var f := FileAccess.open(PROBE, FileAccess.WRITE)
-	f.store_buffer(payload)
-	f.close()
-	var u := FileAccess.open(PROBE + ".uid", FileAccess.WRITE)
-	u.store_string("uid://bmcplargeprobe\n")
-	u.close()
+	_write_probe()
 
 	var router: Variant = Router.new()
 	var resp: Dictionary = router.handle({
@@ -78,3 +72,28 @@ func _test_large_delete(failures: Array[String]) -> void:
 		failures.append("large.hint: expected a VCS-backstop hint naming %s, got '%s'" % [ENV, hint])
 	_eq(failures, "large.file_gone", FileAccess.file_exists(PROBE), false)
 	_eq(failures, "large.uid_gone", FileAccess.file_exists(PROBE + ".uid"), false)
+
+	# Only an editor run can see the real undo history: a second over-cap delete
+	# must not move the UndoRedo version. Headless -s has no editor undo manager.
+	if Engine.is_editor_hint():
+		_write_probe()
+		var version: int = EditorInterface.get_editor_undo_redo().get_version()
+		var again: Dictionary = router.handle({
+			"id": "2", "command": "cmd_delete_resource_file", "params": {"path": PROBE},
+		})
+		_eq(failures, "large.no_undo.ok", again.get("ok"), true)
+		if EditorInterface.get_editor_undo_redo().get_version() != version:
+			failures.append("large.no_undo: the editor UndoRedo history changed on an over-cap delete")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(PROBE))
+
+
+func _write_probe() -> void:
+	var payload := PackedByteArray()
+	payload.resize(1024)
+	payload.fill(7)
+	var f := FileAccess.open(PROBE, FileAccess.WRITE)
+	f.store_buffer(payload)
+	f.close()
+	var u := FileAccess.open(PROBE + ".uid", FileAccess.WRITE)
+	u.store_string("uid://bmcplargeprobe\n")
+	u.close()
