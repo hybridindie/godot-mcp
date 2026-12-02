@@ -30,7 +30,7 @@ Before choosing, read `references/toolsets.md` for the gated map, the always-on 
 
 - **Read-only** never mutates. **Mutating** takes `dry_run=True` to preview. **Destructive** requires `confirm=True` (preview first). **Runtime** needs no flags.
 
-Before reading result honesty fields — `receipt`, `reversible_by`, `undoable`, `aborted_at`, `may_have_applied`, `rescan_pending` — or using the snapshot/diff tools, read `references/result-fields.md`.
+Before reading result honesty fields — `receipt`, `reversible_by`, `undoable`, `aborted_at`, `may_have_applied`, `rescan_pending` — or using the snapshot/diff tools, read `references/result-fields.md`; for approval expiry, `EDITOR_BUSY` and gate order, read `references/approvals-and-readiness.md`.
 
 ## 4. Workflow prompts
 
