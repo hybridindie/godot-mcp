@@ -1,13 +1,17 @@
-# Consolidated GitHub Actions runner pool for hybridindie/godot-mcp.
+# Persistent cache for the `hybridindie-godot-mcp-linux` runner scale set.
 #
-# Generic Linux runner — serves the [self-hosted, linux, hybridindie] jobs:
-# the ci workflow's server job (lint · types · tests) and the eval workflow's
-# variant job. Uses the stock actions-runner image (no Godot, no GPU).
+# The runner itself is an ARC *scale set* defined in the brix repo
+# (`apps/actions-runner-controller/scale-sets/godot-mcp-linux.yaml`, max 4).
+# Scale-set runners are ephemeral, so this NFS volume is what keeps uv's
+# package/python cache warm between them; the template mounts it at
+# /runner/_work/_cache.
 #
-# Replaces the prior hybridindie-godot-mcp-linux RunnerDeployment (identical
-# shape, same cache PVC name). Applied to the ci namespace.
+# The image (ghcr.io/hybridindie/godot-mcp-runner-linux:ubuntu-24.04) is built
+# by .github/workflows/runner-image.yml FROM the upstream actions-runner image,
+# not the summerwind one: ARC scale sets exec /home/runner/run.sh, and the
+# summerwind base only ships /runner/run.sh (the pod exits immediately).
 #
-#   kubectl apply -f k8s/runner-deployment-linux.yml
+#   kubectl apply -f infra/k8s-runner-linux.yml
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -22,49 +26,3 @@ spec:
   resources:
     requests:
       storage: 5Gi
----
-apiVersion: actions.summerwind.dev/v1alpha1
-kind: RunnerDeployment
-metadata:
-  name: hybridindie-godot-mcp-linux
-  namespace: ci
-  labels:
-    app.kubernetes.io/component: runner-pool
-    app.kubernetes.io/name: actions-runner
-spec:
-  replicas: 1
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/component: runner-pool
-        app.kubernetes.io/name: actions-runner
-    spec:
-      ephemeral: true
-      image: summerwind/actions-runner:v2.336.0-ubuntu-24.04
-      labels:
-        - self-hosted
-        - linux
-        - hybridindie
-      nodeSelector:
-        kubernetes.io/os: linux
-      repository: hybridindie/godot-mcp
-      resources:
-        limits:
-          cpu: "2"
-          memory: 4Gi
-        requests:
-          cpu: 500m
-          memory: 1Gi
-      securityContext:
-        fsGroup: 1001
-      tolerations:
-        - effect: NoSchedule
-          key: node.kubernetes.io/unschedulable
-          operator: Exists
-      volumeMounts:
-        - mountPath: /runner/_work/_cache
-          name: cache
-      volumes:
-        - name: cache
-          persistentVolumeClaim:
-            claimName: hybridindie-godot-mcp-linux-cache

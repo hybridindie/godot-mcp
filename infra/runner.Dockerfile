@@ -106,4 +106,18 @@ RUN /opt/godot48/godot --version | grep -Eq "^4[.-]8[.-]beta3([.-]|$)" \
 
 ENV GODOT_BIN=/opt/godot/godot
 
+# Bake uv at the version .github/actions/setup-uv pins, so the CI jobs do not
+# download the binary on every ephemeral run (#750). Keep the two in lockstep.
+ARG UV_VERSION=0.11.29
+ARG UV_TARGET=x86_64-unknown-linux-gnu
+RUN curl -fsSL -o "/tmp/uv-${UV_TARGET}.tar.gz" \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_TARGET}.tar.gz" \
+    && curl -fsSL -o "/tmp/uv-${UV_TARGET}.tar.gz.sha256" \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_TARGET}.tar.gz.sha256" \
+    && (cd /tmp && sha256sum -c "uv-${UV_TARGET}.tar.gz.sha256") \
+    && tar -xzf "/tmp/uv-${UV_TARGET}.tar.gz" -C /tmp \
+    && install -m 0755 "/tmp/uv-${UV_TARGET}/uv" /usr/local/bin/uv \
+    && rm -rf "/tmp/uv-${UV_TARGET}.tar.gz" "/tmp/uv-${UV_TARGET}.tar.gz.sha256" "/tmp/uv-${UV_TARGET}" \
+    && uv --version | grep -q " ${UV_VERSION}"
+
 USER runner

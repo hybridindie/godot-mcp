@@ -95,11 +95,10 @@ permissions:
 # Self-hosted runners share the `hybridindie-godot-mcp-godot-cache` NFS volume,
 # mounted at /opt/uv-cache — outside the runner work dir, because a PVC at or
 # below /home/runner/_work makes the work dir root-owned and the runner cannot
-# start. Keep uv's package and Python caches there instead of setup-uv's
-# actions/cache restore, which hangs on the self-hosted cache service (#579).
+# start. .github/actions/setup-uv points uv's package and Python caches there
+# (and bakes the binary into the image) instead of setup-uv's actions/cache
+# restore, which hangs on the self-hosted cache service (#579).
 env:
-  UV_CACHE_DIR: /opt/uv-cache/uv
-  UV_PYTHON_INSTALL_DIR: /opt/uv-cache/uv-python
   # The editor-dependent contract suites, expanded by both editor lanes below:
   # one list, so the gating 4.7 lane and the advisory 4.8 lane cannot drift
   # (#938). Add a suite here once, not in two run steps.

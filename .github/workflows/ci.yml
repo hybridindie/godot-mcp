@@ -23,13 +23,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Keep uv's package and Python caches out of the workspace. Scale-set runners
-# are ephemeral, so /tmp is as durable as anything and works on both the
-# official and classic images. Step timeouts fail a hung download fast
-# instead of stalling the job (#579).
-env:
-  UV_CACHE_DIR: /tmp/uv-cache
-  UV_PYTHON_INSTALL_DIR: /tmp/uv-python
+# uv's package and Python caches are pointed at the runner's persistent mount by
+# .github/actions/setup-uv (which also bakes the binary into the runner image), so
+# the ephemeral workspace is never used as a cache (#750/#752).
 
 jobs:
   lint:
