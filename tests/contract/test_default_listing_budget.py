@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from fastmcp import Client
 
 from mcp_server.bridge import Bridge
@@ -20,6 +21,15 @@ from tests.fakes import FakeAddonConnection, connector_for
 
 DEFAULT_LISTING_MAX_BYTES = 48_000
 MAX_SINGLE_TOOL_BYTES = 5_200
+
+
+@pytest.fixture(autouse=True)
+def _pinned_default_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the default surface: GODOT_MCP_DEFAULT_TOOLSETS from the developer's
+    shell (e.g. ``all``) is read at import time and would pre-enable more
+    toolsets, inflating the measured listing for a reason unrelated to the
+    tools/list payload (#881)."""
+    monkeypatch.setattr("mcp_server.toolsets.DEFAULT_ENABLED", frozenset({"inspection"}))
 
 
 async def _size_by_tool() -> dict[str, int]:
