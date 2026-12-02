@@ -13,9 +13,9 @@ The current semantics (Epic #889), verified against `approval_middleware.py`,
 
 ## Readiness: `EDITOR_BUSY`
 
-- `EDITOR_BUSY` means the editor is importing, showing a modal, or running
-  another **mutation**. It is not about reads: a pending read never blocks a mutation.
-  A pending read is never refused for being in flight.
+- `EDITOR_BUSY` means the editor is importing, showing a modal, or running another **mutation**.
+  It is not about reads: a pending read never blocks a mutation. A pending read is never
+  refused for being in flight.
 - While a long command runs, the editor is reported **busy**, not disconnected.
   Wait for `godot_health_check()` to report ready, then retry.
 - `TIMEOUT` is different: the command may still have applied. Check
