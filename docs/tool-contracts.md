@@ -1248,9 +1248,12 @@ returns the buffered `events` in the same `godot_input_play_sequence` format, so
 
 Edit the project's Input Map (ProjectSettings `input/` entries) — persists via
 `ProjectSettings.save()` (4.4+ reliable; the reason for the toolset's version gate).
-Mutations persist directly and are **not** UndoRedo-tracked (the contract says so);
-`dry_run` previews without saving. `remove_input_action` and `clear_input_action_events`
-are `destructive` (require `confirm=True`).
+Every mutation is UndoRedo-tracked on the editor's history (`reversible_by: "undo"`)
+and mirrors the change into the running `InputMap`. An action with no events is
+settings-only, so it is removed from the runtime `InputMap` (adding the first event
+registers it again). A failed save returns `INTERNAL_ERROR` and the edit stays live
+for the session; `dry_run` previews without saving. `remove_input_action` and
+`clear_input_action_events` are `destructive` (require `confirm=True`).
 
 | Tool | Params | Returns |
 |------|--------|---------|
@@ -1260,7 +1263,7 @@ are `destructive` (require `confirm=True`).
 | `godot_input_map_clear_action_events` | `action, confirm=False, dry_run=False` | `ClearInputActionEventsResult { action, cleared, dry_run }` (destructive) |
 | `godot_input_map_get_action_events` | `action` | `InputActionEvents { action, deadzone, events[] }` (read_only) |
 
-`event_type` is `key | mouse | joy_button | joy_axis`. Each event is validated up front
+`event_type` is `key | mouse | joypad_button | joypad_motion`. Each event is validated up front
 (`keycode`/`physical_keycode` take Godot key names like `"A"`/`"Space"`; modifiers are
 booleans). `godot_input_map_get_action_events` returns events in exactly the shape
 `add_input_event` accepts — snapshot before editing so the change can be rebuilt; the
