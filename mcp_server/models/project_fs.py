@@ -49,12 +49,18 @@ class UidResolution(BaseModel):
 class DeleteResourceFileResult(BaseModel):
     """Result of deleting a ``res://`` file (issue #217). ``had_uid`` is true when a
     ``.uid`` sidecar was removed alongside it. ``tab_closed`` is true when the deleted
-    file was a scene open in the editor and its (stale) tab was closed (#422)."""
+    file was a scene open in the editor and its (stale) tab was closed (#422).
+
+    A file (plus ``.uid``) over the undo byte cap (``GODOT_MCP_UNDO_MAX_BYTES``,
+    16 MiB default) is deleted without holding its bytes for undo (#910):
+    ``undoable=False``, ``reversible_by="vcs"`` and a hint naming the VCS snapshot
+    backstop (#760)."""
 
     path: str
     deleted: bool = False
     had_uid: bool = False
     tab_closed: bool = False
+    undoable: bool = True
     dry_run: bool = False
     hint: str | None = None
     receipt: ChangeReceipt | None = None

@@ -48,7 +48,7 @@ structured precondition, so an agent can react:
 The recommended flow: `dry_run=true` first (read what will be affected), then
 `confirm=true` when the preview is acceptable. Destructive tools that remove
 state capture that state for undo (e.g. `remove_audio_bus` restores the whole
-bus + effects on undo; `delete_resource_file` restores exact bytes).
+bus + effects on undo; `delete_resource_file` restores exact bytes, except a file over the undo byte cap (`GODOT_MCP_UNDO_MAX_BYTES`, default 16 MiB), which reports `undoable: false` with a VCS hint).
 
 ## Consent tokens (#759)
 
