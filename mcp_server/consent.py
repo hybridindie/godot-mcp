@@ -20,12 +20,7 @@ import json
 import secrets
 import time
 from collections.abc import Callable
-from contextvars import ContextVar
 from typing import Any
-
-# Set by ConsentMiddleware after a webhook-minted token is verified, so the
-# inner ApprovalMiddleware does not ask the same human twice for one call.
-APPROVAL_PRECLEARED: ContextVar[bool] = ContextVar("godot_mcp_approval_precleared", default=False)
 
 # Args that are not part of the *effect* being consented to: ``consent`` is the
 # token itself and ``confirm`` is the accident guard injected on success.

@@ -2,10 +2,11 @@
 
 The core families (node, batch/composite, file/resource/script/shader) build a
 precise receipt in the addon from its read-back. The remaining handlers return
-their normal result fields; this middleware fills a **coarse** receipt for any
-mutating/destructive result that did not supply one, using the addon's result
-flags plus the call's path/value arguments. A handler-specific receipt always
-wins (the middleware is a no-op when ``structured_content["receipt"]`` exists).
+their normal result fields; :func:`apply_receipt` (the receipt stage of the
+call-policy pipeline) fills a **coarse** receipt for any mutating/destructive
+result that did not supply one, using the addon's result flags plus the call's
+path/value arguments. A handler-specific receipt always wins (the stage is a
+no-op when ``structured_content["receipt"]`` exists).
 
 This keeps the receipt guarantee total (every mutating tool carries one) while
 the precise read-back implementations continue to land per domain.
@@ -14,10 +15,12 @@ the precise read-back implementations continue to land per domain.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from fastmcp.server.middleware import Middleware
 from mcp.types import TextContent
+
+if TYPE_CHECKING:
+    from mcp_server.call_policy import CallPlan
 
 from mcp_server.models.receipt import ChangeOp, ReceiptStatus
 
@@ -161,7 +164,7 @@ def _first(result: dict[str, Any], keys: tuple[str, ...]) -> Any:
 async def apply_receipt_schema(mcp: Any) -> None:
     """Advertise the fallback ``receipt`` field on every mutating tool's schema.
 
-    The middleware may add the field at call time; a client validating
+    The receipt stage may add the field at call time; a client validating
     structuredContent against the declared outputSchema must see it declared.
     """
     for tool in await mcp.local_provider.list_tools():
@@ -177,44 +180,28 @@ async def apply_receipt_schema(mcp: Any) -> None:
         props.setdefault("receipt", {"type": "object", "additionalProperties": True})
 
 
-class ReceiptMiddleware(Middleware):
-    """Ensure every successful mutating/destructive result has a receipt."""
-
-    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
-        result = await call_next(context)
-        data = getattr(result, "structured_content", None)
-        if not isinstance(data, dict) or getattr(result, "is_error", False):
-            return result
-        if data.get("receipt") is not None:
-            return result
-        safety_class = await _safety_class(context)
-        if safety_class not in ("mutating", "destructive"):
-            return result
-        name = getattr(getattr(context, "message", None), "name", "<unknown>")
-        args = dict(getattr(context.message, "arguments", None) or {})
-        before = dict(data)
-        data["receipt"] = synthesize_receipt(name, args, data)
-        # Keep the text fallback in step with structuredContent (the MCP spec's
-        # both-directions contract). Only rewrite text that was the JSON of the
-        # result — a custom human summary is left alone.
-        updated = []
-        for block in getattr(result, "content", None) or []:
-            if isinstance(block, TextContent):
-                try:
-                    if json.loads(block.text) == before:
-                        block = block.model_copy(
-                            update={"text": json.dumps(data, ensure_ascii=False)}
-                        )
-                except (TypeError, ValueError):
-                    pass
-            updated.append(block)
-        result.content = updated
+def apply_receipt(plan: CallPlan, result: Any) -> Any:
+    """Fill the coarse receipt on a successful mutating/destructive result."""
+    data = getattr(result, "structured_content", None)
+    if not isinstance(data, dict) or getattr(result, "is_error", False):
         return result
-
-
-async def _safety_class(context: Any) -> str | None:
-    try:
-        tool = await context.fastmcp_context.fastmcp.get_tool(context.message.name)
-    except Exception:
-        return None
-    return (getattr(tool, "meta", None) or {}).get("safety_class")
+    if data.get("receipt") is not None:
+        return result
+    if plan.safety_class not in ("mutating", "destructive"):
+        return result
+    before = dict(data)
+    data["receipt"] = synthesize_receipt(plan.name, plan.args, data)
+    # Keep the text fallback in step with structuredContent (the MCP spec's
+    # both-directions contract). Only rewrite text that was the JSON of the
+    # result — a custom human summary is left alone.
+    updated = []
+    for block in getattr(result, "content", None) or []:
+        if isinstance(block, TextContent):
+            try:
+                if json.loads(block.text) == before:
+                    block = block.model_copy(update={"text": json.dumps(data, ensure_ascii=False)})
+            except (TypeError, ValueError):
+                pass
+        updated.append(block)
+    result.content = updated
+    return result

@@ -117,13 +117,13 @@ from the tool's Pydantic return annotation automatically, so the rule is simply:
   the emitted `structuredContent` validates against the declared schema, and no
   tool on the surface (image tool aside) ships a degenerate schema.
 
-### Human-in-the-loop approval (issue #153, centralized via middleware #330)
+### Human-in-the-loop approval (issue #153, centralized in the call-policy pipeline)
 
 An optional webhook gates `destructive` tools behind a human decision. It is **opt-in**:
 with no webhook configured the gate auto-approves, so evals and headless runs are never
-blocked. The gate runs at the `tools/call` boundary via `ApprovalMiddleware` (issue #330)
-— no per-tool wiring; any tool tagged `destructive` is automatically routed through the
-webhook. Configure via environment:
+blocked. The gate runs at the `tools/call` boundary in the approval stage of the
+call-policy pipeline (ADR 0001) — no per-tool wiring; any tool tagged `destructive` is
+automatically routed through the webhook. Configure via environment:
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
@@ -272,8 +272,9 @@ and the file/resource family (`create_resource`, `set_resource_property`,
 `set_shader_param`, `import_asset`, `delete_resource_file`,
 `move_resource_file`); the remaining mutating tools adopt it as the rollout
 continues. Tools in the remaining domains get a coarse fallback receipt
-synthesized from the addon result flags/paths by `ReceiptMiddleware`; a
-handler-specific read-back replaces it as each domain lands.
+synthesized from the addon result flags/paths by the receipt stage of the
+call-policy pipeline; a handler-specific read-back replaces it as each domain
+lands.
 
 ```json
 {

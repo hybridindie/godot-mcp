@@ -1,4 +1,4 @@
-"""Result-model validation middleware (issue #567).
+"""Result-model validation helpers (issue #567).
 
 When a tool builds its typed result from an addon payload — ``ClassInfo(**result)``,
 ``MonitorResult(**…)``, ``run_or_preview(...)``, and every other ``Model(**payload)``
@@ -8,10 +8,11 @@ call site — a payload that doesn't match the model raises pydantic's
 were wrong when the real bug is "the addon sent the wrong shape" — and carries
 none of pydantic's per-field detail on the wire.
 
-This middleware wraps ``on_call_tool``: a ``pydantic`` ``ValidationError`` escaping
-a tool body is re-raised as a ``ToolError`` whose text carries ``INTERNAL_ERROR``,
-the model name, per-field paths/messages, and truncated inputs, framed so the
-agent can tell "addon payload mismatch" apart from "I sent bad params".
+The invoke stage of the call-policy pipeline wraps ``call_next``: a
+``pydantic`` ``ValidationError`` escaping a tool body is re-raised as a
+``ToolError`` whose text carries ``INTERNAL_ERROR``, the model name, per-field
+paths/messages, and truncated inputs, framed so the agent can tell "addon
+payload mismatch" apart from "I sent bad params".
 
 Request-side parameter validation is deliberately untouched: FastMCP raises its
 own ``fastmcp.exceptions.ValidationError`` for bad *arguments* (already a
@@ -30,8 +31,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastmcp.exceptions import ToolError
-from fastmcp.server.middleware import Middleware
 from pydantic import BaseModel, ValidationError
 
 try:
@@ -86,40 +85,12 @@ def format_result_validation_error(tool: str, model: str, exc: ValidationError) 
     return "\n".join(lines)
 
 
-class ResultValidationMiddleware(Middleware):
-    """Convert result-side pydantic ``ValidationError`` into a structured
-    ``ToolError`` (see module docstring for the #567 rationale)."""
-
-    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
-        try:
-            return await call_next(context)
-        except Exception as exc:
-            # pydantic's ValidationError only — FastMCP's request-side
-            # ``fastmcp.exceptions.ValidationError`` is a different, unrelated type
-            # and must keep its own detailed request-validation error (#567). On
-            # FastMCP 4.1 the body-side error arrives wrapped as ``_ToolBodyError``;
-            # unwrap it to the pydantic error it tags.
-            validation_exc = _as_result_validation_error(exc)
-            if validation_exc is None:
-                raise
-            tool = getattr(getattr(context, "message", None), "name", "<unknown>")
-            model = _model_name(validation_exc)
-            text = format_result_validation_error(tool, model, validation_exc)
-            logger.error(
-                "result-model validation failed for tool %s (model %s)",
-                tool,
-                model,
-                exc_info=True,
-            )
-            raise ToolError(text) from exc
-
-
-def _as_result_validation_error(exc: BaseException) -> ValidationError | None:
+def as_result_validation_error(exc: BaseException) -> ValidationError | None:
     """Return the pydantic ``ValidationError`` behind a tool-body failure, or
     ``None`` when ``exc`` is not a result-side error (e.g. a request-side
     argument-validation failure, which must stay untouched).
 
-    On FastMCP 4.1 the body error reaches the middleware already mapped to a
+    On FastMCP 4.1 the body error reaches the invoke stage already mapped to a
     ``ToolError`` whose ``__cause__`` chain is ``_ToolBodyError`` →
     ``pydantic.ValidationError``. Keying on the ``_ToolBodyError`` tag (which
     only ever marks a body error) keeps request-side failures — whose chain has
@@ -140,14 +111,15 @@ def _as_result_validation_error(exc: BaseException) -> ValidationError | None:
     return None
 
 
-def _model_name(exc: ValidationError) -> str:
+def model_name(exc: ValidationError) -> str:
     """Best-effort name of the model that failed, from the error title."""
     title = getattr(exc, "title", "") or ""
     return title.split()[0] if title else "<unknown model>"
 
 
 __all__ = [
-    "ResultValidationMiddleware",
+    "as_result_validation_error",
     "format_result_validation_error",
+    "model_name",
     "BaseModel",  # re-export convenience for tests
 ]
