@@ -230,6 +230,7 @@ def create_server(
                 consent=consent,
                 approval=approval,
                 guard=GuardApprover(approval),
+                token_approval=bool(config.consent_secret or approval.webhook_url),
             )
         )
     )
@@ -284,7 +285,12 @@ def create_server(
     register_debug_workflow(mcp, bridge, config, runner)
     register_project_scaffold(mcp, bridge)
     register_safety_tools(mcp)
-    register_consent_tool(mcp, consent, approval)
+    register_consent_tool(
+        mcp,
+        consent,
+        approval,
+        token_approval_configured=bool(config.consent_secret or approval.webhook_url),
+    )
 
     # Gate the tool surface by category (server-global via the pipeline above).
     manager = ToolsetManager(mcp, bridge=bridge, middleware=toolset_mw)
