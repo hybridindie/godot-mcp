@@ -402,8 +402,9 @@ def test_synthesize_receipt_status_and_op() -> None:
 
 
 async def test_every_mutating_tool_is_receipt_covered() -> None:
-    """Every mutating/destructive tool is covered by the receipt middleware (#756)."""
-    from mcp_server.receipt_middleware import ReceiptMiddleware, synthesize_receipt
+    """Every mutating/destructive tool is covered by the receipt stage (#756)."""
+    from mcp_server.call_policy import STAGES
+    from mcp_server.receipt_middleware import synthesize_receipt
 
     server = _server(_responder)
     tools = await server.local_provider.list_tools()
@@ -411,8 +412,8 @@ async def test_every_mutating_tool_is_receipt_covered() -> None:
         t for t in tools if (t.meta or {}).get("safety_class") in ("mutating", "destructive")
     ]
     assert len(mutating) >= 90, f"expected the full mutating surface, got {len(mutating)}"
-    assert any(isinstance(m, ReceiptMiddleware) for m in server.middleware), (
-        "ReceiptMiddleware must be registered to fill fallback receipts"
+    assert "receipt_stage" in [stage.__name__ for stage in STAGES], (
+        "receipt_stage must be in the pipeline to fill fallback receipts"
     )
     for tool in mutating:
         receipt = synthesize_receipt(tool.name, {}, {})

@@ -1,0 +1,426 @@
+"""One call-policy pipeline for ``tools/call`` (ADR 0001, issue #967).
+
+The tools/call boundary used to cross nine FastMCP middlewares, six of which
+called ``ctx.fastmcp.get_tool(name)`` and re-read ``message.arguments``. The
+order that made them correct was a comment in ``create_server``; the #872
+coercion-order bug came from exactly that.
+
+:class:`CallPolicyMiddleware` is now the only FastMCP middleware on the call
+path. It resolves the tool (and its effective safety class) **once** into a
+:class:`CallPlan`, then runs one explicit, ordered list of plain async stages
+(:data:`STAGES`). Stages are functions over the plan and are unit-testable by
+name; the middleware is only the FastMCP adapter and the error-shaping boundary.
+
+The order is the ADR's table: resolve → coerce → toolset → undeclared →
+readiness → consent → approval → invoke → receipt. Any error raised by a stage
+or by the tool body is shaped into the structured tool-error envelope by the
+adapter.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ValidationError as FastMCPValidationError
+from fastmcp.server.middleware import Middleware, MiddlewareContext
+
+from mcp_server.agent_error_middleware import (
+    error_result,
+    undeclared_arguments,
+    undeclared_result,
+    unknown_from_message,
+)
+from mcp_server.agent_errors import AgentToolError
+from mcp_server.approval_middleware import GuardApprover
+from mcp_server.bridge import Bridge
+from mcp_server.coercion_middleware import coerce_arguments
+from mcp_server.consent import ConsentError, ConsentManager
+from mcp_server.models.envelope import NextCall
+from mcp_server.receipt_middleware import apply_receipt
+from mcp_server.result_validation_middleware import (
+    as_result_validation_error,
+    format_result_validation_error,
+    model_name,
+)
+from mcp_server.safety import ApprovalGate, PreconditionError, approval_gated
+from mcp_server.subcommand_policy import effective_safety_class
+from mcp_server.suggestions import suggest
+from mcp_server.tools.consent import DESCRIBE_TOOL
+from mcp_server.toolset_middleware import ToolsetMiddleware
+
+logger = logging.getLogger(__name__)
+
+_READY_MUTATING = ("mutating", "destructive")
+
+
+@dataclass
+class CallPlan:
+    """Everything the stages need, resolved once for one ``tools/call``."""
+
+    name: str
+    tool: Any | None
+    args: dict[str, Any]
+    safety_class: str | None
+    effective_safety_class: str | None = None
+    # A consent token already carries the human approval for this exact call.
+    precleared: bool = False
+
+
+@dataclass(frozen=True)
+class CallServices:
+    """Per-server dependencies the stages use (no per-call lookups)."""
+
+    toolset: ToolsetMiddleware
+    bridge: Bridge
+    consent: ConsentManager
+    approval: ApprovalGate
+    guard: GuardApprover
+
+
+@dataclass
+class CallRun:
+    """One pass through the pipeline: the context, plan and result slot."""
+
+    context: Any
+    call_next: Any
+    services: CallServices
+    plan: CallPlan | None = None
+    result: Any = None
+    early: Any = None
+
+
+async def resolve_stage(run: CallRun) -> None:
+    """Stage 1: resolve the tool once (the only ``get_tool`` for this call)."""
+    context = run.context
+    message = context.message
+    name = getattr(message, "name", "")
+    args = dict(getattr(message, "arguments", None) or {})
+    fctx = getattr(context, "fastmcp_context", None)
+    fastmcp = getattr(fctx, "fastmcp", None) if fctx is not None else None
+
+    tool: Any | None = None
+    if fastmcp is not None:
+        try:
+            tool = await fastmcp.get_tool(name)
+        except ToolError:
+            # FastMCP's own no-such-tool signal; its normal not-found path
+            # reports it, so the gates pass through.
+            tool = None
+        except Exception:
+            # Fail open like the old sibling gates (#369): the tool's own
+            # validation and confirm gate still run. Logged once at ERROR so a
+            # persistent lookup failure is visible, not silent.
+            logger.error(
+                "unexpected error looking up tool %r; skipping the policy gates "
+                "(the tool's own validation still runs)",
+                name,
+                exc_info=True,
+            )
+            tool = None
+
+    safety_class = (getattr(tool, "meta", None) or {}).get("safety_class") if tool else None
+    run.plan = CallPlan(
+        name=name,
+        tool=tool,
+        args=args,
+        safety_class=safety_class,
+        effective_safety_class=safety_class,
+    )
+
+
+async def coerce_stage(run: CallRun) -> None:
+    """Stage 2: repair stringified arguments before any gate reads them (#872)."""
+    plan = _plan(run)
+    if plan.tool is None or not plan.args:
+        return
+    try:
+        coerced = coerce_arguments(getattr(plan.tool, "parameters", None), plan.args)
+    except Exception:
+        # Fail-open: leave the original arguments for normal validation.
+        logger.debug("argument coercion skipped for %s", plan.name, exc_info=True)
+        return
+    if coerced != plan.args:
+        plan.args = coerced
+        run.context.message.arguments = coerced
+
+    # The batch tool's effective class depends on its (now canonical) entries.
+    fctx = getattr(run.context, "fastmcp_context", None)
+    fastmcp = getattr(fctx, "fastmcp", None) if fctx is not None else None
+    if fastmcp is None:
+        return
+    try:
+        plan.effective_safety_class = await effective_safety_class(fastmcp, plan.tool, plan.args)
+    except Exception:
+        plan.effective_safety_class = plan.safety_class
+
+
+async def gate_toolset_stage(run: CallRun) -> None:
+    """Stage 3: refuse a tool whose toolset is disabled (#877)."""
+    plan = _plan(run)
+    if plan.tool is None or run.services.toolset.is_visible(plan.tool):
+        return
+    tags = set(getattr(plan.tool, "tags", set()) or set()) - {"core"}
+    category = next(iter(tags), None)
+    raise AgentToolError(
+        "PRECONDITION_FAILED",
+        f"Tool '{plan.name}' is not enabled. "
+        f"Call godot_list_toolsets() to see available toolsets, then "
+        f"godot_enable_toolset(category) to expose its tools.",
+        required="toolset",
+        next_call=(
+            NextCall(
+                tool="godot_enable_toolset",
+                args={"category": category},
+                reason=f"enable the '{category}' toolset",
+            )
+            if category
+            else None
+        ),
+    )
+
+
+async def gate_undeclared_stage(run: CallRun) -> None:
+    """Stage 4: refuse argument names absent from the tool's input schema (#877)."""
+    plan = _plan(run)
+    if plan.tool is None or not plan.args:
+        return
+    schema = getattr(plan.tool, "parameters", None)
+    if not isinstance(schema, dict) or schema.get("additionalProperties") not in (None, False):
+        return
+    declared = schema.get("properties") or {}
+    undeclared = [name for name in plan.args if name != "consent" and name not in declared]
+    if not undeclared:
+        return
+    accepted = list(declared.keys())
+    # Only offer a rename when a single unknown remains; otherwise the suggested
+    # call would still carry the other undeclared names and fail again.
+    rename = undeclared[0] if len(undeclared) == 1 else ""
+    next_call = _renamed_next_call(plan, rename, accepted)
+    run.early = undeclared_result(plan.name, undeclared, accepted, next_call)
+
+
+async def gate_readiness_stage(run: CallRun) -> None:
+    """Stage 5: refuse a mutating call while the editor is not ready (#762)."""
+    plan = _plan(run)
+    if plan.tool is None or plan.safety_class not in _READY_MUTATING:
+        return
+    if plan.args.get("dry_run"):
+        return
+    status = run.services.bridge.editor_status
+    if status == "stale":
+        raise AgentToolError(
+            "BRIDGE_DISCONNECTED",
+            "The editor stopped responding (no heartbeat within 5s) — re-open Godot "
+            "and check the addon's status dock.",
+            required="bridge_connected",
+            next_call=NextCall(
+                tool="godot_health_check",
+                args={},
+                reason="check whether the editor is reachable",
+            ),
+        )
+    if status in ("importing", "modal", "busy"):
+        raise AgentToolError(
+            "EDITOR_BUSY",
+            f"The editor is {status}; this mutating call was not sent. "
+            "Wait for it to finish and retry.",
+            required="editor_ready",
+            next_call=NextCall(
+                tool="godot_health_check",
+                args={},
+                reason=f"check the editor status (currently {status})",
+            ),
+        )
+
+
+async def gate_consent_stage(run: CallRun) -> None:
+    """Stage 6a: verify a consent token, or require one (#759)."""
+    plan = _plan(run)
+    if plan.tool is None or plan.safety_class != "destructive":
+        return
+
+    if plan.args.get("dry_run"):
+        # Previews never mutate; the approval gate short-circuits them too.
+        plan.args.pop("consent", None)
+        run.context.message.arguments = plan.args
+        return
+
+    token = plan.args.pop("consent", None)
+    # The webhook path needs a token bound to the approved args. The guard
+    # pattern is itself the approval at call time, so it stays token-optional.
+    approval_required = bool(run.services.approval.webhook_url)
+    if token:
+        try:
+            run.services.consent.verify(plan.name, plan.args, str(token))
+        except ConsentError as exc:
+            raise _consent_error(plan, exc.hint) from exc
+        if _has_confirm(plan.tool):
+            plan.args["confirm"] = True
+        run.context.message.arguments = plan.args
+        # A webhook-minted token already carries human approval for these
+        # exact args; don't ask the same human twice.
+        plan.precleared = approval_required
+        return
+
+    run.context.message.arguments = plan.args
+    if approval_required:
+        raise _consent_error(
+            plan,
+            "This destructive call requires a consent token because approval is "
+            "configured. Call describe_tool with the exact args first.",
+        )
+
+
+async def gate_approval_stage(run: CallRun) -> None:
+    """Stage 6b: route the call through the configured approver."""
+    plan = _plan(run)
+    if plan.tool is None or plan.precleared or plan.args.get("dry_run"):
+        return
+
+    safety_class = plan.effective_safety_class or plan.safety_class or ""
+    if not approval_gated(safety_class, getattr(plan.tool, "meta", None)):
+        return
+
+    approval = run.services.approval
+    if approval.webhook_url:
+        try:
+            await approval.require(plan.name, safety_class, plan.args)
+        except PreconditionError as exc:
+            raise exc.as_tool_error() from exc
+        return
+
+    if approval.require_approval:
+        result = await run.services.guard.approve(run.context, safety_class, plan.args)
+        if result is not None:
+            run.early = result
+
+
+async def invoke_stage(run: CallRun) -> None:
+    """Stage 7: invoke the tool, mapping result-model failures (#567)."""
+    try:
+        run.result = await run.call_next(run.context)
+    except Exception as exc:
+        # pydantic's ValidationError only — FastMCP's request-side
+        # ``fastmcp.exceptions.ValidationError`` is a different type. On FastMCP
+        # 4.1 a body-side error arrives wrapped as ``_ToolBodyError``; unwrap it.
+        validation_exc = as_result_validation_error(exc)
+        if validation_exc is None:
+            raise
+        tool = _plan(run).name
+        model = model_name(validation_exc)
+        logger.error(
+            "result-model validation failed for tool %s (model %s)",
+            tool,
+            model,
+            exc_info=True,
+        )
+        raise ToolError(format_result_validation_error(tool, model, validation_exc)) from exc
+
+
+async def receipt_stage(run: CallRun) -> None:
+    """Stage 8: fill the coarse receipt on a successful mutation (#756)."""
+    run.result = apply_receipt(_plan(run), run.result)
+
+
+STAGES = (
+    resolve_stage,
+    coerce_stage,
+    gate_toolset_stage,
+    gate_undeclared_stage,
+    gate_readiness_stage,
+    gate_consent_stage,
+    gate_approval_stage,
+    invoke_stage,
+    receipt_stage,
+)
+
+
+class CallPolicyMiddleware(Middleware):
+    """The single FastMCP adapter around :data:`STAGES`."""
+
+    def __init__(self, services: CallServices) -> None:
+        self.services = services
+
+    async def on_list_tools(self, context: MiddlewareContext, call_next: Any) -> Any:
+        # Single implementation of the listing filter lives with the state.
+        return await self.services.toolset.on_list_tools(context, call_next)
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
+        run = CallRun(context=context, call_next=call_next, services=self.services)
+        try:
+            for stage in STAGES:
+                await stage(run)
+                if run.early is not None:
+                    return run.early
+            return run.result
+        except AgentToolError as exc:
+            return error_result(str(exc), exc.structured_payload())
+        except FastMCPValidationError as exc:
+            undeclared = undeclared_arguments(exc)
+            if not undeclared:
+                raise
+            return _request_undeclared_result(run, undeclared)
+        except ToolError as exc:
+            # FastMCP masks a TransformedTool's plain TypeError into a
+            # ToolError; recover the unknown-argument case from the text.
+            undeclared = unknown_from_message(str(exc))
+            if not undeclared:
+                raise
+            return _request_undeclared_result(run, undeclared)
+
+
+def _plan(run: CallRun) -> CallPlan:
+    plan = run.plan
+    if plan is None:  # pragma: no cover - resolve always runs first
+        raise RuntimeError("call-policy plan resolved out of order")
+    return plan
+
+
+def _has_confirm(tool: Any) -> bool:
+    props = (getattr(tool, "parameters", None) or {}).get("properties") or {}
+    return "confirm" in props
+
+
+def _consent_error(plan: CallPlan, hint: str) -> AgentToolError:
+    clean = {k: v for k, v in plan.args.items() if k not in ("consent", "confirm")}
+    return AgentToolError(
+        "CONSENT_MISMATCH",
+        hint,
+        required="consent",
+        next_call=NextCall(
+            tool=DESCRIBE_TOOL,
+            args={"tool": plan.name, "args": clean},
+            reason="mint a consent token for these exact arguments",
+        ),
+    )
+
+
+def _renamed_next_call(plan: CallPlan, undeclared: str, accepted: list[str]) -> NextCall | None:
+    if not accepted or not undeclared:
+        return None
+    closest = suggest(undeclared, accepted, n=1)
+    if not closest:
+        return None
+    args = dict(plan.args)
+    value = args.pop(undeclared, None)
+    if value is None:
+        return None
+    args[closest[0]] = value
+    return NextCall(
+        tool=plan.name,
+        args=args,
+        reason=f"rename '{undeclared}' to '{closest[0]}'",
+    )
+
+
+def _request_undeclared_result(run: CallRun, undeclared: list[str]) -> Any:
+    plan = run.plan
+    name = plan.name if plan is not None else getattr(run.context.message, "name", "<unknown>")
+    schema = getattr(plan.tool, "parameters", None) if plan and plan.tool else None
+    accepted = list(((schema or {}).get("properties") or {}).keys())
+    rename = undeclared[0] if len(undeclared) == 1 else ""
+    next_call = _renamed_next_call(plan, rename, accepted) if plan is not None else None
+    return undeclared_result(name, undeclared, accepted, next_call)

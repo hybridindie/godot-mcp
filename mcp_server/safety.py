@@ -339,8 +339,9 @@ class ApprovalGate:
         """Block ``action`` unless the webhook approves it. No-op without a webhook.
 
         The guard pattern (``require_approval=True`` + no webhook) is handled by
-        :class:`~mcp_server.approval_middleware.ApprovalMiddleware`, which returns
-        an ``InputRequiredResult`` before reaching this method.
+        :class:`~mcp_server.approval_middleware.GuardApprover` via the approval
+        stage, which returns an ``InputRequiredResult`` before reaching this
+        method.
         """
         if not self.webhook_url:
             return  # opt-in: no webhook configured → auto-approve

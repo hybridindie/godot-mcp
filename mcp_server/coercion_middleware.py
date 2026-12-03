@@ -1,11 +1,11 @@
-"""Argument coercion middleware — repairs stringified JSON parameters at the tools/call boundary.
+"""Argument coercion stage — repairs stringified JSON parameters at the tools/call boundary.
 
 Some MCP client harnesses serialize nested JSON objects/arrays (and even scalars)
 as *strings* when constructing ``tools/call`` arguments. Pydantic then rejects
 every ``properties``/``value``/``events``-style parameter with a ``dict_type``
 validation error, silently making large parts of the tool surface unusable from
 those clients. The server cannot change what the client sends, but it can
-normalize it: this middleware walks the called tool's own input schema and
+normalize it: this stage walks the called tool's own input schema and
 re-parses string arguments back into the shapes the schema declares.
 
 Rules (conservative — a call that would have succeeded is never altered):
@@ -24,12 +24,7 @@ path reports the original problem.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any
-
-from fastmcp.server.middleware import Middleware
-
-logger = logging.getLogger(__name__)
 
 _BOOLS = {"true": True, "false": False}
 
@@ -209,33 +204,3 @@ def coerce_arguments(schema: dict[str, Any] | None, arguments: dict[str, Any]) -
         sub = props.get(key) if isinstance(props, dict) else None
         out[key] = _coerce_value(val, _resolve(sub, schema), schema)
     return out
-
-
-class ArgumentCoercionMiddleware(Middleware):
-    """Apply :func:`coerce_arguments` to every ``tools/call`` before validation.
-
-    Registered directly inside ``AgentErrorMiddleware`` (which stays outermost to
-    catch every error) so every argument-reading gate (readiness, consent,
-    approval, toolset gating) sees properly typed ``dry_run``/``confirm``/
-    ``category`` values (#872).
-    """
-
-    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
-        message = context.message
-        arguments = getattr(message, "arguments", None)
-        if isinstance(arguments, dict) and arguments:
-            try:
-                fastmcp = getattr(getattr(context, "fastmcp_context", None), "fastmcp", None)
-                tool = await fastmcp.get_tool(message.name) if fastmcp is not None else None
-                if tool is not None:
-                    coerced = coerce_arguments(tool.parameters, arguments)
-                    if coerced != arguments:
-                        message.arguments = coerced
-            except Exception:
-                # Fail-open: leave the original arguments for normal validation.
-                logger.debug(
-                    "argument coercion skipped for %s",
-                    getattr(message, "name", "?"),
-                    exc_info=True,
-                )
-        return await call_next(context)

@@ -11,13 +11,14 @@ import json
 import secrets
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import MiddlewareContext
 
 import mcp_server.approval_middleware as approval_middleware
-from mcp_server.approval_middleware import APPROVE_KEY, ApprovalMiddleware, seal_request_state
+from mcp_server.approval_middleware import APPROVE_KEY, GuardApprover, seal_request_state
 from mcp_server.safety import ApprovalGate
 
 pytestmark = pytest.mark.asyncio
@@ -46,7 +47,7 @@ _ARGS = {"parent_path": ".", "node_type": "Node2D", "node_name": "X"}
 
 
 def _sealed(
-    middleware: ApprovalMiddleware,
+    middleware: GuardApprover,
     params: dict[str, Any],
     *,
     key: bytes | None = None,
@@ -64,33 +65,30 @@ def _sealed(
     return seal_request_state(key or middleware._state_key, payload)  # noqa: SLF001
 
 
-async def _first_round_state(middleware: ApprovalMiddleware, arguments: dict[str, Any]) -> str:
+async def _first_round_state(middleware: GuardApprover, arguments: dict[str, Any]) -> str:
     """Seal state through the real first round (no input responses yet)."""
     context = _context(arguments=arguments, request_state=None)
     context.fastmcp_context.input_responses = None
 
-    async def call_next(_ctx: Any) -> str:
-        raise AssertionError("the first round must ask, not run")
-
-    result = await middleware.on_call_tool(context, call_next)
+    result = await middleware.approve(cast(MiddlewareContext[Any], context), "mutating", arguments)
+    assert result is not None, "the first round must ask, not run"
     state = result.input_required.request_state
     assert isinstance(state, str)
     return state
 
 
-async def _run(middleware: ApprovalMiddleware, context: Any) -> list[bool]:
+async def _run(middleware: GuardApprover, context: Any) -> list[bool]:
     ran: list[bool] = []
-
-    async def call_next(_ctx: Any) -> str:
+    result = await middleware.approve(
+        cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+    )
+    if result is None:
         ran.append(True)
-        return "ran"
-
-    await middleware.on_call_tool(context, call_next)
     return ran
 
 
 async def test_approval_for_other_arguments_does_not_run_the_tool() -> None:
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     # Correctly sealed for the approved call, so only the tool/params binding
     # can refuse the continuation (not the signature check).
     approved_state = _sealed(
@@ -100,15 +98,10 @@ async def test_approval_for_other_arguments_does_not_run_the_tool() -> None:
         arguments={"parent_path": ".", "node_type": "Node2D", "node_name": "Different"},
         request_state=approved_state,
     )
-    ran: list[bool] = []
-
-    async def call_next(_ctx: Any) -> str:
-        ran.append(True)
-        return "ran"
-
     with pytest.raises(ToolError, match=_MISMATCH):
-        await middleware.on_call_tool(context, call_next)
-    assert ran == []
+        await middleware.approve(
+            cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+        )
 
 
 async def test_continuation_without_request_state_does_not_run_the_tool() -> None:
@@ -116,28 +109,23 @@ async def test_continuation_without_request_state_does_not_run_the_tool() -> Non
         arguments={"parent_path": ".", "node_type": "Node2D", "node_name": "X"},
         request_state=None,
     )
-    ran: list[bool] = []
-
-    async def call_next(_ctx: Any) -> str:
-        ran.append(True)
-        return "ran"
-
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     with pytest.raises(ToolError, match=_MISMATCH):
-        await middleware.on_call_tool(context, call_next)
-    assert ran == []
+        await middleware.approve(
+            cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+        )
 
 
 async def test_matching_sealed_state_runs_the_tool() -> None:
     """Positive control: the denials above are about the binding, not over-broad."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     context = _context(arguments=dict(_ARGS), request_state=_sealed(middleware, dict(_ARGS)))
     assert await _run(middleware, context) == [True]
 
 
 async def test_state_signed_with_another_key_does_not_run_the_tool() -> None:
     """Same tool and params, wrong key: only the signature check can refuse it."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     forged = _sealed(middleware, dict(_ARGS), key=b"\x00" * 32)
     context = _context(arguments=dict(_ARGS), request_state=forged)
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -147,7 +135,7 @@ async def test_state_signed_with_another_key_does_not_run_the_tool() -> None:
 async def test_non_ascii_signature_is_a_structured_denial() -> None:
     """A client-controlled non-ASCII ``sig`` must deny like any tampering, not
     raise TypeError out of hmac.compare_digest."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = _sealed(middleware, dict(_ARGS)).replace('"sig": "', '"sig": "caf\u00e9')
     context = _context(arguments=dict(_ARGS), request_state=state)
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -156,7 +144,7 @@ async def test_non_ascii_signature_is_a_structured_denial() -> None:
 
 async def test_approval_for_other_tool_does_not_run_the_tool() -> None:
     """Identical args, different tool: only the tool half of the binding refuses it."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = _sealed(middleware, dict(_ARGS), tool="godot_scene_edit_rename_node")
     context = _context(arguments=dict(_ARGS), request_state=state)
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -165,7 +153,7 @@ async def test_approval_for_other_tool_does_not_run_the_tool() -> None:
 
 async def test_state_sealed_for_another_safety_class_does_not_run_the_tool() -> None:
     """The sealed class must equal the class recomputed for the continuation."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = _sealed(middleware, dict(_ARGS), safety_class="read_only")
     context = _context(arguments=dict(_ARGS), request_state=state)
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -173,14 +161,14 @@ async def test_state_sealed_for_another_safety_class_does_not_run_the_tool() -> 
 
 
 async def test_first_use_of_a_sealed_state_runs_the_tool() -> None:
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = await _first_round_state(middleware, dict(_ARGS))
     context = _context(arguments=dict(_ARGS), request_state=state)
     assert await _run(middleware, context) == [True]
 
 
 async def test_replayed_state_does_not_run_the_tool_twice() -> None:
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = await _first_round_state(middleware, dict(_ARGS))
     assert await _run(middleware, _context(arguments=dict(_ARGS), request_state=state)) == [True]
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -189,7 +177,7 @@ async def test_replayed_state_does_not_run_the_tool_twice() -> None:
 
 async def test_expired_state_does_not_run_the_tool() -> None:
     now = [1_000.0]
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True), clock=lambda: now[0])
+    middleware = GuardApprover(ApprovalGate(require_approval=True), clock=lambda: now[0])
     state = await _first_round_state(middleware, dict(_ARGS))
     now[0] += 121.0
     context = _context(arguments=dict(_ARGS), request_state=state)
@@ -199,7 +187,7 @@ async def test_expired_state_does_not_run_the_tool() -> None:
 
 async def test_lone_surrogate_signature_is_a_structured_denial() -> None:
     """json.loads accepts "\\ud800"; it must deny, not raise UnicodeEncodeError."""
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     payload = json.loads(_sealed(middleware, dict(_ARGS)))
     payload["sig"] = "\ud800"
     context = _context(arguments=dict(_ARGS), request_state=json.dumps(payload))
@@ -213,7 +201,7 @@ async def test_deeply_nested_state_is_a_structured_denial() -> None:
     The depth must exceed the C decoder's own limit (5000 levels still parses on
     CPython 3.13), or the test never reaches the RecursionError path.
     """
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     depth = 100_000
     context = _context(arguments=dict(_ARGS), request_state="[" * depth + "]" * depth)
     with pytest.raises(ToolError, match=_MISMATCH):
@@ -230,7 +218,7 @@ async def test_spent_nonce_cap_denies_instead_of_evicting_a_live_nonce() -> None
     """#918: at the cap with every nonce live, deny the new continuation; never
     drop a live nonce (that would let its approval be replayed once)."""
     now = [1_000.0]
-    middleware = ApprovalMiddleware(
+    middleware = GuardApprover(
         ApprovalGate(require_approval=True), clock=lambda: now[0], max_used=2
     )
     spent = [await _first_round_state(middleware, dict(_ARGS)) for _ in range(2)]
@@ -266,7 +254,7 @@ async def test_state_that_parses_but_cannot_reserialize_is_a_structured_denial(
     the serializer instead, so the test pins the guard rather than the
     interpreter's depth behaviour.
     """
-    middleware = ApprovalMiddleware(ApprovalGate(require_approval=True))
+    middleware = GuardApprover(ApprovalGate(require_approval=True))
     state = _sealed(middleware, dict(_ARGS))
 
     def cannot_reserialize(_payload: dict[str, Any]) -> bytes:

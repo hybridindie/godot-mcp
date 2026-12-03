@@ -1,23 +1,19 @@
-"""Approval-gate middleware (issue #330, extended by #346).
+"""Durable guard-pattern approval (issues #346, #876, ADR 0001).
 
-Centralizes the webhook ``ApprovalGate`` at the ``tools/call`` boundary so the
-``approval`` parameter no longer threads through ~6 register modules. The
-middleware inspects the called tool's ``safety_class`` meta (already set on
-every tool via ``safety.py``) and routes ``destructive`` calls through
-``approval.require(...)`` before the tool runs. ``dry_run`` short-circuits the
-gate (a preview never needs approval).
+The guard is a **backend of the approval stage** in the call-policy pipeline
+(:mod:`mcp_server.call_policy`), not an independent middleware. When approval is
+configured as ``require_approval`` and no token was presented, the stage calls
+:class:`GuardApprover`:
 
-The ``confirm`` bool check (``require_confirmation``) stays in each tool's
-body — it's the tool's own schema-level gate, not the webhook gate.
+- first round: return an ``InputRequiredResult`` (an elicitation the client
+  fulfils and re-calls);
+- second round: inspect the answer in ``ctx.input_responses`` to either allow
+  the tool or deny it.
 
-Issue #346 adds the **guard pattern**: when ``require_approval`` is set and
-no webhook is configured, a ``mutating``/``destructive`` tool returns an
-``InputRequiredResult`` (an elicitation the client fulfils and re-calls) on
-its first round, and the second round inspects the answer in
-``ctx.input_responses`` to either run the tool or deny. This is durable (no
-server-side state — the tool name + params + safety_class round-trip through
-``request_state``) and works on the sessionless protocol Godot Editor MCP uses by
-design (see ``.claude/rules/async-patterns.md``).
+This is durable (no server-side state beyond used nonces — the tool name +
+params + safety class round-trip through ``request_state``) and works on the
+sessionless protocol Godot Editor MCP uses by design (see
+``.claude/rules/async-patterns.md``).
 
 Issue #876 binds the approval to the call it approved: ``request_state`` is
 sealed with an HMAC-SHA256 under a per-process key, and the continuation round
@@ -33,24 +29,19 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import logging
 import re
 import secrets
 import time
 from collections.abc import Callable
 from typing import Any
 
-from fastmcp.exceptions import ToolError
-from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.server.middleware import MiddlewareContext
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
-from mcp_server.consent import APPROVAL_PRECLEARED, canonical_args
+from mcp_server.consent import canonical_args
 from mcp_server.models.envelope import ErrorCode
-from mcp_server.safety import ApprovalGate, PreconditionError, approval_gated
-from mcp_server.subcommand_policy import effective_safety_class
-
-logger = logging.getLogger(__name__)
+from mcp_server.safety import ApprovalGate, PreconditionError
 
 # The elicitation key the guard uses for the approve/deny ask. The client's
 # answer arrives in ``ctx.input_responses[APPROVE_KEY]`` on the next round.
@@ -160,21 +151,12 @@ def _build_input_required(
     )
 
 
-class ApprovalMiddleware(Middleware):
-    """Route ``destructive``/``mutating`` tool calls through approval.
+class GuardApprover:
+    """One round of the durable guard-pattern approval (issues #346/#876).
 
-    Three modes, in precedence order:
-
-    1. ``dry_run=True`` → short-circuit (previews never need approval).
-    2. Webhook configured → existing behavior: ``ApprovalGate.require()`` POSTs
-       and raises ``ToolError`` on denial.
-    3. ``require_approval=True`` + no webhook → guard pattern: return an
-       ``InputRequiredResult`` on the first round; on the second round, read
-       the client's answer from ``ctx.input_responses`` and either run the
-       tool (approved) or raise ``PreconditionError(APPROVAL_DENIED)``
-       (denied/declined/cancelled).
-
-    No-op when none of the above apply (the gate auto-approves).
+    Returns an ``InputRequiredResult`` on the first round, ``None`` when the
+    continuation approves this exact call, and raises a structured
+    ``ToolError(APPROVAL_DENIED)`` for a decline, cancel or binding mismatch.
     """
 
     # Cap the spent-nonce set so a flood of approvals cannot grow it without
@@ -200,88 +182,27 @@ class ApprovalMiddleware(Middleware):
         # nonce -> exp of each approval already spent (replay prevention).
         self._used: dict[str, float] = {}
 
-    async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
-        if APPROVAL_PRECLEARED.get():
-            # A consent token minted after this exact call's webhook approval
-            # already carries the human's decision (#759).
-            return await call_next(context)
-        args = context.message.arguments or {}
-        if args.get("dry_run"):
-            return await call_next(context)
-        if not context.fastmcp_context:
-            return await call_next(context)
-        try:
-            tool = await context.fastmcp_context.fastmcp.get_tool(context.message.name)
-        except ToolError:
-            return await call_next(context)
-        except Exception:
-            # Fail-open here (not fail-closed) so the agent can still reach core
-            # recovery tools (godot_list_toolsets, godot_enable_toolset) when an
-            # internal lookup error occurs. The destructive ``confirm`` gate
-            # lives in each tool's body via ``require_confirmation`` — that is
-            # the primary security gate and runs regardless of this lookup, so
-            # fail-open here does not leave destructive tools unprotected. The
-            # toolset middleware fails open for the same reason (issue #369).
-            logger.error(
-                "unexpected error looking up tool %r; allowing call (approval "
-                "gate fails open — the tool's own confirm gate still protects "
-                "destructive tools)",
-                context.message.name,
-                exc_info=True,
-            )
-            return await call_next(context)
-        if tool is None:
-            return await call_next(context)
-        # #634: a run_commands batch is approved at the severity of its most
-        # dangerous entry (a batch containing a delete is destructive), not the
-        # outer tool's mutating class. Every other tool keeps its own class.
-        try:
-            safety_class: str = await effective_safety_class(
-                context.fastmcp_context.fastmcp, tool, args
-            )
-        except Exception:
-            safety_class = (tool.meta or {}).get("safety_class") or ""
-        # Gate by class, plus RUNTIME tools that write disk or execute code
-        # (writes_disk/executes_code meta, issue #638).
-        if not approval_gated(safety_class, tool.meta):
-            return await call_next(context)
-
-        # Webhook path (issue #153): POST + raise on denial. The webhook is
-        # authoritative when configured; the guard pattern is the no-webhook
-        # fallback for durable, stateless approval.
-        if self._approval.webhook_url:
-            try:
-                await self._approval.require(context.message.name, safety_class, args)
-            except PreconditionError as exc:
-                raise exc.as_tool_error() from exc
-            return await call_next(context)
-
-        # Guard pattern (issue #346): opt-in, no webhook. The first round asks
-        # the client; the second round reads the answer.
-        if self._approval.require_approval:
-            return await self._guard_round(context, call_next, safety_class)
-
-        return await call_next(context)
-
-    async def _guard_round(
+    async def approve(
         self,
-        context: MiddlewareContext,
-        call_next: Any,
+        context: MiddlewareContext[Any],
         safety_class: str,
-    ) -> Any:
-        """One round of the guard pattern. First round → ask. Later rounds →
-        inspect the answer and run the tool or deny.
-        """
-        fctx = context.fastmcp_context
-        assert fctx is not None  # narrowed by the caller
+        args: dict[str, Any],
+    ) -> Any | None:
+        """Run one guard round; ``None`` means the call may proceed."""
+        if not self._approval.require_approval:
+            return None
+        fctx = getattr(context, "fastmcp_context", None)
+        if fctx is None:
+            return None
         responses = fctx.input_responses
+        name = getattr(context.message, "name", "<unknown>")
 
         # First round: no answers yet → ask the client to approve.
         if responses is None:
             return _build_input_required(
-                context.message.name,
+                name,
                 safety_class,
-                context.message.arguments or {},
+                args,
                 key=self._state_key,
                 expires_at=self._clock() + self._ttl,
             )
@@ -296,7 +217,7 @@ class ApprovalMiddleware(Middleware):
         # #876: the answer only counts for the exact call it was asked about.
         if approved and not self._state_matches(context, fctx, safety_class):
             raise PreconditionError(
-                f"'{context.message.name}' continuation does not match the approved "
+                f"'{name}' continuation does not match the approved "
                 "call (missing, tampered, expired, already used, approval store full, or "
                 "different tool/params/safety class). Call the tool "
                 "again without input responses to request a fresh approval.",
@@ -309,16 +230,16 @@ class ApprovalMiddleware(Middleware):
             # error is a structured PreconditionError → ToolError so the agent
             # gets an actionable message instead of a stack trace.
             raise PreconditionError(
-                f"'{context.message.name}' was denied by the human approver.",
+                f"'{name}' was denied by the human approver.",
                 required="human_approval",
                 error=ErrorCode.APPROVAL_DENIED,
             ).as_tool_error()
 
-        # Approved — run the tool. The tool's own ``confirm``/precondition
-        # gates still run in its body (the guard does not duplicate them).
-        return await call_next(context)
+        # Approved — the pipeline invokes the tool. The tool's own
+        # ``confirm``/precondition gates still run in its body.
+        return None
 
-    def _state_matches(self, context: MiddlewareContext, fctx: Any, safety_class: str) -> bool:
+    def _state_matches(self, context: Any, fctx: Any, safety_class: str) -> bool:
         """True when the sealed ``request_state`` names this tool, params and
         safety class, has not expired, and its nonce is unspent. Spends the
         nonce on success, so the same approval cannot run the tool twice.

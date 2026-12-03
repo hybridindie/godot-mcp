@@ -21,24 +21,18 @@ import fastmcp_tasks  # noqa: F401  — importing enables Client-side task suppo
 from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
 
-from mcp_server.agent_error_middleware import (
-    AgentErrorMiddleware,
-    UndeclaredArgumentMiddleware,
-)
-from mcp_server.approval_middleware import ApprovalMiddleware
+from mcp_server.approval_middleware import GuardApprover
 from mcp_server.bridge import Bridge
+from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
-from mcp_server.coercion_middleware import ArgumentCoercionMiddleware
 from mcp_server.config import ServerConfig
 from mcp_server.consent import ConsentManager
-from mcp_server.consent_middleware import ConsentMiddleware, apply_consent_schema
+from mcp_server.consent_middleware import apply_consent_schema
 from mcp_server.diagnostics import register_diagnostics
 from mcp_server.logging_setup import install_proactor_reset_demotion
 from mcp_server.prompts import register_prompts
-from mcp_server.readiness_middleware import ReadinessMiddleware
-from mcp_server.receipt_middleware import ReceiptMiddleware, apply_receipt_schema
+from mcp_server.receipt_middleware import apply_receipt_schema
 from mcp_server.resources.context import register_resources
-from mcp_server.result_validation_middleware import ResultValidationMiddleware
 from mcp_server.runtime import GodotRunner, Runner
 from mcp_server.safety import ApprovalGate, apply_safety_annotations, register_safety_tools
 from mcp_server.subcommand_policy import mutating_commands
@@ -132,8 +126,8 @@ def create_server(
     bridge = bridge or Bridge(config.bridge)
     runner = runner or GodotRunner(config)
     # Human-in-the-loop approval gate (issue #153); no-op unless a webhook is set.
-    # Centralized at the tools/call boundary via ApprovalMiddleware (issue #330) so
-    # the ``approval`` parameter no longer threads through register modules.
+    # Centralized in the call-policy pipeline (ADR 0001) so the ``approval``
+    # parameter never threads through register modules.
     approval = approval or ApprovalGate.from_config(config)
     consent = ConsentManager(
         secret=config.consent_secret.encode() if config.consent_secret else None
@@ -216,42 +210,29 @@ def create_server(
         # from the live registry after registration; see capabilities.apply_capability.
         experimental_capabilities={"godot_mcp": dict(STATIC_CAPABILITY)},
     )
-    # Structured recovery data on tool errors (#757): AgentToolError and
-    # undeclared-argument failures become an is_error result with
-    # ``structuredContent`` (error/hint/required/next_call). Outermost so it
-    # sees errors raised by every inner middleware and the tool body.
-    mcp.add_middleware(AgentErrorMiddleware())
-    # Repair stringified JSON arguments (object/array/scalar params sent as JSON
-    # strings by some client harnesses) before any gate reads them (#872): the
-    # readiness, consent and approval gates read ``dry_run`` raw, so a string
-    # "false" would otherwise be truthy there and skip the gate.
-    mcp.add_middleware(ArgumentCoercionMiddleware())
-    # #877: refuse calls that can never run before any gate that may ask a
-    # human. Toolset gating is server-global (issues #227/#364): a single
-    # process-wide enabled set, not per-session, because Godot Editor MCP is a
-    # single-user local server and the sessionless 2026-07-28 protocol made
-    # per-session isolation dead code (see ToolsetMiddleware's docstring).
-    # Every client, and the addon dock's push (#592), reads the same set.
+    # One call-policy pipeline (ADR 0001, #967): the only FastMCP middleware on
+    # the tools/call path. It resolves the tool once, then runs the explicit
+    # ordered stages in ``call_policy.STAGES`` — coerce → toolset → undeclared →
+    # readiness → consent → approval → invoke → receipt — and shapes any error
+    # into the structured recovery envelope (#757).
+    #
+    # Toolset gating is server-global (issues #227/#364): a single process-wide
+    # enabled set, not per-session, because Godot Editor MCP is a single-user
+    # local server and the sessionless 2026-07-28 protocol made per-session
+    # isolation dead code. Every client, and the addon dock's push (#592), reads
+    # the same set.
     toolset_mw = ToolsetMiddleware()
-    mcp.add_middleware(toolset_mw)
-    # Unknown argument names get UNDECLARED_PARAMETER here rather than after
-    # approval, inside the tool's own validation.
-    mcp.add_middleware(UndeclaredArgumentMiddleware())
-    # #759: verify consent tokens and strip the synthetic `consent` arg before
-    # argument validation. Requires a token when approval is configured.
-    mcp.add_middleware(ReadinessMiddleware(bridge))
-    mcp.add_middleware(ConsentMiddleware(consent, approval))
-    # #756: every successful mutating/destructive result carries a receipt. Precise
-    # handler receipts win; this fills a coarse fallback for the domains still
-    # rolling out.
-    mcp.add_middleware(ReceiptMiddleware())
-    # Centralize the webhook ApprovalGate at the tools/call boundary (issue #330).
-    # No-op unless a webhook is configured; dry_run short-circuits in the middleware.
-    mcp.add_middleware(ApprovalMiddleware(approval))
-    # Result-model ValidationError → structured INTERNAL_ERROR ToolError
-    # (issue #567): a tool whose typed result doesn't match the addon payload
-    # must surface pydantic's field detail, not an opaque -32602.
-    mcp.add_middleware(ResultValidationMiddleware())
+    mcp.add_middleware(
+        CallPolicyMiddleware(
+            CallServices(
+                toolset=toolset_mw,
+                bridge=bridge,
+                consent=consent,
+                approval=approval,
+                guard=GuardApprover(approval),
+            )
+        )
+    )
     # Background tasks (issue #315): register the in-process TasksExtension so
     # tools marked ``task=True`` can return a handle immediately instead of
     # holding the MCP request open for the whole bridge op. Three long-running
@@ -305,7 +286,7 @@ def create_server(
     register_safety_tools(mcp)
     register_consent_tool(mcp, consent, approval)
 
-    # Gate the tool surface by category (server-global via the middleware above).
+    # Gate the tool surface by category (server-global via the pipeline above).
     manager = ToolsetManager(mcp, bridge=bridge, middleware=toolset_mw)
     # #620: serve subscriptions/listen on the modern protocol and fan toolset
     # toggles out to subscribers, so the advertised tools.listChanged is true and

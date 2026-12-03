@@ -96,14 +96,11 @@ async def test_string_dry_run_false_is_still_gated_on_readiness() -> None:
     assert "cmd_create_node" not in _sent(conn)
 
 
-def test_coercion_is_registered_before_every_argument_reading_gate() -> None:
-    from mcp_server.approval_middleware import ApprovalMiddleware
-    from mcp_server.coercion_middleware import ArgumentCoercionMiddleware
-    from mcp_server.consent_middleware import ConsentMiddleware
-    from mcp_server.readiness_middleware import ReadinessMiddleware
+def test_coercion_runs_before_every_argument_reading_gate() -> None:
+    """The one stage list puts coercion ahead of every gate that reads args."""
+    from mcp_server.call_policy import STAGES
 
-    server = create_server(ServerConfig())
-    order = [type(m) for m in server.middleware]
-    coerce = order.index(ArgumentCoercionMiddleware)
-    for gate in (ReadinessMiddleware, ConsentMiddleware, ApprovalMiddleware):
-        assert coerce < order.index(gate), f"{gate.__name__} reads raw arguments"
+    order = [stage.__name__ for stage in STAGES]
+    coerce = order.index("coerce_stage")
+    for gate in ("gate_readiness_stage", "gate_consent_stage", "gate_approval_stage"):
+        assert coerce < order.index(gate), f"{gate} reads raw arguments"

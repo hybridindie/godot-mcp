@@ -14,7 +14,7 @@ GDScript value**. Deliberate exceptions (stay lax — do not convert):
 - ``Any``-typed Variant fields (``value``/``expected``/``default``/``before``/
   ``after``/``snapshot`` …) — the #564 JSON-safe Variant shapes, where a
   string/bool/int is a legitimate *value*;
-- request-side coercion (``ArgumentCoercionMiddleware`` repairs stringified
+- request-side coercion (the call-policy coercion stage repairs stringified
   JSON arguments) — that path is deliberately forgiving on input;
 - ``dry_run``/``confirm``-style *tool arguments* — those are client-supplied
   and repaired upstream.
