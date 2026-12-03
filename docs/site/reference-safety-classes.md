@@ -19,7 +19,7 @@ the machine-checked matrix is [`docs/tool-contracts.md`](https://github.com/hybr
 |-------|------|--------------|----------|
 | `read_only` | Never mutates | none | n/a |
 | `mutating` | Reversible editor change | `dry_run: bool = False` | wrapped |
-| `destructive` | Deletes/overwrites; maybe irreversible | `dry_run` **and** (`confirm: bool = True`, or `consent: str` when approval is configured) | wrapped (captures prior state) |
+| `destructive` | Deletes/overwrites; maybe irreversible | `dry_run`, plus `consent: str` (token approval), the guard elicitation, or `confirm: bool = True` when no approval is configured | wrapped (captures prior state) |
 | `runtime` | Controls game execution | varies | varies |
 
 ## `dry_run`
@@ -36,8 +36,8 @@ Runs preconditions and returns what *would* happen. Key properties:
 
 ## `confirm`
 
-Required for every destructive tool, without exception. The refusal is a
-structured precondition, so an agent can react:
+Required for every destructive tool **when no approval is configured**. The
+refusal is a structured precondition, so an agent can react:
 
 ```jsonc
 { "error": "PRECONDITION_FAILED",
@@ -46,28 +46,43 @@ structured precondition, so an agent can react:
 ```
 
 The recommended flow: `dry_run=true` first (read what will be affected), then
-`confirm=true` when the preview is acceptable. Destructive tools that remove
-state capture that state for undo (e.g. `remove_audio_bus` restores the whole
-bus + effects on undo; `delete_resource_file` restores exact bytes, except a file over the undo byte cap (`GODOT_MCP_UNDO_MAX_BYTES`, default 16 MiB), which reports `undoable: false` with a VCS hint).
+the one approval that applies. With token or guard approval the server injects
+`confirm=True` after approval, so `confirm` is not a second gate. Destructive
+tools that remove state capture that state for undo (e.g. `remove_audio_bus`
+restores the whole bus + effects on undo; `delete_resource_file` restores exact
+bytes, except a file over the undo byte cap (`GODOT_MCP_UNDO_MAX_BYTES`, default
+16 MiB), which reports `undoable: false` with a VCS hint).
 
-## Consent tokens (#759)
+## One approval flow (#968)
 
 `confirm` is self-set, so it guards against accidents, not against an agent that
-has decided to do something destructive. When a **webhook approval gate** is
-configured, `godot_describe_tool(tool, args)` validates the call and mints a
-short-lived HMAC token bound to the exact `(tool, canonical args)` pair. Send it
-as `consent=<token>` on the destructive call: the server verifies the tool, args,
-expiry and one-time use, then injects `confirm=True`. Any change (different arg,
-expired token, replay) returns `CONSENT_MISMATCH` with a `next_call` to
-`godot_describe_tool`.
+has decided to do something destructive. Real oversight is the approval stage,
+and there is exactly one agent-facing flow:
 
-The webhook is consulted at describe time, so the approved args are the executed
-args; the call itself is precleared and does not ask twice. With no webhook, the
-elicitation guard (`GODOT_MCP_APPROVAL_REQUIRE`) is itself the approval and stays
-token-optional; `confirm=True` remains the accident guard.
+For a destructive call, the flow is always the same: preview with
+`dry_run=True`, call `godot_describe_tool(tool, args)` with the exact
+arguments, then follow its `hint`. A `consent_required: true` result means pass
+its `token` as `consent`; a `false` result means approve the elicitation if the
+client asks (guard approval), or pass `confirm=True` when no approval is
+configured.
 
-`GODOT_MCP_CONSENT_SECRET` pins the HMAC key; unset, a random per-process key is
-used (tokens do not survive a restart — fine for a short-lived local token).
+Token approval is enabled by `GODOT_MCP_CONSENT_SECRET` or
+`GODOT_MCP_APPROVAL_WEBHOOK`; guard approval by `GODOT_MCP_APPROVAL_REQUIRE`
+with no webhook; with none of them, `confirm` is the accident guard.
+
+A consent token is an HMAC over the exact `(tool, canonical args)`, expires
+(120s), and is single-use. The webhook is consulted when the token is minted,
+so the approved args are the executed args and the call does not ask twice. A
+missing, changed, expired or replayed token returns `CONSENT_MISMATCH` with a
+`next_call` to `godot_describe_tool`.
+
+The guard's elicitation is bound to the exact call (tool, args, safety class),
+expires and is single-use; a denial, expiry or binding mismatch is
+`APPROVAL_DENIED`. `dry_run=True` never needs approval. `confirm=True` is
+accepted in every mode but is only *required* when no approval is configured.
+`GODOT_MCP_CONSENT_SECRET` both enables token approval and pins the HMAC key
+across restarts; unset with no webhook, no token is minted and a random
+per-process key is irrelevant.
 
 ## Where the classes come from
 
@@ -99,9 +114,10 @@ the result says so via `undoable: false` (the scene is still marked dirty, #643)
 ## Approval & the fail-closed default
 
 `confirm` is an *accident guard* the agent sets itself; real human oversight is the
-opt-in **approval gate** (`GODOT_MCP_APPROVAL_WEBHOOK`, or the elicitation guard with
-`GODOT_MCP_APPROVAL_REQUIRE`). `mutating`/`destructive` calls are routed to it, plus
-`runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
-`evaluate_expression`). With a webhook configured an unreachable webhook now **fails
-closed** — it denies — by default (#638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true` to
-opt into fail-open.
+opt-in **approval stage** (`GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBHOOK`
+for token approval, or the elicitation guard with
+`GODOT_MCP_APPROVAL_REQUIRE`). `mutating`/`destructive` calls are routed to it,
+plus `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
+`evaluate_expression`). With a webhook configured an unreachable webhook **fails
+closed** — it denies — by default (#638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true`
+to opt into fail-open.

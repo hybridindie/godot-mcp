@@ -112,7 +112,8 @@ from godot".
 - Checking the server version + bridge connection (`godot_health_check`, `godot_get_server_info`)
 - The toolset-gating model (enable a toolset before its tools exist; `godot_list_toolsets()` lists them all)
 - The safety convention (read-only / mutating with `dry_run` / destructive
-  with `confirm`)
+  with the one configured approval: `consent` token, guard elicitation, or
+  `confirm` when no approval is configured)
 - Using built-in workflow prompts (`/build_scene`, `/play_test`, `/author_resource`, `/export_build`, `/batch_refactor`, etc.)
 - Error recovery (`PRECONDITION_FAILED` + `next_call`, `BRIDGE_DISCONNECTED`)
 

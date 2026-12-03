@@ -25,11 +25,11 @@ All knobs are optional; the defaults serve a local single-user setup.
 | `GODOT_MCP_DEFAULT_TOOLSETS` | unset (= `inspection`) | seed the initial enabled toolsets: `all` or a comma-separated list (e.g. `scene_edit,runtime`); unknown names are logged and ignored |
 | `GODOT_MCP_GODOT_BIN` | `godot` on PATH | the Godot binary the *server* shells out to for headless runs and parse/compile checks (distinct from the addon's editor; also settable as `GODOT_BIN` on CI) |
 | `GODOT_MCP_LOG_LEVEL` | `INFO` | structured stderr logging level (JSON per line) |
-| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | human-in-the-loop approval endpoint for `destructive` tools (#153); unset → auto-approve |
+| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | human-in-the-loop approval endpoint for `destructive` tools (#153); setting it enables token approval |
 | `GODOT_MCP_APPROVAL_TIMEOUT` | `30.0` | per-approval-request timeout, seconds |
 | `GODOT_MCP_APPROVAL_FAIL_OPEN` | `false` | on an unreachable/slow webhook: `false` **denies** (fail closed, #638), `true` approves |
 | `GODOT_MCP_APPROVAL_REQUIRE` | `false` | guard-pattern approval (elicitation) when no webhook is configured (#346) |
-| `GODOT_MCP_CONSENT_SECRET` | random per process | HMAC key for `godot_describe_tool` consent tokens (#759); set it to keep tokens valid across restarts |
+| `GODOT_MCP_CONSENT_SECRET` | random per process | enables token approval and pins the `godot_describe_tool` HMAC key across restarts (#759/#968) |
 | `GODOT_MCP_CHECK_UPDATES` | unset (= off) | opt-in update check (#629): when set (`1`/`true`/`yes`) the server may query the release feed so `godot_check_for_updates` can report a newer release; unset = no network |
 
 ## Addon (read in the editor's environment)

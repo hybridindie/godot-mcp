@@ -31,7 +31,10 @@ _CODE_TOKEN = re.compile(r"`([A-Z][A-Z_]{3,})`")
 # Godot engine enums. Listed explicitly (not by prefix) so a fabricated
 # GODOT_MCP_* name still fails the ErrorCode pin.
 _EXEMPT_TOKENS = {
+    "GODOT_MCP_APPROVAL_REQUIRE",
+    "GODOT_MCP_APPROVAL_WEBHOOK",
     "GODOT_MCP_CHECK_UPDATES",
+    "GODOT_MCP_CONSENT_SECRET",
     "GODOT_MCP_DEFAULT_TOOLSETS",
     "GODOT_MCP_GODOT_BIN",
     "GODOT_MCP_PROJECT_DIR",
@@ -98,6 +101,28 @@ def test_approval_guidance_matches_the_middleware_ttl() -> None:
     assert "bound to" in text, "an approval is bound to the exact call"
     assert "single-use" in text, "an approval can be used once"
     assert "APPROVAL_DENIED" in text, "a stale or replayed approval is APPROVAL_DENIED"
+
+
+def test_approval_guidance_names_the_single_flow() -> None:
+    text = APPROVALS.read_text(encoding="utf-8")
+    flow = text.split("## One approval flow", 1)[1].split("\n## ", 1)[0]
+    assert "2. Call `godot_describe_tool(tool, args)`" in flow, (
+        "the one flow starts at describe_tool"
+    )
+    assert "`consent_required`" in flow, "the hint decides token vs confirm"
+    assert "`consent`" in flow, "token approval passes the token as consent"
+    assert "`confirm`" in flow, "confirm is the no-approval fallback"
+    assert "guard" in flow, "the guard backend is named"
+    assert "CONSENT_MISMATCH" in text
+    assert "before any approval" in text
+
+
+def test_getting_started_teaches_the_single_approval_flow() -> None:
+    text = GETTING_STARTED.read_text(encoding="utf-8")
+    assert "one configured approval" in text
+    assert "`confirm=True` when no approval is configured" in text, (
+        "confirm is required only when no approval is configured (#968)"
+    )
 
 
 def test_editor_busy_guidance_names_a_mutation_in_flight() -> None:
