@@ -105,11 +105,14 @@ def test_approval_guidance_matches_the_middleware_ttl() -> None:
 
 def test_approval_guidance_names_the_single_flow() -> None:
     text = APPROVALS.read_text(encoding="utf-8")
-    assert "godot_describe_tool" in text, "the one flow starts at describe_tool"
-    assert "`consent_required`" in text, "the hint decides token vs confirm"
-    assert "`consent`" in text, "token approval passes the token as consent"
-    assert "`confirm`" in text, "confirm is the no-approval fallback"
-    assert "guard" in text, "the guard backend is named"
+    flow = text.split("## One approval flow", 1)[1].split("\n## ", 1)[0]
+    assert "2. Call `godot_describe_tool(tool, args)`" in flow, (
+        "the one flow starts at describe_tool"
+    )
+    assert "`consent_required`" in flow, "the hint decides token vs confirm"
+    assert "`consent`" in flow, "token approval passes the token as consent"
+    assert "`confirm`" in flow, "confirm is the no-approval fallback"
+    assert "guard" in flow, "the guard backend is named"
     assert "CONSENT_MISMATCH" in text
     assert "before any approval" in text
 
@@ -117,7 +120,7 @@ def test_approval_guidance_names_the_single_flow() -> None:
 def test_getting_started_teaches_the_single_approval_flow() -> None:
     text = GETTING_STARTED.read_text(encoding="utf-8")
     assert "one configured approval" in text
-    assert "requires `confirm=True`" not in text, (
+    assert "`confirm=True` when no approval is configured" in text, (
         "confirm is required only when no approval is configured (#968)"
     )
 
