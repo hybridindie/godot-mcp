@@ -28,7 +28,7 @@ Before choosing, read `references/toolsets.md` for the gated map, the always-on 
 
 ## 3. Safety in brief
 
-- **Read-only** never mutates. **Mutating** takes `dry_run=True` to preview. **Destructive** requires `confirm=True` (preview first). **Runtime** needs no flags.
+- **Read-only** never mutates. **Mutating** takes `dry_run=True` to preview. **Destructive** previews first, then uses the one configured approval: a `consent` token from `godot_describe_tool` (token approval), the guard elicitation, or `confirm=True` when no approval is configured. **Runtime** needs no flags.
 
 Before reading result honesty fields — `receipt`, `reversible_by`, `undoable`, `aborted_at`, `may_have_applied`, `rescan_pending` — or using the snapshot/diff tools, read `references/result-fields.md`; for approval expiry, `EDITOR_BUSY` and gate order, read `references/approvals-and-readiness.md`.
 
@@ -60,9 +60,9 @@ godot_scene_edit_save_scene()
 
 **A result carrying `next_call` names the one-step recovery — make that call.**
 
-- `PRECONDITION_FAILED` with `required`: `toolset` → step 2; `active_scene` → open a scene; `confirm` → add `confirm=True`; `bridge_connected` → step 1; `play_session` → play first; `runtime_probe` → register `MCPRuntimeProbe`; `game_not_breaked` → continue execution; `godot_version` → newer editor; `godot_bin` / `project_dir` → set the env var; `human_approval` → approve.
+- `PRECONDITION_FAILED` with `required`: `toolset` → step 2; `active_scene` → open a scene; `confirm` → no approval is configured, add `confirm=True`; `consent` → token approval, mint one with `godot_describe_tool`; `bridge_connected` → step 1; `play_session` → play first; `runtime_probe` → register `MCPRuntimeProbe`; `game_not_breaked` → continue execution; `godot_version` → newer editor; `godot_bin` / `project_dir` → set the env var; `human_approval` → approve the elicitation.
 - `UNDECLARED_PARAMETER` → the hint lists the accepted names; `next_call` corrects a near miss.
-- `CONSENT_MISMATCH` → `godot_describe_tool(tool, args)` with the exact args, then pass its token as `consent`.
+- `CONSENT_MISMATCH` → token approval is configured; call `godot_describe_tool(tool, args)` with the exact args, then pass its token as `consent`.
 - `EDITOR_BUSY` (`required: "editor_ready"`) → a mutation is in flight; wait, then retry.
 - `BRIDGE_DISCONNECTED` → step 1.
 - `TIMEOUT` on a mutation with `may_have_applied: true` → re-read state; never double-apply.

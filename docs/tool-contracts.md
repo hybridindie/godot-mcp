@@ -117,19 +117,43 @@ from the tool's Pydantic return annotation automatically, so the rule is simply:
   the emitted `structuredContent` validates against the declared schema, and no
   tool on the surface (image tool aside) ships a degenerate schema.
 
-### Human-in-the-loop approval (issue #153, centralized in the call-policy pipeline)
+### Approval (issues #153/#346/#759; one flow, ADR 0001)
 
-An optional webhook gates `destructive` tools behind a human decision. It is **opt-in**:
-with no webhook configured the gate auto-approves, so evals and headless runs are never
-blocked. The gate runs at the `tools/call` boundary in the approval stage of the
-call-policy pipeline (ADR 0001) — no per-tool wiring; any tool tagged `destructive` is
-automatically routed through the webhook. Configure via environment:
+Approval is **opt-in**, and agents see one flow regardless of which backend is
+configured. The single approval stage runs at the `tools/call` boundary and only
+gates `destructive` calls (plus `runtime` tools flagged `writes_disk` /
+`executes_code`).
+
+For a destructive call the agent flow is always the same:
+
+1. Preview with `dry_run=True` (never needs approval).
+2. Call `godot_describe_tool(tool, args)` with the exact arguments.
+3. Follow its `hint`:
+   - `consent_required: true` → pass its `token` as `consent` on the call.
+   - `consent_required: false` → approve the elicitation if the client asks
+     (guard approval), or pass `confirm=True` when no approval is configured.
+
+Token approval is enabled by `GODOT_MCP_CONSENT_SECRET` or
+`GODOT_MCP_APPROVAL_WEBHOOK`; guard approval by `GODOT_MCP_APPROVAL_REQUIRE`
+with no webhook; with none of them, `confirm` is the accident guard.
+
+A consent token binds the exact tool and canonical args, expires (120s), is
+single-use, and **pre-clears** the call. A webhook is consulted when the token
+is minted, so the approved args are the executed args. The guard is asked at
+call time and its approval is bound to the exact call, expiring and single-use.
+`confirm` is accepted in every mode, but it is only *required* when no approval
+is configured — after a token or guard approval the server injects it for the
+tool's own body gate. `dry_run=True` never needs approval.
+
+Configure via environment:
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
-| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | Approval endpoint URL. Unset → auto-approve (current behavior). |
+| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | Approval endpoint URL; setting it turns on token approval. |
 | `GODOT_MCP_APPROVAL_TIMEOUT` | `30.0` | Per-request timeout, seconds. |
 | `GODOT_MCP_APPROVAL_FAIL_OPEN` | `false` | On an unreachable/slow webhook: `false` **denies** (fail closed, #638), `true` approves. |
+| `GODOT_MCP_APPROVAL_REQUIRE` | `false` | Guard-pattern approval (elicitation) when no webhook is configured. |
+| `GODOT_MCP_CONSENT_SECRET` | random per process | Enables token approval and pins the token HMAC key across restarts. |
 
 When a webhook is set, the server `POST`s an **`ApprovalRequest`** before the action runs
 and expects an **`ApprovalResponse`**:
@@ -144,11 +168,28 @@ and expects an **`ApprovalResponse`**:
 
 A denial (or a fail-closed unreachable webhook) raises the structured error
 `APPROVAL_DENIED` (`required: "human_approval"`) **before the destructive command
-executes** — after `confirm` is checked but before the mutation is sent (a read-only
-existence precondition such as `require_node_exists` may run first). A malformed webhook
-reply fails safe to *denied*, never auto-approved. Every decision is logged. Gated tools
-today: `godot_scene_edit_delete_node`, `godot_scene_edit_reload_scene`, `godot_project_scaffold`, `godot_input_map_remove_action`,
-`godot_input_map_clear_action_events`.
+executes**. A missing or invalid token raises `CONSENT_MISMATCH`
+(`required: "consent"`) with a `next_call` to `godot_describe_tool`. A malformed
+webhook reply fails safe to *denied*, never auto-approved. Every decision is
+logged. Gated tools today: `godot_scene_edit_delete_node`,
+`godot_scene_edit_reload_scene`, `godot_project_scaffold`,
+`godot_input_map_remove_action`, `godot_input_map_clear_action_events`.
+
+#### Observable stage order (which error wins)
+
+The pipeline is one ordered list (ADR 0001). A call that can never run is
+refused **before** any approval prompt:
+
+1. Argument coercion (stringified JSON is repaired).
+2. Toolset gate → `PRECONDITION_FAILED` with `required: "toolset"`.
+3. Undeclared argument → `UNDECLARED_PARAMETER` (with a rename `next_call` when
+   exactly one unknown remains).
+4. Readiness → `EDITOR_BUSY` or `BRIDGE_DISCONNECTED`.
+5. Consent / approval → `CONSENT_MISMATCH` (missing/invalid token) or
+   `APPROVAL_DENIED` (webhook/guard denied).
+6. Invoke → result-model validation (`INTERNAL_ERROR`) → receipt.
+
+A disabled tool or a misspelled parameter therefore never asks a human.
 
 #### Version gating (per-toolset)
 
@@ -301,20 +342,23 @@ lands.
 - A write the engine silently drops returns `set: false` with a `noop` receipt
   and the read-back value — never an `updated` success.
 
-**Consent tokens (#759).** With a webhook approval gate configured, a destructive
-call must carry `consent=<token>` from `godot_describe_tool(tool, args)`. The token
-is HMAC-bound to the exact canonical args, expires (default 120s), and is
-single-use; `CONSENT_MISMATCH` carries a `next_call` to `godot_describe_tool`.
-Without a webhook, `confirm=True` remains the accident guard, and the elicitation
-guard is the approval.
+**Consent tokens (#759).** Token approval is the flow described above:
+`godot_describe_tool(tool, args)` mints the `consent=<token>` value, HMAC-bound
+to the exact canonical args, expiring (default 120s) and single-use.
+`CONSENT_MISMATCH` carries a `next_call` to `godot_describe_tool`. With no
+token approval configured, `describe_tool` mints no token and its `hint` names
+what applies instead (`confirm=True`, or the guard).
 
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
 | `godot_describe_tool` | `tool, args={}` | `ConsentToken { tool, consent_required, token?, expires_at?, hint? }` | `read_only` |
 
-`consent_required` is `false` (and no token is minted) for `read_only`/`mutating`
-tools; `args` is validated against the target tool's input schema, so a malformed
-describe is a `VALIDATION_ERROR` rather than a token bound to the wrong call.
+`consent_required` is `false` (and no token is minted) for
+`read_only`/`mutating` tools. For a destructive tool it is `true` only when
+token approval is configured; otherwise `hint` says whether to pass `confirm`
+or approve the guard elicitation. `args` is validated against the target tool's
+input schema, so a malformed describe is a `VALIDATION_ERROR` rather than a
+token bound to the wrong call.
 
 ### Preconditions
 

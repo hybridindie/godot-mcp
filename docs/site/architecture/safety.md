@@ -53,10 +53,11 @@ Two knobs do the work:
 **What `confirm` does and does not protect against.** `confirm` is an *accident
 guard*: the agent sets it itself, so it stops a tool being called by reflex
 without deliberation — it is **not** human oversight. Real human-in-the-loop
-oversight is the opt-in **approval gate** (`GODOT_MCP_APPROVAL_WEBHOOK`, or the
-elicitation guard with `GODOT_MCP_APPROVAL_REQUIRE`): `mutating`/`destructive`
-calls — and `runtime` tools flagged `writes_disk`/`executes_code`
-(`export_project`, `evaluate_expression`) — are routed to it. With a webhook
+oversight is the opt-in **approval stage**: token approval
+(`GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBHOOK`) or the elicitation
+guard (`GODOT_MCP_APPROVAL_REQUIRE`). `mutating`/`destructive` calls — and
+`runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
+`evaluate_expression`) — are routed to it. With a webhook
 configured, an **unreachable** webhook now fails **closed** (denies) by default
 (issue #638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true` to opt into fail-open.
 
@@ -78,9 +79,9 @@ never a Python exception:
 | runtime probe | `runtime_probe` | register `MCPRuntimeProbe` as an autoload |
 | game-not-break gate (input sim) | `game_not_breaked` | `godot_debugger_continue_execution` |
 | human approval gate | `human_approval` | configure `GODOT_MCP_APPROVAL_WEBHOOK` / approve |
-| consent token | `consent` | `godot_describe_tool(tool, args)` → pass `token` as `consent` |
+| consent token (token approval) | `consent` | `godot_describe_tool(tool, args)` → pass `token` as `consent` |
 | editor readiness | `editor_ready` | wait for import/modal to finish; check `editor_status` |
-| destructive confirm | `confirm` | preview with `dry_run`, then retry with `confirm=True` |
+| destructive confirm (no approval configured) | `confirm` | preview with `dry_run`, then retry with `confirm=True` |
 
 ## Where safety lives, and why
 
