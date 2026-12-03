@@ -132,6 +132,9 @@ def create_server(
     consent = ConsentManager(
         secret=config.consent_secret.encode() if config.consent_secret else None
     )
+    # One derivation for both the pipeline and describe_tool keeps the
+    # single-approval flow consistent: the gate and the minter must agree.
+    token_approval = bool(config.consent_secret or approval.webhook_url)
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -230,6 +233,7 @@ def create_server(
                 consent=consent,
                 approval=approval,
                 guard=GuardApprover(approval),
+                token_approval=token_approval,
             )
         )
     )
@@ -284,7 +288,12 @@ def create_server(
     register_debug_workflow(mcp, bridge, config, runner)
     register_project_scaffold(mcp, bridge)
     register_safety_tools(mcp)
-    register_consent_tool(mcp, consent, approval)
+    register_consent_tool(
+        mcp,
+        consent,
+        approval,
+        token_approval_configured=token_approval,
+    )
 
     # Gate the tool surface by category (server-global via the pipeline above).
     manager = ToolsetManager(mcp, bridge=bridge, middleware=toolset_mw)

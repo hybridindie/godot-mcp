@@ -78,6 +78,8 @@ class CallServices:
     consent: ConsentManager
     approval: ApprovalGate
     guard: GuardApprover
+    # A consent secret or a configured webhook makes the token the approval.
+    token_approval: bool = False
 
 
 @dataclass
@@ -249,29 +251,28 @@ async def gate_consent_stage(run: CallRun) -> None:
         return
 
     token = plan.args.pop("consent", None)
-    # The webhook path needs a token bound to the approved args. The guard
-    # pattern is itself the approval at call time, so it stays token-optional.
-    approval_required = bool(run.services.approval.webhook_url)
-    if token:
-        try:
-            run.services.consent.verify(plan.name, plan.args, str(token))
-        except ConsentError as exc:
-            raise _consent_error(plan, exc.hint) from exc
-        if _has_confirm(plan.tool):
-            plan.args["confirm"] = True
-        run.context.message.arguments = plan.args
-        # A webhook-minted token already carries human approval for these
-        # exact args; don't ask the same human twice.
-        plan.precleared = approval_required
-        return
+    # The token is the approval when token-based approval is configured (a
+    # consent secret or a webhook). The guard is a separate backend that asks
+    # at call time, so it stays token-optional.
+    if run.services.token_approval:
+        if token:
+            try:
+                run.services.consent.verify(plan.name, plan.args, str(token))
+            except ConsentError as exc:
+                raise _consent_error(plan, exc.hint) from exc
+            _inject_confirm(plan)
+            run.context.message.arguments = plan.args
+            # The token already carries approval for these exact args; don't
+            # ask the same human twice.
+            plan.precleared = True
+            return
 
+        run.context.message.arguments = plan.args
+        raise _consent_error(plan, _token_approval_hint(run.services))
+
+    # No token-based approval: strip a stale token and let the guard or the
+    # tool's own confirm gate run.
     run.context.message.arguments = plan.args
-    if approval_required:
-        raise _consent_error(
-            plan,
-            "This destructive call requires a consent token because approval is "
-            "configured. Call describe_tool with the exact args first.",
-        )
 
 
 async def gate_approval_stage(run: CallRun) -> None:
@@ -290,12 +291,18 @@ async def gate_approval_stage(run: CallRun) -> None:
             await approval.require(plan.name, safety_class, plan.args)
         except PreconditionError as exc:
             raise exc.as_tool_error() from exc
+        _inject_confirm(plan)
+        run.context.message.arguments = plan.args
         return
 
     if approval.require_approval:
         result = await run.services.guard.approve(run.context, safety_class, plan.args)
         if result is not None:
             run.early = result
+            return
+        # The human approved this exact call; confirm is not a second gate.
+        _inject_confirm(plan)
+        run.context.message.arguments = plan.args
 
 
 async def invoke_stage(run: CallRun) -> None:
@@ -379,9 +386,19 @@ def _plan(run: CallRun) -> CallPlan:
     return plan
 
 
-def _has_confirm(tool: Any) -> bool:
-    props = (getattr(tool, "parameters", None) or {}).get("properties") or {}
-    return "confirm" in props
+def _inject_confirm(plan: CallPlan) -> None:
+    props = (getattr(plan.tool, "parameters", None) or {}).get("properties") or {}
+    if "confirm" in props:
+        plan.args["confirm"] = True
+
+
+def _token_approval_hint(services: CallServices) -> str:
+    mechanism = "a webhook" if services.approval.webhook_url else "a consent secret"
+    return (
+        f"Approval is configured ({mechanism}) for destructive calls. Call "
+        f"{DESCRIBE_TOOL}(tool, args) with the exact arguments, then pass its "
+        "token as consent. confirm=True alone is not the approval."
+    )
 
 
 def _consent_error(plan: CallPlan, hint: str) -> AgentToolError:

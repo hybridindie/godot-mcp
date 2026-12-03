@@ -194,6 +194,25 @@ async def test_destructive_tool_uses_guard_when_opted_in_and_no_webhook() -> Non
     assert "cmd_delete_node" in _commands(conn)
 
 
+async def test_guard_approval_replaces_confirm_for_destructive_calls() -> None:
+    """When the guard is the approval, ``confirm`` is not required: the stage
+    injects it after the human approves the exact call (#968)."""
+    gate = ApprovalGate(require_approval=True)
+    server, conn = _build(approval=gate)
+    async with Client(
+        server,
+        mode="auto",
+        elicitation_handler=_approval_handler(approve=True),
+    ) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        result = await client.call_tool(
+            "godot_scene_edit_delete_node",
+            {"node_path": "Player"},
+        )
+    assert result.structured_content["deleted"] is True
+    assert "cmd_delete_node" in _commands(conn)
+
+
 async def test_guard_request_state_carries_tool_and_params(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

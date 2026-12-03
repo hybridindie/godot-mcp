@@ -25,6 +25,11 @@ def _responder(command: Any) -> ResponseEnvelope | None:
         )
     if command.command == "cmd_node_exists":
         return ResponseEnvelope.success(command.id, {"exists": True})
+    if command.command == "cmd_node_persistence":  # dry-run probe (#477)
+        return ResponseEnvelope.success(
+            command.id,
+            {"node_path": command.params.get("node_path", ""), "persisted": True},
+        )
     if command.command == "cmd_delete_node":
         return ResponseEnvelope.success(
             command.id,
@@ -42,7 +47,8 @@ def _server(
     config: ServerConfig | None = None,
     approval: ApprovalGate | None = None,
 ) -> FastMCP:
-    config = config or ServerConfig()
+    # A configured consent secret is the token-based approval in these tests.
+    config = config or ServerConfig(consent_secret="test-secret")
     bridge = Bridge(
         config.bridge,
         connector=connector_for(FakeAddonConnection(_responder)),
@@ -122,7 +128,7 @@ async def test_webhook_approval_configured_requires_a_token() -> None:
         return ApprovalResponse(approved=True)
 
     gate = ApprovalGate(webhook_url="http://approval.test", poster=approve)
-    async with Client(_server(approval=gate), mode="legacy") as client:
+    async with Client(_server(config=ServerConfig(), approval=gate), mode="legacy") as client:
         await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
         result = await client.call_tool(
             "godot_scene_edit_delete_node",
@@ -142,7 +148,7 @@ async def test_webhook_approval_is_bound_and_not_asked_twice() -> None:
         return ApprovalResponse(approved=True)
 
     gate = ApprovalGate(webhook_url="http://approval.test", poster=poster)
-    async with Client(_server(approval=gate), mode="legacy") as client:
+    async with Client(_server(config=ServerConfig(), approval=gate), mode="legacy") as client:
         await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
         token = await _token(client)
         result = await client.call_tool(
@@ -152,3 +158,53 @@ async def test_webhook_approval_is_bound_and_not_asked_twice() -> None:
     assert result.structured_content["deleted"] is True
     assert len(calls) == 1  # minted after approval; the call was precleared
     assert calls[0].params["node_path"] == "Root/Gone"
+
+
+async def test_no_approval_configured_describe_says_use_confirm() -> None:
+    async with Client(_server(config=ServerConfig()), mode="legacy") as client:
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_scene_edit_delete_node", "args": {"node_path": "Root/Gone"}},
+        )
+    payload = described.structured_content
+    assert payload["consent_required"] is False
+    assert payload["token"] is None
+    assert "confirm" in (payload["hint"] or "").lower()
+
+
+async def test_guard_only_describe_says_no_token_is_needed() -> None:
+    gate = ApprovalGate(require_approval=True)
+    async with Client(_server(config=ServerConfig(), approval=gate), mode="legacy") as client:
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_scene_edit_delete_node", "args": {"node_path": "Root/Gone"}},
+        )
+    payload = described.structured_content
+    assert payload["consent_required"] is False
+    assert payload["token"] is None
+    assert "guard" in (payload["hint"] or "").lower()
+
+
+async def test_consent_secret_alone_requires_a_token() -> None:
+    async with Client(_server(), mode="legacy") as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        result = await client.call_tool(
+            "godot_scene_edit_delete_node",
+            {"node_path": "Root/Gone", "confirm": True},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["error"] == "CONSENT_MISMATCH"
+    assert result.structured_content["next_call"]["tool"] == "godot_describe_tool"
+    assert "consent secret" in result.structured_content["hint"].lower()
+
+
+async def test_dry_run_needs_no_token_with_a_consent_secret() -> None:
+    async with Client(_server(), mode="legacy") as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        result = await client.call_tool(
+            "godot_scene_edit_delete_node",
+            {"node_path": "Root/Gone", "dry_run": True},
+        )
+    assert result.structured_content is not None
+    assert not result.is_error
