@@ -11,10 +11,11 @@ import json
 import secrets
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import MiddlewareContext
 
 import mcp_server.approval_middleware as approval_middleware
 from mcp_server.approval_middleware import APPROVE_KEY, GuardApprover, seal_request_state
@@ -69,7 +70,7 @@ async def _first_round_state(middleware: GuardApprover, arguments: dict[str, Any
     context = _context(arguments=arguments, request_state=None)
     context.fastmcp_context.input_responses = None
 
-    result = await middleware.approve(context, "mutating", arguments)
+    result = await middleware.approve(cast(MiddlewareContext[Any], context), "mutating", arguments)
     assert result is not None, "the first round must ask, not run"
     state = result.input_required.request_state
     assert isinstance(state, str)
@@ -78,7 +79,9 @@ async def _first_round_state(middleware: GuardApprover, arguments: dict[str, Any
 
 async def _run(middleware: GuardApprover, context: Any) -> list[bool]:
     ran: list[bool] = []
-    result = await middleware.approve(context, "mutating", context.message.arguments)
+    result = await middleware.approve(
+        cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+    )
     if result is None:
         ran.append(True)
     return ran
@@ -96,7 +99,9 @@ async def test_approval_for_other_arguments_does_not_run_the_tool() -> None:
         request_state=approved_state,
     )
     with pytest.raises(ToolError, match=_MISMATCH):
-        await middleware.approve(context, "mutating", context.message.arguments)
+        await middleware.approve(
+            cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+        )
 
 
 async def test_continuation_without_request_state_does_not_run_the_tool() -> None:
@@ -106,7 +111,9 @@ async def test_continuation_without_request_state_does_not_run_the_tool() -> Non
     )
     middleware = GuardApprover(ApprovalGate(require_approval=True))
     with pytest.raises(ToolError, match=_MISMATCH):
-        await middleware.approve(context, "mutating", context.message.arguments)
+        await middleware.approve(
+            cast(MiddlewareContext[Any], context), "mutating", context.message.arguments
+        )
 
 
 async def test_matching_sealed_state_runs_the_tool() -> None:

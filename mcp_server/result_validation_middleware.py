@@ -28,7 +28,6 @@ the bump; a bare ``pydantic.ValidationError`` is still handled for robustness.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -40,8 +39,6 @@ try:
     from fastmcp.tools.function_tool import _ToolBodyError
 except Exception:  # pragma: no cover - defensive against a FastMCP internal rename
     _ToolBodyError = None  # type: ignore[assignment,misc]
-
-logger = logging.getLogger(__name__)
 
 _MAX_INPUT_CHARS = 100
 _MAX_ERRORS = 8

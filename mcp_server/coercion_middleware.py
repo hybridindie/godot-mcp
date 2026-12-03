@@ -5,7 +5,7 @@ as *strings* when constructing ``tools/call`` arguments. Pydantic then rejects
 every ``properties``/``value``/``events``-style parameter with a ``dict_type``
 validation error, silently making large parts of the tool surface unusable from
 those clients. The server cannot change what the client sends, but it can
-normalize it: this middleware walks the called tool's own input schema and
+normalize it: this stage walks the called tool's own input schema and
 re-parses string arguments back into the shapes the schema declares.
 
 Rules (conservative — a call that would have succeeded is never altered):
@@ -24,10 +24,7 @@ path reports the original problem.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 _BOOLS = {"true": True, "false": False}
 

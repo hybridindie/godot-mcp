@@ -195,7 +195,10 @@ async def gate_undeclared_stage(run: CallRun) -> None:
     if not undeclared:
         return
     accepted = list(declared.keys())
-    next_call = _renamed_next_call(plan, undeclared[0], accepted)
+    # Only offer a rename when a single unknown remains; otherwise the suggested
+    # call would still carry the other undeclared names and fail again.
+    rename = undeclared[0] if len(undeclared) == 1 else ""
+    next_call = _renamed_next_call(plan, rename, accepted)
     run.early = undeclared_result(plan.name, undeclared, accepted, next_call)
 
 
@@ -342,8 +345,8 @@ class CallPolicyMiddleware(Middleware):
         self.services = services
 
     async def on_list_tools(self, context: MiddlewareContext, call_next: Any) -> Any:
-        tools = await call_next(context)
-        return [tool for tool in tools if self.services.toolset.is_visible(tool)]
+        # Single implementation of the listing filter lives with the state.
+        return await self.services.toolset.on_list_tools(context, call_next)
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
         run = CallRun(context=context, call_next=call_next, services=self.services)
@@ -418,5 +421,6 @@ def _request_undeclared_result(run: CallRun, undeclared: list[str]) -> Any:
     name = plan.name if plan is not None else getattr(run.context.message, "name", "<unknown>")
     schema = getattr(plan.tool, "parameters", None) if plan and plan.tool else None
     accepted = list(((schema or {}).get("properties") or {}).keys())
-    next_call = _renamed_next_call(plan, undeclared[0], accepted) if plan is not None else None
+    rename = undeclared[0] if len(undeclared) == 1 else ""
+    next_call = _renamed_next_call(plan, rename, accepted) if plan is not None else None
     return undeclared_result(name, undeclared, accepted, next_call)

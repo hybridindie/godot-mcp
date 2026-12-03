@@ -35,6 +35,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from fastmcp.server.middleware import MiddlewareContext
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
@@ -183,7 +184,7 @@ class GuardApprover:
 
     async def approve(
         self,
-        context: Any,
+        context: MiddlewareContext[Any],
         safety_class: str,
         args: dict[str, Any],
     ) -> Any | None:

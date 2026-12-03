@@ -30,7 +30,7 @@ from mcp.types import TextContent
 from pydantic import ValidationError as PydanticValidationError
 
 from mcp_server.agent_errors import AgentToolError
-from mcp_server.models.envelope import ErrorCode
+from mcp_server.models.envelope import ErrorCode, NextCall
 
 
 def error_result(text: str, payload: dict[str, Any]) -> ToolResult:
@@ -45,7 +45,7 @@ def undeclared_result(
     tool_name: str,
     undeclared: list[str],
     accepted: list[str],
-    next_call: Any | None,
+    next_call: NextCall | None,
 ) -> ToolResult:
     names = ", ".join(f"'{name}'" for name in undeclared)
     hint = (
