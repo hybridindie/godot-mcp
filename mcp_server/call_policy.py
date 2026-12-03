@@ -396,7 +396,7 @@ def _token_approval_hint(services: CallServices) -> str:
     mechanism = "a webhook" if services.approval.webhook_url else "a consent secret"
     return (
         f"Approval is configured ({mechanism}) for destructive calls. Call "
-        "godot_describe_tool(tool, args) with the exact arguments, then pass its "
+        f"{DESCRIBE_TOOL}(tool, args) with the exact arguments, then pass its "
         "token as consent. confirm=True alone is not the approval."
     )
 
