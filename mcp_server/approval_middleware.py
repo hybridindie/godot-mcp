@@ -187,12 +187,28 @@ class GuardApprover:
         context: MiddlewareContext[Any],
         safety_class: str,
         args: dict[str, Any],
+        *,
+        force: bool = False,
     ) -> Any | None:
-        """Run one guard round; ``None`` means the call may proceed."""
-        if not self._approval.require_approval:
+        """Run one guard round; ``None`` means the call may proceed.
+
+        ``force`` is set by the ``ask``/``auto`` modes, where the mode itself
+        requires a human even when ``GODOT_MCP_APPROVAL_REQUIRE`` is unset
+        (ADR 0002).
+        """
+        if not (force or self._approval.require_approval):
             return None
         fctx = getattr(context, "fastmcp_context", None)
         if fctx is None:
+            if force:
+                # ask/auto require a human; a call with no context to elicit from
+                # must fail closed rather than run unapproved (ADR 0002).
+                raise PreconditionError(
+                    "This approval mode needs a client that can fulfil an "
+                    "elicitation request; the call was not executed.",
+                    required="human_approval",
+                    error=ErrorCode.APPROVAL_DENIED,
+                ).as_tool_error()
             return None
         responses = fctx.input_responses
         name = getattr(context.message, "name", "<unknown>")

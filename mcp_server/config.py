@@ -125,8 +125,8 @@ class ServerConfig(BaseModel):
     There is one operator-selected ``approval_mode`` (ADR 0002) over the
     per-tool ``safety_class`` + ``dry_run``/``confirm`` rules (issue #14) and
     the optional :class:`~mcp_server.safety.ApprovalGate` backends below. The
-    mode decides how much human friction an approval-gated call gets; #976
-    ships the configuration/reporting half, #977 wires the call-policy stages.
+    mode decides how much human friction an approval-gated call gets; every
+    other gate (toolset, readiness, containment, dry_run) still runs.
     """
 
     bridge: BridgeConfig = Field(default_factory=BridgeConfig)

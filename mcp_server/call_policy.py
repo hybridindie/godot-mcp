@@ -19,6 +19,7 @@ adapter.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -35,10 +36,10 @@ from mcp_server.agent_error_middleware import (
 )
 from mcp_server.agent_errors import AgentToolError
 from mcp_server.approval_middleware import GuardApprover
-from mcp_server.approval_mode import ApprovalPolicy
+from mcp_server.approval_mode import ApprovalMode, ApprovalPolicy
 from mcp_server.bridge import Bridge
 from mcp_server.coercion_middleware import coerce_arguments
-from mcp_server.consent import ConsentError, ConsentManager
+from mcp_server.consent import ConsentError, ConsentGrant, ConsentManager, canonical_args
 from mcp_server.models.envelope import NextCall
 from mcp_server.receipt_middleware import apply_receipt
 from mcp_server.result_validation_middleware import (
@@ -46,7 +47,7 @@ from mcp_server.result_validation_middleware import (
     format_result_validation_error,
     model_name,
 )
-from mcp_server.safety import ApprovalGate, PreconditionError, approval_gated
+from mcp_server.safety import ApprovalGate, PreconditionError
 from mcp_server.subcommand_policy import effective_safety_class
 from mcp_server.suggestions import suggest
 from mcp_server.tools.consent import DESCRIBE_TOOL
@@ -68,6 +69,10 @@ class CallPlan:
     effective_safety_class: str | None = None
     # A consent token already carries the human approval for this exact call.
     precleared: bool = False
+    # yolo bypassed approval for this call (audit line + receipt flag).
+    auto_approved: bool = False
+    # A verified consent token, spent only when the tool actually runs (#977).
+    consent_grant: ConsentGrant | None = None
 
 
 @dataclass(frozen=True)
@@ -241,9 +246,17 @@ async def gate_readiness_stage(run: CallRun) -> None:
 
 
 async def gate_consent_stage(run: CallRun) -> None:
-    """Stage 6a: verify a consent token, or require one (#759)."""
+    """Stage 6a: verify a consent token, or require one (#759, ADR 0002)."""
     plan = _plan(run)
     if plan.tool is None or plan.safety_class != "destructive":
+        return
+
+    policy = run.services.policy
+    if policy.mode is ApprovalMode.YOLO:
+        # yolo skips the token requirement; the approval stage still injects
+        # confirm and records the bypass.
+        plan.args.pop("consent", None)
+        run.context.message.arguments = plan.args
         return
 
     if plan.args.get("dry_run"):
@@ -253,24 +266,26 @@ async def gate_consent_stage(run: CallRun) -> None:
         return
 
     token = plan.args.pop("consent", None)
-    # The token is the approval when token-based approval is configured (a
-    # consent secret or a webhook). The guard is a separate backend that asks
-    # at call time, so it stays token-optional.
-    if run.services.policy.token_approval:
-        if token:
-            try:
-                run.services.consent.verify(plan.name, plan.args, str(token))
-            except ConsentError as exc:
-                raise _consent_error(plan, exc.hint) from exc
-            _inject_confirm(plan)
+    if policy.token_approval:
+        if not token:
             run.context.message.arguments = plan.args
-            # The token already carries approval for these exact args; don't
-            # ask the same human twice.
-            plan.precleared = True
-            return
-
+            raise _consent_error(plan, _token_approval_hint(run.services))
+        try:
+            # Do not spend the token here: a call that still has a guard round to
+            # survive is replayed after the elicitation, and a spent token would
+            # be rejected as a replay on the second round (#977). invoke spends
+            # it only when the tool actually runs.
+            plan.consent_grant = run.services.consent.verify(
+                plan.name, plan.args, str(token), consume=False
+            )
+        except ConsentError as exc:
+            raise _consent_error(plan, exc.hint) from exc
+        _inject_confirm(plan)
         run.context.message.arguments = plan.args
-        raise _consent_error(plan, _token_approval_hint(run.services))
+        # Only a webhook-minted token carries human approval; a consent secret
+        # alone binds the args but does not satisfy ask/auto (ADR 0002).
+        plan.precleared = policy.token_preclears
+        return
 
     # No token-based approval: strip a stale token and let the guard or the
     # tool's own confirm gate run.
@@ -278,13 +293,23 @@ async def gate_consent_stage(run: CallRun) -> None:
 
 
 async def gate_approval_stage(run: CallRun) -> None:
-    """Stage 6b: route the call through the configured approver."""
+    """Stage 6b: route the call through the configured approver (ADR 0002)."""
     plan = _plan(run)
     if plan.tool is None or plan.precleared or plan.args.get("dry_run"):
         return
 
     safety_class = plan.effective_safety_class or plan.safety_class or ""
-    if not approval_gated(safety_class, getattr(plan.tool, "meta", None)):
+    meta = getattr(plan.tool, "meta", None)
+    policy = run.services.policy
+
+    if policy.auto_approves(safety_class, meta):
+        plan.auto_approved = True
+        _inject_confirm(plan)
+        run.context.message.arguments = plan.args
+        _log_yolo_bypass(plan, safety_class)
+        return
+
+    if not policy.asks(safety_class, meta):
         return
 
     approval = run.services.approval
@@ -297,18 +322,32 @@ async def gate_approval_stage(run: CallRun) -> None:
         run.context.message.arguments = plan.args
         return
 
-    if approval.require_approval:
-        result = await run.services.guard.approve(run.context, safety_class, plan.args)
-        if result is not None:
-            run.early = result
-            return
-        # The human approved this exact call; confirm is not a second gate.
-        _inject_confirm(plan)
-        run.context.message.arguments = plan.args
+    # ask/auto force the guard even when GODOT_MCP_APPROVAL_REQUIRE is unset.
+    # `default` relies on the gate's own require_approval, preserving its
+    # no-context pass-through; the forced modes fail closed without a context.
+    result = await run.services.guard.approve(
+        run.context,
+        safety_class,
+        plan.args,
+        force=policy.mode in (ApprovalMode.ASK, ApprovalMode.AUTO),
+    )
+    if result is not None:
+        run.early = result
+        return
+    # The human approved this exact call; confirm is not a second gate.
+    _inject_confirm(plan)
+    run.context.message.arguments = plan.args
 
 
 async def invoke_stage(run: CallRun) -> None:
     """Stage 7: invoke the tool, mapping result-model failures (#567)."""
+    plan = _plan(run)
+    if plan.consent_grant is not None:
+        try:
+            run.services.consent.consume(plan.consent_grant)
+        except ConsentError as exc:
+            # A concurrent call spent the token between verify and invoke.
+            raise _consent_error(plan, exc.hint) from exc
     try:
         run.result = await run.call_next(run.context)
     except Exception as exc:
@@ -392,6 +431,20 @@ def _inject_confirm(plan: CallPlan) -> None:
     props = (getattr(plan.tool, "parameters", None) or {}).get("properties") or {}
     if "confirm" in props:
         plan.args["confirm"] = True
+
+
+def _log_yolo_bypass(plan: CallPlan, safety_class: str) -> None:
+    """Record one yolo bypass without leaking arguments (#977, ADR 0002)."""
+    logger.info(
+        "yolo auto-approved an approval-gated call",
+        extra={
+            "tool": plan.name,
+            "safety_class": safety_class,
+            "args_digest": hashlib.sha256(
+                canonical_args(plan.args).encode("utf-8")
+            ).hexdigest(),
+        },
+    )
 
 
 def _token_approval_hint(services: CallServices) -> str:
