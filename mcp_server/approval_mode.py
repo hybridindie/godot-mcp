@@ -109,12 +109,14 @@ class ApprovalPolicy:
 
     @property
     def token_preclears(self) -> bool:
-        """True when a verified token was minted after a webhook approval.
+        """True when a verified token satisfies the guard under the current mode.
 
-        A consent secret alone binds the args but is not a human, so it does
-        not pre-clear the guard in ``ask``/``auto`` (ADR 0002).
+        A webhook-minted token carries a human approval in every mode. `default`
+        also keeps the pre-mode semantics where any verified token pre-cleared
+        the guard (#759); `ask`/`auto` accept only a webhook-minted token,
+        because a consent secret alone is not a human (ADR 0002).
         """
-        return self.webhook
+        return self.webhook or self.mode is ApprovalMode.DEFAULT
 
     @property
     def confirm_required(self) -> bool:

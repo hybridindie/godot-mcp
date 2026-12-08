@@ -39,9 +39,14 @@ class _Tool:
         self.name = "godot_test_tool"
         self.meta = {"safety_class": safety_class, **(meta or {})}
         self.tags = {"core"}
+        # Mirror the real surface: destructive and gated runtime tools declare
+        # `confirm`; mutating tools do not.
+        declares_confirm = safety_class == "destructive" or bool(
+            (meta or {}).get("writes_disk") or (meta or {}).get("executes_code")
+        )
         self.parameters = {
             "type": "object",
-            "properties": {"confirm": {"type": "boolean"}},
+            "properties": {"confirm": {"type": "boolean"}} if declares_confirm else {},
         }
 
 
@@ -54,20 +59,29 @@ def _poster(seen: list[Any]) -> Any:
 
 
 def _services(mode: str, backend: str) -> tuple[CallServices, ConsentManager, list[Any]]:
+    return _services_with(
+        mode,
+        webhook=backend == "webhook",
+        secret=backend in ("token", "webhook"),
+        guard=backend == "guard",
+    )
+
+
+def _services_with(
+    mode: str, *, webhook: bool = False, secret: bool = False, guard: bool = False
+) -> tuple[CallServices, ConsentManager, list[Any]]:
     seen: list[Any] = []
-    webhook = "http://hook" if backend == "webhook" else None
-    secret = "s" if backend in ("token", "webhook") else None
-    require = backend == "guard"
+    webhook_url = "http://hook" if webhook else None
     approval = ApprovalGate(
-        webhook_url=webhook,
+        webhook_url=webhook_url,
         poster=_poster(seen),
-        require_approval=require,
+        require_approval=guard,
     )
     config = ServerConfig(
         approval_mode=ApprovalMode(mode),
-        approval_webhook=webhook,
-        consent_secret=secret,
-        approval_require=require,
+        approval_webhook=webhook_url,
+        consent_secret="s" if secret else None,
+        approval_require=guard,
     )
     policy = ApprovalPolicy.from_config(config, approval)
     manager = ConsentManager(secret=b"test-secret")
@@ -161,8 +175,12 @@ async def test_stage_follows_the_mode_matrix(
         assert run.plan is not None
         assert run.plan.auto_approved is gated
         assert run.early is None and seen == []
-        if safety_class == "destructive":
+        if gated and safety_class in ("destructive", "runtime"):
+            # Destructive and gated runtime tools declare confirm; yolo injects it.
             assert run.plan.args["confirm"] is True
+        else:
+            # Mutating/read-only tools must not receive a stray confirm argument.
+            assert "confirm" not in run.plan.args
         return
 
     assert run.plan is not None
@@ -204,6 +222,30 @@ async def test_default_guard_without_a_context_keeps_the_pass_through() -> None:
     run = _run(services, "mutating", fctx=False)
     await gate_approval_stage(run)
     assert run.early is None
+
+
+async def test_default_with_a_secret_keeps_the_precleared_token() -> None:
+    """`default` keeps the pre-mode rule: any verified token pre-clears the guard."""
+    services, manager, _ = _services_with("default", secret=True, guard=True)
+    token, _ = manager.mint("godot_test_tool", {})
+    run = _run(services, "destructive", args={"consent": token})
+    await gate_consent_stage(run)
+    await gate_approval_stage(run)
+    assert run.plan is not None
+    assert run.plan.precleared is True
+    assert run.early is None
+
+
+async def test_ask_with_a_secret_and_guard_still_asks() -> None:
+    """ask does not treat a consent secret as a human, even with the guard enabled."""
+    services, manager, _ = _services_with("ask", secret=True, guard=True)
+    token, _ = manager.mint("godot_test_tool", {})
+    run = _run(services, "destructive", args={"consent": token})
+    await gate_consent_stage(run)
+    await gate_approval_stage(run)
+    assert run.plan is not None
+    assert run.plan.precleared is False
+    assert run.early is not None
 
 
 async def test_auto_does_not_ask_for_mutating_even_with_a_webhook() -> None:

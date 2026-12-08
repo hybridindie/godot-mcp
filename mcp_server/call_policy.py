@@ -282,8 +282,9 @@ async def gate_consent_stage(run: CallRun) -> None:
             raise _consent_error(plan, exc.hint) from exc
         _inject_confirm(plan)
         run.context.message.arguments = plan.args
-        # Only a webhook-minted token carries human approval; a consent secret
-        # alone binds the args but does not satisfy ask/auto (ADR 0002).
+        # A webhook-minted token always carries human approval; `default` also
+        # keeps the pre-mode rule where any verified token pre-cleared. ask/auto
+        # require the webhook because a consent secret alone is not a human.
         plan.precleared = policy.token_preclears
         return
 
