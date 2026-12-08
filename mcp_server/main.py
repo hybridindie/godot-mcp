@@ -35,12 +35,12 @@ def _approval_mode_flag(argv: list[str]) -> str | None:
     for index, arg in enumerate(argv):
         if arg == _APPROVAL_MODE_FLAG:
             if index + 1 >= len(argv):
-                raise SystemExit(f"error: {_APPROVAL_MODE_FLAG} needs a value")
+                raise ValueError(f"{_APPROVAL_MODE_FLAG} needs a value")
             return argv[index + 1]
         if arg.startswith(f"{_APPROVAL_MODE_FLAG}="):
             value = arg.split("=", 1)[1]
             if not value:
-                raise SystemExit(f"error: {_APPROVAL_MODE_FLAG} needs a value")
+                raise ValueError(f"{_APPROVAL_MODE_FLAG} needs a value")
             return value
     return None
 

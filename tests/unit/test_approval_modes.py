@@ -172,8 +172,10 @@ def test_cli_flag_forms() -> None:
 
 
 def test_cli_flag_without_a_value_is_an_error() -> None:
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError, match="needs a value"):
         _approval_mode_flag(["--approval-mode"])
+    with pytest.raises(ValueError, match="needs a value"):
+        _approval_mode_flag(["--approval-mode="])
 
 
 def test_cli_mode_overrides_the_env_mode() -> None:
