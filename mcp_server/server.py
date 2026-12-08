@@ -22,6 +22,7 @@ from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
 
 from mcp_server.approval_middleware import GuardApprover
+from mcp_server.approval_mode import ApprovalPolicy
 from mcp_server.bridge import Bridge
 from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
@@ -132,9 +133,10 @@ def create_server(
     consent = ConsentManager(
         secret=config.consent_secret.encode() if config.consent_secret else None
     )
-    # One derivation for both the pipeline and describe_tool keeps the
-    # single-approval flow consistent: the gate and the minter must agree.
-    token_approval = bool(config.consent_secret or approval.webhook_url)
+    # One derivation for the pipeline, describe_tool and diagnostics keeps the
+    # single-approval flow consistent (ADR 0001/0002). The policy is mutable so
+    # the dock can change the mode at runtime (#978) and every reader sees it.
+    policy = ApprovalPolicy.from_config(config, approval)
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -233,7 +235,7 @@ def create_server(
                 consent=consent,
                 approval=approval,
                 guard=GuardApprover(approval),
-                token_approval=token_approval,
+                policy=policy,
             )
         )
     )
@@ -292,7 +294,7 @@ def create_server(
         mcp,
         consent,
         approval,
-        token_approval_configured=token_approval,
+        token_approval_configured=policy.token_approval,
     )
 
     # Gate the tool surface by category (server-global via the pipeline above).
@@ -314,7 +316,7 @@ def create_server(
     # checker is injected for tests).
     update_checker = update_checker or UpdateChecker(enabled=config.check_updates)
     register_updates(mcp, bridge, update_checker)
-    register_diagnostics(mcp, bridge, config, manager, checker=update_checker)
+    register_diagnostics(mcp, bridge, config, manager, checker=update_checker, policy=policy)
 
     # Register workflow prompts (instruction templates for the agent).
     prompt_names = register_prompts(mcp, bridge)

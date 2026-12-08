@@ -8,10 +8,13 @@ and the troubleshooting cheat-sheet.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 from fastmcp import Client, FastMCP
 
+from mcp_server.approval_mode import ApprovalMode
+from mcp_server.config import ServerConfig
 from mcp_server.server import create_server
 
 
@@ -92,8 +95,6 @@ def test_diagnostics_exposes_contract_version(server: FastMCP) -> None:
     plus the oldest client contract the server still serves, so clients can
     negotiate against contract drift rather than guessing from CalVer.
     """
-    import json
-
     from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT
 
     result_text = asyncio.run(_call_tool(server, "godot_get_server_info"))
@@ -105,3 +106,35 @@ def test_diagnostics_exposes_contract_version(server: FastMCP) -> None:
     assert isinstance(payload["contract_version"], int)
     assert payload["min_compatible_contract"] <= payload["contract_version"]
     assert payload["contract_version"] >= 1
+
+
+def test_diagnostics_reports_the_approval_policy(server: FastMCP) -> None:
+    """ADR 0002/#976: the agent can read the friction before a destructive call."""
+    result_text = asyncio.run(_call_tool(server, "godot_get_server_info"))
+    payload = json.loads(result_text)
+
+    assert payload["approval"] == {
+        "mode": "default",
+        "confirm_required": True,
+        "token_required": False,
+        "asks_mutating": False,
+        "asks_destructive": False,
+    }
+
+
+def test_diagnostics_reflects_a_non_default_mode() -> None:
+    """The report reads the live policy, not the raw config default."""
+    configured = create_server(
+        ServerConfig(
+            approval_mode=ApprovalMode.YOLO,
+            approval_webhook="http://hook",
+            consent_secret="s",
+        )
+    )
+    payload = json.loads(asyncio.run(_call_tool(configured, "godot_get_server_info")))
+
+    assert payload["approval"]["mode"] == "yolo"
+    assert payload["approval"]["confirm_required"] is False
+    assert payload["approval"]["token_required"] is False
+    assert payload["approval"]["asks_mutating"] is False
+    assert payload["approval"]["asks_destructive"] is False

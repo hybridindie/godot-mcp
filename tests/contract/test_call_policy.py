@@ -123,3 +123,11 @@ async def test_lookup_failure_leaves_the_plan_open_and_is_logged_once(
     errors = [r for r in caplog.records if r.levelno >= 40]
     assert len(errors) == 1
     assert "unexpected error looking up tool" in errors[0].message
+
+
+def test_call_services_share_one_approval_policy() -> None:
+    """#976: the pipeline reads the same policy the diagnostics report."""
+    server = create_server(ServerConfig(consent_secret="s"))
+    middleware = next(m for m in server.middleware if isinstance(m, CallPolicyMiddleware))
+    assert middleware.services.policy.token_approval is True
+    assert middleware.services.policy.mode.value == "default"
