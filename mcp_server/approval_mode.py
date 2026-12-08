@@ -1,9 +1,10 @@
-"""Operator approval modes (ADR 0002, #903/#976).
+"""Operator approval modes (ADR 0002, #903).
 
 The mode is one operator choice over the single approval stage ADR 0001 built.
-This module owns the enum and the derived policy. #977 wires the call-policy
-stages to it; this issue makes it configuration and reporting only, so `default`
-stays behaviour-identical to the pre-mode server.
+This module owns the enum and the derived policy; the call-policy stages consult
+it. ``default`` keeps the pre-mode thresholds and ``confirm`` fallback; ADR 0002
+records the one deliberate exception (a self-minted consent secret no longer
+skips an enabled guard).
 
 The policy has no FastMCP or bridge dependency: it answers questions about a
 call from configuration plus the tool's safety class/meta.
@@ -107,6 +108,18 @@ class ApprovalPolicy:
     @property
     def requires_token(self) -> bool:
         return self.token_approval and self.mode is not ApprovalMode.YOLO
+
+    @property
+    def token_preclears(self) -> bool:
+        """True when a verified token carries a human approval.
+
+        Only a webhook-minted token does. A consent secret alone binds the args
+        but is not a human, so it never pre-clears the guard — including under
+        `default`, whose pre-mode shortcut let a self-minted token skip an
+        explicitly enabled guard (#977). `default` otherwise keeps the pre-mode
+        thresholds and `confirm` fallback.
+        """
+        return self.webhook
 
     @property
     def confirm_required(self) -> bool:

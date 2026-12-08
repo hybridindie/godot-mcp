@@ -54,9 +54,12 @@ guard even when `GODOT_MCP_APPROVAL_REQUIRE` is unset. If the configured webhook
 unreachable, the call fails `APPROVAL_DENIED` (fail closed, #638); `ask`/`auto`
 never fall back to `confirm`.
 
-`default` is deliberately unchanged, including its quirks: with a webhook
-configured, `default` still asks for `mutating` too, because `approval_gated`
-includes it. `auto` is the mode that removes that prompt.
+`default` keeps the pre-mode thresholds and `confirm` fallback, including one
+quirk: with a webhook configured, `default` still asks for `mutating` too,
+because `approval_gated` includes it. `auto` is the mode that removes that
+prompt. One deliberate exception to pre-mode parity: a self-minted consent
+secret no longer pre-clears an explicitly enabled guard (see token rules). The
+pre-mode shortcut let a client skip the guard without a human, so #977 closes it.
 
 Token rules:
 
@@ -64,9 +67,9 @@ Token rules:
   token approval is configured (`GODOT_MCP_CONSENT_SECRET` or a webhook), as in
   ADR 0001.
 - A consent **secret alone is not a human**. It binds the token to the args but
-  mints it without asking anyone, so it satisfies the token requirement but not
-  the ask in `ask`/`auto`. Only a token minted by the webhook pre-clears the human
-  stage.
+  mints it without asking anyone, so it satisfies the token requirement and
+  never pre-clears an enabled guard in any mode. Only a token minted by the
+  webhook pre-clears the human stage.
 - `yolo` ignores the token requirement and both human backends.
 - `dry_run` never asks and never mints a token, in every mode.
 

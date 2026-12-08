@@ -181,16 +181,28 @@ async def apply_receipt_schema(mcp: Any) -> None:
 
 
 def apply_receipt(plan: CallPlan, result: Any) -> Any:
-    """Fill the coarse receipt on a successful mutating/destructive result."""
+    """Fill the coarse receipt on a successful mutating/destructive result.
+
+    A yolo-approved mutation also stamps ``auto_approved: true`` on the receipt,
+    whether the addon supplied a precise receipt or the fallback synthesizes one
+    (#977).
+    """
     data = getattr(result, "structured_content", None)
     if not isinstance(data, dict) or getattr(result, "is_error", False):
         return result
-    if data.get("receipt") is not None:
+    receipt = data.get("receipt")
+    if receipt is not None and not plan.auto_approved:
         return result
     if plan.safety_class not in ("mutating", "destructive"):
         return result
     before = dict(data)
-    data["receipt"] = synthesize_receipt(plan.name, plan.args, data)
+    if receipt is None:
+        receipt = synthesize_receipt(plan.name, plan.args, data)
+    if plan.auto_approved and isinstance(receipt, dict):
+        # Replace rather than mutate so ``before`` above stays the old value
+        # for the text-sync comparison below.
+        receipt = {**receipt, "auto_approved": True}
+    data["receipt"] = receipt
     # Keep the text fallback in step with structuredContent (the MCP spec's
     # both-directions contract). Only rewrite text that was the JSON of the
     # result — a custom human summary is left alone.
