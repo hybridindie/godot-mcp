@@ -39,6 +39,22 @@ def parse_approval_mode(value: str) -> ApprovalMode:
         raise ValueError(f"Invalid approval mode {value!r}; choose one of: {valid}.") from None
 
 
+# Least → most restrictive-bypassing. A dock change to a higher rank is a
+# loosening and needs a focused editor (ADR 0002 §6); it is a stray-click guard,
+# not a security boundary.
+_MODE_RANK = {
+    ApprovalMode.ASK: 0,
+    ApprovalMode.DEFAULT: 1,
+    ApprovalMode.AUTO: 2,
+    ApprovalMode.YOLO: 3,
+}
+
+
+def is_loosening(current: ApprovalMode, requested: ApprovalMode) -> bool:
+    """True when ``requested`` lets more calls through than ``current``."""
+    return _MODE_RANK[requested] > _MODE_RANK[current]
+
+
 def _approval_gated(safety_class: str, meta: dict[str, Any] | None) -> bool:
     # Imported lazily: safety imports the bridge, the bridge imports config, and
     # config imports this module. A module-level import would cycle.

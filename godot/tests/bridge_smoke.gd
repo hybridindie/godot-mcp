@@ -9,6 +9,7 @@ extends SceneTree
 ## test tests/integration/test_bridge_e2e.py.
 
 const Router := preload("res://addons/godot_mcp/command_router.gd")
+const ApprovalModes := preload("res://addons/godot_mcp/mcp_approval.gd")
 
 
 func _initialize() -> void:
@@ -62,6 +63,58 @@ func _initialize() -> void:
 		failures.append("crashed handler should be INTERNAL_ERROR: %s" % str(crashed))
 	if not str(crashed.get("hint", "")).contains("cmd_test_script_error"):
 		failures.append("crashed handler hint should name the command: %s" % str(crashed))
+
+	# === #978: approval mode push + policy event + loosening guard ===
+	var mode_updates: Array[String] = []
+	var policy_events: Array[String] = []
+	router.approval_mode_updated.connect(
+		func(mode: String) -> void: mode_updates.append(mode)
+	)
+	router.policy_event.connect(
+		func(tool: String, cls: String) -> void: policy_events.append("%s:%s" % [tool, cls])
+	)
+	var mode_push: Dictionary = router.handle(
+		{"id": "6", "command": "cmd_approval_mode_update", "params": {"mode": "auto"}}
+	)
+	if mode_push.get("ok") != true:
+		failures.append("approval push failed: %s" % str(mode_push))
+	if router.approval_mode != "auto" or not router.approval_mode_known:
+		failures.append("approval mode not stored: %s" % router.approval_mode)
+	if mode_updates.size() != 1 or mode_updates[0] != "auto":
+		failures.append("approval mode signal: %s" % str(mode_updates))
+	var bad_mode: Dictionary = router.handle(
+		{"id": "7", "command": "cmd_approval_mode_update", "params": {"mode": "bypass"}}
+	)
+	if bad_mode.get("ok") != false or bad_mode.get("error") != "VALIDATION_ERROR":
+		failures.append("invalid approval mode should fail: %s" % str(bad_mode))
+	if router.approval_mode != "auto":
+		failures.append("invalid approval mode changed state: %s" % router.approval_mode)
+	var policy_push: Dictionary = router.handle(
+		{
+			"id": "8",
+			"command": "cmd_policy_event",
+			"params": {"tool": "godot_x", "safety_class": "destructive", "args_digest": "abc"},
+		}
+	)
+	if policy_push.get("ok") != true:
+		failures.append("policy event failed: %s" % str(policy_push))
+	if router.last_policy_event.get("tool") != "godot_x":
+		failures.append("policy event not stored: %s" % str(router.last_policy_event))
+	if policy_events.size() != 1 or policy_events[0] != "godot_x:destructive":
+		failures.append("policy event signal: %s" % str(policy_events))
+	# The pure loosening guard: only a higher rank needs focus.
+	if not ApprovalModes.is_loosening("default", "auto"):
+		failures.append("loosening: default->auto should be a loosening")
+	if ApprovalModes.is_loosening("auto", "default"):
+		failures.append("loosening: auto->default must be a tightening")
+	if ApprovalModes.is_loosening("auto", "auto"):
+		failures.append("loosening: equal modes are not a loosening")
+	if not ApprovalModes.can_request("default", "yolo", true):
+		failures.append("can_request: a focused loosening is allowed")
+	if ApprovalModes.can_request("default", "yolo", false):
+		failures.append("can_request: an unfocused loosening must be refused")
+	if not ApprovalModes.can_request("yolo", "ask", false):
+		failures.append("can_request: an unfocused tightening is allowed")
 
 	router = null
 

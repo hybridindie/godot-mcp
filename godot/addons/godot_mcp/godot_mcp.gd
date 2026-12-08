@@ -24,6 +24,7 @@ const REFRESH_INTERVAL := 2.0  # seconds between connection-status polls
 # lazily by the helper this module consumes).
 const StatusIcons := preload("./mcp_status_icons.gd")
 const AutoRefreshHelper: GDScript = preload("./mcp_auto_refresh.gd")
+const ApprovalModes := preload("./mcp_approval.gd")
 
 var _dock: MCPStatusDock
 var _dock_button: Button
@@ -38,6 +39,8 @@ var _refresh_timer: Timer
 var _server_version := ""
 # The last update notice reflected into the dock (#629); mirrors router.latest_available.
 var _latest_available := ""
+# #978: the last approval mode reflected into the dock (the server's push).
+var _approval_mode := ""
 # Opt-in filesystem auto-refresh (issue #561): the timer fires AutoRefreshHelper.tick
 # so external edits (agent/git/other tools) are picked up without editor focus.
 # Off by default (env var or dock toggle); the env value seeds the checkbox.
@@ -59,6 +62,8 @@ func _enter_tree() -> void:
 	# Feed static info the dock can show immediately.
 	_dock.set_server_version(_server_version_label())
 	_dock.set_bridge_url(_bridge_url())
+	# #978: the dock requests a mode change; the plugin owns focus + the send.
+	_dock.approval_mode_change_requested.connect(_on_approval_mode_change_requested)
 
 	_debugger = MCPDebugger.new()
 	add_debugger_plugin(_debugger)
@@ -67,6 +72,9 @@ func _enter_tree() -> void:
 	# #700: autoload handlers use the editor API (undo + Autoload panel refresh).
 	router.set_plugin(self)
 	_router = router  # kept for the cmd_server_hello version label (#521)
+	# #978: the server's approval-mode + yolo-bypass pushes feed the dock.
+	router.approval_mode_updated.connect(_on_approval_mode_updated)
+	router.policy_event.connect(_on_policy_event)
 
 	# Start the WebSocket bridge and reflect its state in the dock.
 	_bridge = MCPBridge.new(router)
@@ -187,6 +195,11 @@ func _exit_tree() -> void:
 		_auto_refresh_timer = null
 	if _dock != null and _dock.auto_refresh_toggled.is_connected(_on_auto_refresh_toggled):
 		_dock.auto_refresh_toggled.disconnect(_on_auto_refresh_toggled)
+	if (
+		_dock != null
+		and _dock.approval_mode_change_requested.is_connected(_on_approval_mode_change_requested)
+	):
+		_dock.approval_mode_change_requested.disconnect(_on_approval_mode_change_requested)
 
 	if _selection != null and _selection.selection_changed.is_connected(_on_selection_changed):
 		_selection.selection_changed.disconnect(_on_selection_changed)
@@ -194,11 +207,17 @@ func _exit_tree() -> void:
 		scene_changed.disconnect(_on_scene_changed)
 	_selection = null
 
+	if _router != null:
+		if _router.approval_mode_updated.is_connected(_on_approval_mode_updated):
+			_router.approval_mode_updated.disconnect(_on_approval_mode_updated)
+		if _router.policy_event.is_connected(_on_policy_event):
+			_router.policy_event.disconnect(_on_policy_event)
 	if _bridge != null:
 		# dispose() drops the router/handler references before the node goes away.
 		_bridge.dispose()
 		# Drop the router's test-only history seam with the plugin's dispose path.
-		_router.set_history_seam(null)
+		if _router != null:
+			_router.set_history_seam(null)
 		_bridge.queue_free()
 		_bridge = null
 	_router = null
@@ -263,6 +282,38 @@ func _on_bridge_event(message: String) -> void:
 	_dock.log_event(message)
 
 
+## #978: the server pushed the applied mode; reflect it (never optimistic).
+func _on_approval_mode_updated(mode: String) -> void:
+	_approval_mode = mode
+	if _dock != null:
+		_dock.set_approval_mode(mode, true)
+
+
+## #978: the dock requested a change. The server validates, applies and echoes;
+## the badge stays the server's value until then. Loosening needs a focused
+## editor — a stray-click guard, not a security boundary (the server re-checks).
+func _on_approval_mode_change_requested(mode: String) -> void:
+	if _router == null or not _router.approval_mode_known or _bridge == null:
+		return
+	var current := _router.approval_mode
+	var focused := DisplayServer.window_is_focused()
+	_dock.set_approval_mode(current, true)
+	if not ApprovalModes.can_request(current, mode, focused):
+		_dock.log_event(
+			"approval: focus the editor to change from %s to %s" % [current, mode]
+		)
+		return
+	_bridge.send_control(
+		"cmd_set_approval_mode",
+		{"mode": mode, "source": "dock", "window_focused": focused},
+	)
+
+
+## #978: a yolo bypass pushed by the server; one line in the human's log.
+func _on_policy_event(tool: String, safety_class: String) -> void:
+	_dock.log_event("policy: yolo auto-approved %s (%s)" % [tool, safety_class])
+
+
 func _on_scene_changed(scene_root: Node) -> void:
 	_dock.set_active_scene(_scene_label(scene_root))
 	# #591: re-apply the dirty marker immediately (set_active_scene clears it).
@@ -308,6 +359,11 @@ func _on_refresh_timer() -> void:
 	# honestly rather than the old permanent "(none)".
 	if _router != null and _router.toolsets_known:
 		_dock.set_enabled_toolsets(_router.enabled_toolsets)
+	# #978: reflect the server-pushed approval mode. The signal updates the dock
+	# immediately; this poll is the fallback after a reconnect.
+	if _router != null and _router.approval_mode_known and _router.approval_mode != _approval_mode:
+		_approval_mode = _router.approval_mode
+		_dock.set_approval_mode(_approval_mode, true)
 	# #629: reflect the server's update notice in the dock (set by
 	# godot_check_for_updates when it finds a newer release).
 	if _router != null and _router.latest_available != _latest_available:

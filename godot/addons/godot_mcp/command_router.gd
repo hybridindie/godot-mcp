@@ -80,6 +80,12 @@ var toolsets_known := false
 var latest_available := ""
 ## The server version the update check ran against (#629), for the "you have X" label.
 var update_current := ""
+## #978: the server's approval mode, pushed by cmd_approval_mode_update. Empty
+## until the first push (an older server → the dock shows "(unknown)").
+var approval_mode := ""
+var approval_mode_known := false
+## #978: the last yolo bypass pushed for the dock log.
+var last_policy_event: Dictionary = {}
 ## Set when an import had to defer its filesystem scan because one was already in
 ## flight (#628); the plugin re-issues a scan once the in-flight one finishes so the
 ## copied file is imported instead of silently missed.
@@ -95,6 +101,8 @@ var _plugin: EditorPlugin = null
 ## through `_router._helpers` — no per-domain back-references, no cycle.
 const MCPHelpers := preload("./mcp_helpers.gd")
 var _helpers: MCPHelpers = null
+## #978: mode ordering for validation + the dock's loosening guard.
+const ApprovalModes := preload("./mcp_approval.gd")
 ## The consolidated runtime guards (#527).
 const MCPGuards := preload("./mcp_guards.gd")
 var _guards: MCPGuards = null
@@ -104,6 +112,10 @@ var _guards: MCPGuards = null
 ## when its work finishes. The bridge sends the response on this signal, so the
 ## server still gets exactly one {id, ok, ...} envelope per request.
 signal deferred_completed(command: String, response: Dictionary, exec_ms: float)
+## #978: the server pushed a new approval mode; the plugin reflects it in the dock.
+signal approval_mode_updated(mode: String)
+## #978: a yolo bypass event; the plugin appends it to the dock log.
+signal policy_event(tool: String, safety_class: String)
 ## The marker key. Single-producer invariant: only defer() (and handle(), which
 ## re-stamps an already-answered marker) mints a body carrying it. The bridge
 ## swallows any top-level body with this key and sends nothing, so a handler
@@ -214,6 +226,10 @@ func _init() -> void:
 	# release (opt-in, server-side). Fire-and-forget; the plugin reflects
 	# `latest_available` into the dock's "Update:" row.
 	_handlers["cmd_update_available"] = _cmd_update_available
+	# #978: the server's approval mode, and yolo bypass events. Fire-and-forget
+	# pushes from the server; the plugin reflects them into the dock.
+	_handlers["cmd_approval_mode_update"] = _cmd_approval_mode_update
+	_handlers["cmd_policy_event"] = _cmd_policy_event
 	# Core: pop the current scene's undo history N steps (S4). Lives on the router
 	# (not a domain handler) because it drives EditorUndoRedoManager directly.
 	_handlers["cmd_undo"] = _cmd_undo
@@ -755,6 +771,28 @@ func _cmd_toolsets_update(params: Dictionary) -> Dictionary:
 func _cmd_update_available(params: Dictionary) -> Dictionary:
 	update_current = str(params.get("current", ""))
 	latest_available = str(params.get("latest", ""))
+	return _ok({"received": true})
+
+
+## #978: the server's approval mode. Validate against the addon's known set so a
+## malformed push cannot put a bogus badge on the dock; the server is the writer.
+func _cmd_approval_mode_update(params: Dictionary) -> Dictionary:
+	var mode := str(params.get("mode", ""))
+	if not ApprovalModes.is_known(mode):
+		return _fail(
+			"VALIDATION_ERROR",
+			"cmd_approval_mode_update needs a known mode, got '%s'." % mode
+		)
+	approval_mode = mode
+	approval_mode_known = true
+	approval_mode_updated.emit(mode)
+	return _ok({"received": true, "mode": mode})
+
+
+## #978: a yolo bypass notification for the human's dock log.
+func _cmd_policy_event(params: Dictionary) -> Dictionary:
+	last_policy_event = params.duplicate(true)
+	policy_event.emit(str(params.get("tool", "")), str(params.get("safety_class", "")))
 	return _ok({"received": true})
 
 

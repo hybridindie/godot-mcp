@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import pytest
 
-from mcp_server.approval_mode import ApprovalMode, ApprovalPolicy, parse_approval_mode
+from mcp_server.approval_mode import (
+    ApprovalMode,
+    ApprovalPolicy,
+    is_loosening,
+    parse_approval_mode,
+)
 from mcp_server.config import APPROVAL_MODE_ENV, ServerConfig
 from mcp_server.main import _approval_mode_flag, apply_approval_mode, log_startup
 
@@ -41,6 +46,13 @@ def test_parse_normalizes_case_and_whitespace() -> None:
 def test_parse_names_the_valid_values_on_an_unknown_mode() -> None:
     with pytest.raises(ValueError, match="ask, default, auto, yolo"):
         parse_approval_mode("bypass")
+
+
+def test_mode_order_and_loosening() -> None:
+    order = [ApprovalMode.ASK, ApprovalMode.DEFAULT, ApprovalMode.AUTO, ApprovalMode.YOLO]
+    for current_index, current in enumerate(order):
+        for requested_index, requested in enumerate(order):
+            assert is_loosening(current, requested) is (requested_index > current_index)
 
 
 # --- the derived policy ----------------------------------------------------
@@ -117,6 +129,13 @@ def test_only_yolo_auto_approves() -> None:
     assert yolo.auto_approves("runtime", {"executes_code": "true"}) is True
     assert yolo.auto_approves("read_only", None) is False
     assert ApprovalPolicy(mode=ApprovalMode.AUTO).auto_approves("destructive", None) is False
+
+
+def test_the_mode_is_session_state_not_persisted() -> None:
+    """#978: a restart rebuilds the policy from env/CLI, never the dock's change."""
+    policy = ApprovalPolicy.from_config(ServerConfig())
+    policy.mode = ApprovalMode.YOLO
+    assert ApprovalPolicy.from_config(ServerConfig()).mode is ApprovalMode.DEFAULT
 
 
 # --- environment and precedence -------------------------------------------

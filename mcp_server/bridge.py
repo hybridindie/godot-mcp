@@ -124,6 +124,10 @@ class Bridge:
         # needs — today the enabled toolset set. Injected by server.py; None in
         # unit tests that don't care.
         self.on_peer_ready: Callable[[], Awaitable[None]] | None = None
+        # #978: the dock's approval-mode control is an addon→server control
+        # message. Synchronous (it updates the policy and schedules the echo push),
+        # so the read loop never blocks. Injected by server.py; None in unit tests.
+        self.on_approval_mode_change: Callable[[dict[str, Any]], None] | None = None
         # #802: the addon sends a debounced control message when the project
         # filesystem changes; the server coalesces it into a project-tool rescan.
         # Synchronous on purpose (it only schedules a task) so the read loop never
@@ -689,6 +693,15 @@ class Bridge:
                     self.on_project_tools_changed()
                 except Exception:
                     logger.warning("project-tools change handler failed", exc_info=True)
+            return
+        # #978: the dock's approval-mode change (control message, no waiter).
+        if isinstance(payload, dict) and payload.get("command") == "cmd_set_approval_mode":
+            params = payload.get("params")
+            if isinstance(params, dict) and self.on_approval_mode_change is not None:
+                try:
+                    self.on_approval_mode_change(params)
+                except Exception:
+                    logger.warning("approval-mode change handler failed", exc_info=True)
             return
         try:
             response = ResponseEnvelope.model_validate(payload)

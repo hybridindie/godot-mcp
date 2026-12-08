@@ -15,6 +15,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import fastmcp
 import fastmcp_tasks  # noqa: F401  — importing enables Client-side task support (issue #315)
@@ -22,7 +23,7 @@ from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
 
 from mcp_server.approval_middleware import GuardApprover
-from mcp_server.approval_mode import ApprovalPolicy
+from mcp_server.approval_mode import ApprovalPolicy, is_loosening, parse_approval_mode
 from mcp_server.bridge import Bridge
 from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
@@ -137,6 +138,58 @@ def create_server(
     # single-approval flow consistent (ADR 0001/0002). The policy is mutable so
     # the dock can change the mode at runtime (#978) and every reader sees it.
     policy = ApprovalPolicy.from_config(config, approval)
+
+    async def push_approval_mode() -> None:
+        """Echo the live mode to the dock (#978); best-effort like #592."""
+        if not bridge.connected:
+            return
+        try:
+            await bridge.notify(
+                "cmd_approval_mode_update",
+                {
+                    "mode": policy.mode.value,
+                    "confirm_required": policy.confirm_required,
+                    "token_required": policy.requires_token,
+                },
+            )
+        except Exception:
+            logger.warning("approval-mode push to addon failed", exc_info=True)
+
+    def on_approval_mode_change(params: dict[str, Any]) -> None:
+        """Apply a dock request. The mode is never tool-settable (ADR 0002 §6)."""
+        try:
+            requested = parse_approval_mode(str(params.get("mode", "")))
+        except ValueError:
+            logger.warning(
+                "ignoring an invalid approval mode from the dock",
+                extra={"mode": str(params.get("mode", ""))},
+            )
+            return
+        focused = bool(params.get("window_focused", False))
+        if is_loosening(policy.mode, requested) and not focused:
+            # A stray-click guard, not a security boundary: the server cannot
+            # verify focus, but it refuses an unchecked loosening anyway.
+            logger.warning(
+                "refusing an approval-mode loosening while the editor is unfocused",
+                extra={"from_mode": policy.mode.value, "to_mode": requested.value},
+            )
+            return
+        previous = policy.mode
+        if previous is requested:
+            return
+        policy.mode = requested
+        logger.info(
+            "approval_mode_changed",
+            extra={
+                "from_mode": previous.value,
+                "to_mode": requested.value,
+                "source": str(params.get("source", "dock")),
+            },
+        )
+        # Echo the applied value so the dock reflects the server, not the click.
+        asyncio.create_task(push_approval_mode())
+
+    bridge.on_approval_mode_change = on_approval_mode_change
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -307,9 +360,15 @@ def create_server(
     # to announce the changed surface.
     register_project_tools(mcp, bridge, hub)
     register_toolset_tools(mcp, manager, hub=hub)
+
     # #592: on every (re)connect push the enabled set so the addon dock's
     # "Toolsets:" row reflects reality instead of a permanent "(none)".
-    bridge.on_peer_ready = manager.push_enabled
+    # #978: push the current approval mode too, so the dock badge is right.
+    async def on_peer_ready() -> None:
+        await manager.push_enabled()
+        await push_approval_mode()
+
+    bridge.on_peer_ready = on_peer_ready
 
     # Comprehensive diagnostics: toolset counts, bridge state, troubleshooting.
     # Opt-in update check (#629): off unless GODOT_MCP_CHECK_UPDATES is set (or a
