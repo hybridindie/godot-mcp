@@ -224,16 +224,16 @@ async def test_default_guard_without_a_context_keeps_the_pass_through() -> None:
     assert run.early is None
 
 
-async def test_default_with_a_secret_keeps_the_precleared_token() -> None:
-    """`default` keeps the pre-mode rule: any verified token pre-clears the guard."""
+async def test_default_with_a_secret_and_guard_still_asks() -> None:
+    """A self-minted secret token must not skip an explicitly enabled guard (#977)."""
     services, manager, _ = _services_with("default", secret=True, guard=True)
     token, _ = manager.mint("godot_test_tool", {})
     run = _run(services, "destructive", args={"consent": token})
     await gate_consent_stage(run)
     await gate_approval_stage(run)
     assert run.plan is not None
-    assert run.plan.precleared is True
-    assert run.early is None
+    assert run.plan.precleared is False
+    assert run.early is not None
 
 
 async def test_ask_with_a_secret_and_guard_still_asks() -> None:

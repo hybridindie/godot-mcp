@@ -155,8 +155,8 @@ class ServerConfig(BaseModel):
     # as policy by ADR 0002: unset approval_mode maps it to `ask`.
     approval_require: bool = False
     # Operator approval mode (ADR 0002, #976): ask / default / auto / yolo.
-    # `default` preserves the pre-mode behavior; the mode changes approval only
-    # (toolset, readiness, containment and dry_run gates always run).
+    # `default` keeps the pre-mode thresholds; one deliberate exception (ADR
+    # 0002): a self-minted consent secret no longer skips an enabled guard.
     approval_mode: ApprovalMode = ApprovalMode.DEFAULT
     # Where the mode came from, for the startup log: an explicit CLI flag, the
     # env var, the deprecated APPROVAL_REQUIRE mapping, or the built-in default.

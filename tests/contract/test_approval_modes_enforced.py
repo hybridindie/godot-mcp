@@ -186,6 +186,30 @@ async def test_ask_with_a_consent_secret_asks_and_accepts_the_token_once() -> No
     assert _commands(conn).count("cmd_delete_node") == 1
 
 
+async def test_default_does_not_let_a_secret_token_skip_the_guard() -> None:
+    """#977 fixes the pre-mode shortcut: a self-minted secret token never
+    bypasses an explicitly enabled guard, even under `default`."""
+    gate = ApprovalGate(require_approval=True)
+    config = ServerConfig(
+        approval_mode=ApprovalMode.DEFAULT,
+        consent_secret="test-secret",
+        approval_require=True,
+    )
+    server, conn = _build(config, approval=gate)
+    asked: list[str] = []
+    async with Client(server, mode="auto", elicitation_handler=_handler(asked)) as client:
+        await _enable(client, "scene_edit")
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": _DELETE, "args": {"node_path": "Player"}},
+        )
+        token = described.structured_content["token"]
+        result = await client.call_tool(_DELETE, {"node_path": "Player", "consent": token})
+    assert asked and "destructive" in asked[0]
+    assert result.structured_content["deleted"] is True
+    assert "cmd_delete_node" in _commands(conn)
+
+
 async def test_auto_with_a_consent_secret_rejects_bare_confirm() -> None:
     config = ServerConfig(approval_mode=ApprovalMode.AUTO, consent_secret="test-secret")
     server, conn = _build(config)
