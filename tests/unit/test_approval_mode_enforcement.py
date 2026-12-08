@@ -53,9 +53,7 @@ def _poster(seen: list[Any]) -> Any:
     return poster
 
 
-def _services(
-    mode: str, backend: str
-) -> tuple[CallServices, ConsentManager, list[Any]]:
+def _services(mode: str, backend: str) -> tuple[CallServices, ConsentManager, list[Any]]:
     seen: list[Any] = []
     webhook = "http://hook" if backend == "webhook" else None
     secret = "s" if backend in ("token", "webhook") else None
@@ -249,9 +247,7 @@ async def test_yolo_logs_one_bypass_and_only_for_gated_calls(
         await gate_approval_stage(_run(services, "destructive"))
 
     records = [
-        r
-        for r in caplog.records
-        if r.message == "yolo auto-approved an approval-gated call"
+        r for r in caplog.records if r.message == "yolo auto-approved an approval-gated call"
     ]
     assert len(records) == 1
     assert records[0].__dict__["safety_class"] == "destructive"

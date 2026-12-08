@@ -440,9 +440,7 @@ def _log_yolo_bypass(plan: CallPlan, safety_class: str) -> None:
         extra={
             "tool": plan.name,
             "safety_class": safety_class,
-            "args_digest": hashlib.sha256(
-                canonical_args(plan.args).encode("utf-8")
-            ).hexdigest(),
+            "args_digest": hashlib.sha256(canonical_args(plan.args).encode("utf-8")).hexdigest(),
         },
     )
 
