@@ -133,9 +133,15 @@ def test_only_yolo_auto_approves() -> None:
 
 def test_the_mode_is_session_state_not_persisted() -> None:
     """#978: a restart rebuilds the policy from env/CLI, never the dock's change."""
-    policy = ApprovalPolicy.from_config(ServerConfig())
+    config = ServerConfig()
+    policy = ApprovalPolicy.from_config(config)
     policy.mode = ApprovalMode.YOLO
-    assert ApprovalPolicy.from_config(ServerConfig()).mode is ApprovalMode.DEFAULT
+    assert config.approval_mode is ApprovalMode.DEFAULT
+    assert ApprovalPolicy.from_config(config).mode is ApprovalMode.DEFAULT
+
+    applied = apply_approval_mode(config, "yolo")
+    assert config.approval_mode is ApprovalMode.DEFAULT
+    assert applied.approval_mode is ApprovalMode.YOLO
 
 
 # --- environment and precedence -------------------------------------------

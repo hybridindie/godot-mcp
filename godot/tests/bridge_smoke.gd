@@ -89,6 +89,11 @@ func _initialize() -> void:
 		failures.append("invalid approval mode should fail: %s" % str(bad_mode))
 	if router.approval_mode != "auto":
 		failures.append("invalid approval mode changed state: %s" % router.approval_mode)
+	if mode_updates.size() != 1:
+		failures.append("invalid approval mode emitted the update signal: %s" % str(mode_updates))
+	router.clear_approval_mode()
+	if router.approval_mode_known or not router.approval_mode.is_empty():
+		failures.append("clear_approval_mode did not reset the state")
 	var policy_push: Dictionary = router.handle(
 		{
 			"id": "8",
@@ -98,8 +103,6 @@ func _initialize() -> void:
 	)
 	if policy_push.get("ok") != true:
 		failures.append("policy event failed: %s" % str(policy_push))
-	if router.last_policy_event.get("tool") != "godot_x":
-		failures.append("policy event not stored: %s" % str(router.last_policy_event))
 	if policy_events.size() != 1 or policy_events[0] != "godot_x:destructive":
 		failures.append("policy event signal: %s" % str(policy_events))
 	# The pure loosening guard: only a higher rank needs focus.

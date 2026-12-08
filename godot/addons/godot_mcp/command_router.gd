@@ -84,8 +84,6 @@ var update_current := ""
 ## until the first push (an older server → the dock shows "(unknown)").
 var approval_mode := ""
 var approval_mode_known := false
-## #978: the last yolo bypass pushed for the dock log.
-var last_policy_event: Dictionary = {}
 ## Set when an import had to defer its filesystem scan because one was already in
 ## flight (#628); the plugin re-issues a scan once the in-flight one finishes so the
 ## copied file is imported instead of silently missed.
@@ -789,9 +787,16 @@ func _cmd_approval_mode_update(params: Dictionary) -> Dictionary:
 	return _ok({"received": true, "mode": mode})
 
 
+## #978: a new peer may predate the push; forget the previous server's mode so
+## the dock shows "(unknown)" instead of a stale badge. The connect push restores
+## it on a modern server.
+func clear_approval_mode() -> void:
+	approval_mode = ""
+	approval_mode_known = false
+
+
 ## #978: a yolo bypass notification for the human's dock log.
 func _cmd_policy_event(params: Dictionary) -> Dictionary:
-	last_policy_event = params.duplicate(true)
 	policy_event.emit(str(params.get("tool", "")), str(params.get("safety_class", "")))
 	return _ok({"received": true})
 

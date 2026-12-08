@@ -155,6 +155,15 @@ def create_server(
         except Exception:
             logger.warning("approval-mode push to addon failed", exc_info=True)
 
+    # Retain the fire-and-forget push task (asyncio keeps only a weak reference);
+    # the done-callback releases it once delivered.
+    approval_push_tasks: set[asyncio.Task[None]] = set()
+
+    def schedule_approval_push() -> None:
+        task = asyncio.create_task(push_approval_mode())
+        approval_push_tasks.add(task)
+        task.add_done_callback(approval_push_tasks.discard)
+
     def on_approval_mode_change(params: dict[str, Any]) -> None:
         """Apply a dock request. The mode is never tool-settable (ADR 0002 §6)."""
         try:
@@ -187,7 +196,7 @@ def create_server(
             },
         )
         # Echo the applied value so the dock reflects the server, not the click.
-        asyncio.create_task(push_approval_mode())
+        schedule_approval_push()
 
     bridge.on_approval_mode_change = on_approval_mode_change
 

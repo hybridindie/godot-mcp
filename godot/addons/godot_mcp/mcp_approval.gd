@@ -10,15 +10,14 @@ extends RefCounted
 
 const MODES := ["ask", "default", "auto", "yolo"]
 
-const _RANK := {"ask": 0, "default": 1, "auto": 2, "yolo": 3}
-
 
 static func is_known(mode: String) -> bool:
-	return _RANK.has(mode)
+	return MODES.has(mode)
 
 
 static func rank(mode: String) -> int:
-	return int(_RANK.get(mode, -1))
+	# One source of truth: the list order is the rank (-1 for an unknown mode).
+	return MODES.find(mode)
 
 
 ## True when `requested` lets more calls through than `current`. An unknown

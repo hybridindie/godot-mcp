@@ -53,13 +53,28 @@ async def _wait_for_mode(
     raise AssertionError(f"the server never pushed approval mode {mode!r}")
 
 
-async def _push_mode(conn: FakeAddonConnection, mode: str, *, focused: bool) -> None:
+async def _push_mode(
+    conn: FakeAddonConnection, mode: str, *, focused: bool, source: str = "dock"
+) -> None:
     await conn.push(
         {
             "command": "cmd_set_approval_mode",
-            "params": {"mode": mode, "source": "dock", "window_focused": focused},
+            "params": {"mode": mode, "source": source, "window_focused": focused},
         }
     )
+
+
+async def _wait_marker_processed(client: Client[Any], status: str) -> None:
+    """Wait until the bridge's FIFO queue has drained past a status marker."""
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        info = await client.call_tool("godot_get_server_info", {})
+        assert info.structured_content is not None
+        bridge = info.structured_content["bridge"]
+        if str(bridge.get("editor_status")) == status:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"the bridge never processed the {status!r} marker")
 
 
 async def _reported_mode(client: Client[Any]) -> str:
@@ -83,7 +98,7 @@ async def test_dock_change_applies_logs_and_echoes(
     async with Client(server) as client:
         await _wait_for_mode(conn, "default")
         with caplog.at_level("INFO", logger="mcp_server.server"):
-            await _push_mode(conn, "auto", focused=True)
+            await _push_mode(conn, "auto", focused=True, source="dock-test")
             await _wait_for_mode(conn, "auto")
         assert await _reported_mode(client) == "auto"
 
@@ -91,7 +106,7 @@ async def test_dock_change_applies_logs_and_echoes(
     assert len(changed) == 1
     assert changed[0].__dict__["from_mode"] == "default"
     assert changed[0].__dict__["to_mode"] == "auto"
-    assert changed[0].__dict__["source"] == "dock"
+    assert changed[0].__dict__["source"] == "dock-test"
 
 
 async def test_loosening_without_focus_is_refused() -> None:
@@ -102,7 +117,10 @@ async def test_loosening_without_focus_is_refused() -> None:
         await _wait_for_mode(conn, "auto")
 
         await _push_mode(conn, "yolo", focused=False)
-        await asyncio.sleep(0.1)
+        # FIFO barrier: the fake's queue is drained in order, so once this later
+        # status marker is processed, any echo of the refused change has landed.
+        await conn.push({"command": "cmd_editor_status", "params": {"status": "busy"}})
+        await _wait_marker_processed(client, "busy")
         payload = _last_mode_payload(conn)
         assert payload is not None
         assert payload["mode"] == "auto"
@@ -123,7 +141,8 @@ async def test_an_invalid_mode_is_ignored() -> None:
     async with Client(server) as client:
         await _wait_for_mode(conn, "default")
         await _push_mode(conn, "bypass", focused=True)
-        await asyncio.sleep(0.1)
+        await conn.push({"command": "cmd_editor_status", "params": {"status": "busy"}})
+        await _wait_marker_processed(client, "busy")
         payload = _last_mode_payload(conn)
         assert payload is not None
         assert payload["mode"] == "default"

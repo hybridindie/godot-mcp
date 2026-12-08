@@ -215,11 +215,11 @@ func _exit_tree() -> void:
 	if _bridge != null:
 		# dispose() drops the router/handler references before the node goes away.
 		_bridge.dispose()
-		# Drop the router's test-only history seam with the plugin's dispose path.
-		if _router != null:
-			_router.set_history_seam(null)
 		_bridge.queue_free()
 		_bridge = null
+	if _router != null:
+		# Drop the test-only history seam after the bridge released its handlers.
+		_router.set_history_seam(null)
 	_router = null
 
 	if _debugger != null:
@@ -273,6 +273,13 @@ func _on_connection_changed(status: MCPBridge.Status) -> void:
 	# MCPBridge.Status and MCPStatusDock.ConnectionStatus share ordering by design.
 	_dock.set_connection_status(status as MCPStatusDock.ConnectionStatus)
 	_update_button_icon(status)
+	# #978: a reconnect may land on an older server that never pushes the mode;
+	# forget the previous peer's badge (a modern server's connect push restores it).
+	if status != MCPBridge.Status.CONNECTED:
+		if _router != null:
+			_router.clear_approval_mode()
+		_approval_mode = ""
+		_dock.set_approval_mode("", false)
 
 
 ## #593: a bridge lifecycle notice (reconnect, server refusal/replacement) —
@@ -302,6 +309,9 @@ func _on_approval_mode_change_requested(mode: String) -> void:
 		_dock.log_event(
 			"approval: focus the editor to change from %s to %s" % [current, mode]
 		)
+		return
+	if _bridge.get_status() != MCPBridge.Status.CONNECTED:
+		_dock.log_event("approval: change not sent — the bridge is not connected")
 		return
 	_bridge.send_control(
 		"cmd_set_approval_mode",
