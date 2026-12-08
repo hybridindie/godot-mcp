@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from mcp_server.approval_mode import ApprovalMode, parse_approval_mode
+
 DEFAULT_BRIDGE_URL = "ws://localhost:9080"
 DEFAULT_REQUEST_TIMEOUT = 10.0
 # #875: task-enabled tools (e.g. a navigation bake) can outlast the default
@@ -36,6 +38,9 @@ BRIDGE_TOKEN_ENV = "GODOT_MCP_BRIDGE_TOKEN"  # pragma: allowlist secret (env var
 # set "false" to opt out, or "true"/"strict" to validate every request.
 HOST_ORIGIN_PROTECTION_ENV = "GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION"
 LONG_REQUEST_TIMEOUT_ENV = "GODOT_MCP_LONG_REQUEST_TIMEOUT"
+# Operator approval mode (ADR 0002, #976). One stated choice over the ADR 0001
+# approval stage; unset follows the pre-mode configuration.
+APPROVAL_MODE_ENV = "GODOT_MCP_APPROVAL_MODE"
 
 Transport = Literal["stdio", "http"]
 HostOriginProtection = bool | Literal["auto"]
@@ -117,9 +122,11 @@ class ServerConfig(BaseModel):
     ``http`` exposes the server over Streamable HTTP for clients that want a
     long-lived shared server.
 
-    There is no per-mode "permission" gate: safety is enforced by per-tool
-    ``safety_class`` + ``dry_run``/``confirm`` (issue #14), plus the optional
-    human-in-the-loop :class:`~mcp_server.safety.ApprovalGate` webhook below.
+    There is one operator-selected ``approval_mode`` (ADR 0002) over the
+    per-tool ``safety_class`` + ``dry_run``/``confirm`` rules (issue #14) and
+    the optional :class:`~mcp_server.safety.ApprovalGate` backends below. The
+    mode decides how much human friction an approval-gated call gets; #976
+    ships the configuration/reporting half, #977 wires the call-policy stages.
     """
 
     bridge: BridgeConfig = Field(default_factory=BridgeConfig)
@@ -144,8 +151,16 @@ class ServerConfig(BaseModel):
     # mutating/destructive tool returns an InputRequiredResult (an elicitation
     # the client fulfils and re-calls) instead of raising. Durable + stateless;
     # see .claude/rules/async-patterns.md. Ignored when a webhook is set
-    # (the webhook path keeps its existing raise-on-deny behavior).
+    # (the webhook path keeps its existing raise-on-deny behavior). Deprecated
+    # as policy by ADR 0002: unset approval_mode maps it to `ask`.
     approval_require: bool = False
+    # Operator approval mode (ADR 0002, #976): ask / default / auto / yolo.
+    # `default` preserves the pre-mode behavior; the mode changes approval only
+    # (toolset, readiness, containment and dry_run gates always run).
+    approval_mode: ApprovalMode = ApprovalMode.DEFAULT
+    # Where the mode came from, for the startup log: an explicit CLI flag, the
+    # env var, the deprecated APPROVAL_REQUIRE mapping, or the built-in default.
+    approval_mode_source: Literal["cli", "env", "legacy_require", "default"] = "default"
     # Consent-token HMAC key (#759). Unset → a random per-process key (tokens do
     # not survive a restart; fine for a short-lived local token).
     consent_secret: str | None = None
@@ -165,6 +180,23 @@ class ServerConfig(BaseModel):
     @classmethod
     def from_env(cls) -> ServerConfig:
         """Build full server config from the environment."""
+        approval_require = os.environ.get("GODOT_MCP_APPROVAL_REQUIRE", "").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        raw_mode = os.environ.get(APPROVAL_MODE_ENV)
+        if raw_mode:
+            approval_mode = parse_approval_mode(raw_mode)
+            approval_mode_source: Literal["env", "legacy_require", "default"] = "env"
+        elif approval_require:
+            # ADR 0002: the deprecated guard flag keeps its behaviour by
+            # mapping to `ask`; an explicit mode always wins.
+            approval_mode = ApprovalMode.ASK
+            approval_mode_source = "legacy_require"
+        else:
+            approval_mode = ApprovalMode.DEFAULT
+            approval_mode_source = "default"
         return cls(
             bridge=BridgeConfig.from_env(),
             transport=_parse_transport(os.environ.get("GODOT_MCP_TRANSPORT", "stdio")),
@@ -177,8 +209,9 @@ class ServerConfig(BaseModel):
             approval_timeout=float(os.environ.get("GODOT_MCP_APPROVAL_TIMEOUT", 30.0)),
             approval_fail_open=os.environ.get("GODOT_MCP_APPROVAL_FAIL_OPEN", "false").lower()
             in ("1", "true", "yes"),
-            approval_require=os.environ.get("GODOT_MCP_APPROVAL_REQUIRE", "").lower()
-            in ("1", "true", "yes"),
+            approval_require=approval_require,
+            approval_mode=approval_mode,
+            approval_mode_source=approval_mode_source,
             consent_secret=os.environ.get("GODOT_MCP_CONSENT_SECRET") or None,
             auth_token=os.environ.get("GODOT_MCP_AUTH_TOKEN"),
             http_host_origin_protection=_parse_host_origin_protection(

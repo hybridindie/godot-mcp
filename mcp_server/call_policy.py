@@ -20,7 +20,7 @@ adapter.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -35,6 +35,7 @@ from mcp_server.agent_error_middleware import (
 )
 from mcp_server.agent_errors import AgentToolError
 from mcp_server.approval_middleware import GuardApprover
+from mcp_server.approval_mode import ApprovalPolicy
 from mcp_server.bridge import Bridge
 from mcp_server.coercion_middleware import coerce_arguments
 from mcp_server.consent import ConsentError, ConsentManager
@@ -78,8 +79,9 @@ class CallServices:
     consent: ConsentManager
     approval: ApprovalGate
     guard: GuardApprover
-    # A consent secret or a configured webhook makes the token the approval.
-    token_approval: bool = False
+    # ADR 0002: the one policy shared with godot_get_server_info (and, later,
+    # the dock control). Stages ask the policy, never ad-hoc config booleans.
+    policy: ApprovalPolicy = field(default_factory=ApprovalPolicy)
 
 
 @dataclass
@@ -254,7 +256,7 @@ async def gate_consent_stage(run: CallRun) -> None:
     # The token is the approval when token-based approval is configured (a
     # consent secret or a webhook). The guard is a separate backend that asks
     # at call time, so it stays token-optional.
-    if run.services.token_approval:
+    if run.services.policy.token_approval:
         if token:
             try:
                 run.services.consent.verify(plan.name, plan.args, str(token))

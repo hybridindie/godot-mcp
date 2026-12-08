@@ -15,6 +15,7 @@ from fastmcp import FastMCP
 from pydantic import BaseModel
 
 from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
+from mcp_server.approval_mode import ApprovalPolicy
 from mcp_server.bridge import Bridge
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
@@ -73,6 +74,23 @@ class BackendDiagnostics(BaseModel):
     csharp_build: bool = False  # Phase 2: the build primitive is not shipped yet
 
 
+class ApprovalDiagnostics(BaseModel):
+    """The effective operator approval policy (ADR 0002, #976).
+
+    This is the *effective* policy, not the raw config: `default` with a
+    webhook reports `asks_mutating: true`, because that is what the agent will
+    actually meet.
+    """
+
+    mode: str
+    # True only when a destructive call would be refused without `confirm=True`.
+    confirm_required: bool
+    # True when a destructive call needs a consent token.
+    token_required: bool
+    asks_mutating: bool
+    asks_destructive: bool
+
+
 class ServerDiagnostics(BaseModel):
     """Complete server capability and health snapshot.
 
@@ -100,6 +118,11 @@ class ServerDiagnostics(BaseModel):
     # validated 4.7, verified beta). "disconnected" when no editor is attached —
     # the bridge fields carry that too, but this makes support explicit.
     godot_support: dict[str, Any]
+    # Operator approval policy (ADR 0002): the friction to expect before a
+    # mutating/destructive call, so the agent does not have to infer it from env.
+    # Permissive like the snapshot internals above: a nested model here costs
+    # listing bytes for fields the agent reads at runtime (#881/#955).
+    approval: dict[str, Any]
     active_scene: str | None = None
     # Server↔addon drift (issue #530): a hint naming the bridge commands the
     # connected addon does not register (None when in sync or handshake absent).
@@ -356,8 +379,10 @@ def register_diagnostics(
     config: ServerConfig,
     manager: ToolsetManager,
     checker: UpdateChecker | None = None,
+    policy: ApprovalPolicy | None = None,
 ) -> None:
     """Register the get_server_info diagnostics tool."""
+    effective_policy = policy or ApprovalPolicy.from_config(config)
 
     @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
     async def get_server_info() -> ServerDiagnostics:
@@ -386,6 +411,13 @@ def register_diagnostics(
             resources=await _list_resources(mcp),
             bridge=bridge_diag,
             godot_support=classify_godot_version(bridge_diag.godot_version).model_dump(),
+            approval=ApprovalDiagnostics(
+                mode=effective_policy.mode.value,
+                confirm_required=effective_policy.confirm_required,
+                token_required=effective_policy.requires_token,
+                asks_mutating=effective_policy.asks_mutating,
+                asks_destructive=effective_policy.asks_destructive,
+            ).model_dump(),
             active_scene=active_scene,
             addon_drift_warning=drift,
             version_notice=version_notice(__version__, bridge_diag.addon_version),
