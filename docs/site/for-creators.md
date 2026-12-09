@@ -3,7 +3,7 @@ type: index
 title: "For creators"
 description: "Make a Godot game by talking to your AI assistant. Set up Godot Editor MCP once, then build, run, and verify inside your real editor."
 created: 2026-10-18
-updated: 2026-11-08
+updated: 2026-12-09
 ---
 
 # For creators
@@ -55,8 +55,9 @@ stack, so **Ctrl+Z works as it does for your edits**.
 
 ## What to expect
 
-- **It asks before destroying.** Deleting or overwriting needs your OK first; previews
-  are free.
+- **It asks before destroying — by default.** Deleting or overwriting needs your OK
+  first, and previews are free. The operator can change the approval mode (see
+  [approvals](architecture/safety.md)); in `yolo` mode it may act without asking.
 - **Undo works like yours.** The assistant's changes sit on the same undo stack as your
   edits; very large batches are the exception, and it will tell you.
 - **It brings Godot expertise with it.** The setup installs three skills that teach the

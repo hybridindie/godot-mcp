@@ -63,9 +63,17 @@ A file-blind agent would just say *"done."* Godot Editor MCP tells you **what wi
 
 ## Start in about two minutes
 
+**Making a game?** Don't do these steps yourself. Paste the
+[one-paste setup prompt](./getting-started-with-an-agent#step-2--ask-your-assistant-to-set-it-up)
+into your AI assistant — it installs the server, the addon and the skills. You do
+one manual click: enable **Godot Editor MCP - Addon** in *Project → Project
+Settings → Plugins*. **[For creators](./for-creators)** walks it through.
+
+**Building on the server?** Install it yourself:
+
 1. **Add the addon** — install [Godot Editor MCP - Addon](https://store.godotengine.org/asset/john-d-studios/godot-editor-mcp-addon/) from the Godot Asset Store, then switch it on in *Project → Project Settings → Plugins*.
 2. **Point your AI assistant at it** with one line in its MCP config (for Claude Code: `claude mcp add godot -- uvx godot-editor-mcp`).
-3. **Install the [three skills](./reference-skills)** — they teach the assistant the gating workflow, the result verdicts, and the Godot 4.x pitfalls. That is the difference between a generic agent and one that knows this surface.
+3. **Install the [three skills](./reference-skills#install)** — they teach the assistant the gating workflow, the result verdicts, and the Godot 4.x pitfalls. That is the difference between a generic agent and one that knows this surface.
 4. **Tell it what you want** — *"add a player that jumps"*, *"make the jump feel snappier"*, *"why does it crash on start?"*.
 
 New to all this? **[For creators](./for-creators)** walks it through step by step — your

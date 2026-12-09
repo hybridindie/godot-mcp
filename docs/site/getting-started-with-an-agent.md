@@ -3,7 +3,7 @@ type: index
 title: "Set up with your AI agent"
 description: "For creators — have Claude, Codex, or any AI assistant install and connect Godot Editor MCP to your Godot project, then build by describing what you want."
 created: 2026-10-11
-updated: 2026-11-08
+updated: 2026-12-09
 ---
 
 # Set up with your AI agent
@@ -115,7 +115,9 @@ anything you don't like.
 
 ### Things worth knowing
 
-- **It asks before destroying.** Deleting or overwriting needs your OK first; previews are free.
+- **It asks before destroying — by default.** Deleting or overwriting needs your OK
+  first, and previews are free. The approval mode is configurable: in `yolo` mode the
+  assistant may act without asking (see [approvals](architecture/safety.md)).
 - **Undo works like yours.** The assistant's changes sit on the same undo stack as your
   edits — Ctrl+Z works. Very large batches are the exception, and the assistant will say so.
 - **It arrives knowing the workflow.** The setup installs three skills: the gating
