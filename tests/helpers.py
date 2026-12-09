@@ -22,4 +22,9 @@ async def list_all_tools(server: FastMCP) -> list[Tool]:
     return list(await Provider.list_tools(server))
 
 
-__all__ = ["list_all_tools"]
+async def list_provider_tools(server: FastMCP) -> list[Tool]:
+    """The raw local-provider tools, before server-level transforms (test seam)."""
+    return list(await server.local_provider.list_tools())
+
+
+__all__ = ["list_all_tools", "list_provider_tools"]

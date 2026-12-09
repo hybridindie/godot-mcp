@@ -166,6 +166,8 @@ async def test_mutating_project_tool_schema_gets_dry_run_and_confirm_only_where_
     assert "dry_run" not in (read_only.input_schema.get("properties") or {})
     props = destructive.input_schema["properties"]
     assert "dry_run" in props and "confirm" in props
+    # #879: the derived surface follows dynamic registration too.
+    assert "consent" in props
     assert destructive.meta["safety_class"] == "destructive"
     assert "confirm=True" in destructive.description
 

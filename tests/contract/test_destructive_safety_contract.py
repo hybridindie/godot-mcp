@@ -20,8 +20,9 @@ import textwrap
 
 import pytest
 
-from mcp_server.safety import SafetyClass, _iter_registered_tools
+from mcp_server.safety import SafetyClass
 from tests.fakes import FakeAddonConnection, connector_for
+from tests.helpers import list_provider_tools
 
 pytestmark = pytest.mark.asyncio
 
@@ -42,7 +43,7 @@ async def _destructive_tool_handlers() -> list[tuple[str, object]]:
     bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn))
     mcp = create_server(ServerConfig(), bridge=bridge)
     out: list[tuple[str, object]] = []
-    async for tool in _iter_registered_tools(mcp):
+    for tool in await list_provider_tools(mcp):
         sc = (tool.meta or {}).get("safety_class")
         if sc == SafetyClass.DESTRUCTIVE.value:
             out.append((tool.name, tool))
