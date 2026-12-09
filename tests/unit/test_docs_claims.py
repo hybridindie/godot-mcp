@@ -212,6 +212,4 @@ def test_version_and_channel_claims_match_the_releases() -> None:
     # previous addon next to the new server (the mismatch this page prevents).
     beta_addon = f"releases/download/{__version__}/godot_mcp_addon.zip"
     assert beta_addon in readme, "README beta addon URL must follow __version__"
-    assert beta_addon in version_page, (
-        "which-version.md beta addon URL must follow __version__"
-    )
+    assert beta_addon in version_page, "which-version.md beta addon URL must follow __version__"
