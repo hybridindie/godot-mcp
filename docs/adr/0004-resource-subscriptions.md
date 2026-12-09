@@ -51,8 +51,10 @@ same-named commits are distinct.
 | undo-history change (2 s poll) | `godot://scene/current`, `godot://scene/tree` |
 
 The history poll catches human edits and undo/redo that did not go through a
-tool call. The server validates that forwarded URIs are `godot://` and publishes
-each one to the open listen streams.
+tool call. The queue is cleared only when the bridge accepts the control
+envelope, so a flush that races a reconnect is retried when the peer returns.
+The server validates that forwarded URIs are `godot://` and publishes each one to
+the open listen streams.
 
 ### 4. No `ResourcesListChanged`
 

@@ -738,19 +738,32 @@ def test_router_registers_node_persistence_probe() -> None:
 
 def test_resource_event_wiring_is_present() -> None:
     """#880: scene/selection/history changes feed one coalesced resource control."""
+    from mcp_server.resources.context import (
+        SCENE_CURRENT_URI,
+        SCENE_TREE_URI,
+        SELECTED_NODE_URI,
+    )
+
     source = (ADDON_DIR / "godot_mcp.gd").read_text()
+    for name, uri in (
+        ("RESOURCE_SCENE_CURRENT", SCENE_CURRENT_URI),
+        ("RESOURCE_SCENE_TREE", SCENE_TREE_URI),
+        ("RESOURCE_SELECTED_NODE", SELECTED_NODE_URI),
+    ):
+        # The addon constants must announce exactly the server's registered URIs.
+        assert f'const {name} := "{uri}"' in source, f"{name} drifted from {uri}"
     for marker in (
-        'const ResourceSceneCurrent := "godot://scene/current"',
-        'const ResourceSceneTree := "godot://scene/tree"',
-        'const ResourceSelectedNode := "godot://node/selected"',
         "func _queue_resource_changed",
         "func _flush_resource_changes",
+        "_resource_timer.timeout.connect(_flush_resource_changes)",
         "cmd_resource_changed",
         "_resource_timer.is_stopped()",
         "_last_history_snapshot = {}",
+        'if _bridge.send_control("cmd_resource_changed"',
     ):
         assert marker in source, f"missing #880 resource wiring: {marker}"
 
     router = (ADDON_DIR / "command_router.gd").read_text()
     assert '"current": ur.get_current_action()' in router
     assert '"count": ur.get_history_count()' in router
+    assert '{"has_undo": false, "action": "", "current": -1, "count": 0}' in router

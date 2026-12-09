@@ -21,9 +21,9 @@ const MIN_GODOT_MINOR := 4
 const REFRESH_INTERVAL := 2.0  # seconds between connection-status polls
 # #880: the resource URIs this plugin announces; keep in lockstep with
 # mcp_server/resources/context.py.
-const ResourceSceneCurrent := "godot://scene/current"
-const ResourceSceneTree := "godot://scene/tree"
-const ResourceSelectedNode := "godot://node/selected"
+const RESOURCE_SCENE_CURRENT := "godot://scene/current"
+const RESOURCE_SCENE_TREE := "godot://scene/tree"
+const RESOURCE_SELECTED_NODE := "godot://node/selected"
 
 # #539: the cached status-icon textures (one per connection status, built
 # lazily by the helper this module consumes).
@@ -294,13 +294,16 @@ func _on_connection_changed(status: MCPBridge.Status) -> void:
 	_update_button_icon(status)
 	# #978: a reconnect may land on an older server that never pushes the mode;
 	# forget the previous peer's badge (a modern server's connect push restores it).
-	if status != MCPBridge.Status.CONNECTED:
+	if status == MCPBridge.Status.CONNECTED:
+		# #880: replay queued resource changes once the peer is back.
+		if not _pending_resource_uris.is_empty() and _resource_timer != null:
+			_resource_timer.start()
+	else:
 		if _router != null:
 			_router.clear_approval_mode()
 		_approval_mode = ""
 		_dock.set_approval_mode("", false)
-		# #880: drop coalesced resource updates for the lost peer.
-		_pending_resource_uris.clear()
+		# #880: keep the queue; retry when a peer returns.
 		if _resource_timer != null:
 			_resource_timer.stop()
 
@@ -352,7 +355,7 @@ func _on_scene_changed(scene_root: Node) -> void:
 	# #591: re-apply the dirty marker immediately (set_active_scene clears it).
 	_update_editor_state_rows()
 	# #880: scene/tree subscribers should refetch after a scene switch.
-	_queue_resource_changed([ResourceSceneCurrent, ResourceSceneTree])
+	_queue_resource_changed([RESOURCE_SCENE_CURRENT, RESOURCE_SCENE_TREE])
 	# The history baseline belonged to the previous scene's UndoRedo; reset it
 	# so the next poll re-baselines (and still publishes) in this scene.
 	_last_history_snapshot = {}
@@ -382,20 +385,21 @@ func _queue_resource_changed(uris: Array[String]) -> void:
 
 
 ## #880: one control message per burst; the server publishes ResourceUpdated.
+## Keep the queue until `send_control` actually accepts the envelope, so a
+## mid-reconnect flush is retried when the peer returns.
 func _flush_resource_changes() -> void:
-	if _pending_resource_uris.is_empty():
+	if _pending_resource_uris.is_empty() or _bridge == null:
 		return
 	var uris := PackedStringArray(_pending_resource_uris.keys())
-	_pending_resource_uris.clear()
-	if _bridge != null:
-		_bridge.send_control("cmd_resource_changed", {"uris": uris})
+	if _bridge.send_control("cmd_resource_changed", {"uris": uris}):
+		_pending_resource_uris.clear()
 
 
 func _on_selection_changed() -> void:
 	var nodes := _selection.get_selected_nodes()
 	_dock.set_selected_node(nodes[0].name if not nodes.is_empty() else "")
 	# #880: the selected-node resource changed.
-	_queue_resource_changed([ResourceSelectedNode])
+	_queue_resource_changed([RESOURCE_SELECTED_NODE])
 
 
 func _on_refresh_timer() -> void:
@@ -444,7 +448,7 @@ func _on_refresh_timer() -> void:
 	# publish a debounced scene/tree update when it changes.
 	if not snapshot.is_empty() and snapshot != _last_history_snapshot:
 		_last_history_snapshot = snapshot
-		_queue_resource_changed([ResourceSceneCurrent, ResourceSceneTree])
+		_queue_resource_changed([RESOURCE_SCENE_CURRENT, RESOURCE_SCENE_TREE])
 	# #591: dirty-scene + play/probe state — one poll, no new timer cost.
 	_update_editor_state_rows()
 

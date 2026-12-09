@@ -503,7 +503,7 @@ func set_history_seam(ur: UndoRedo) -> void:
 func history_snapshot() -> Dictionary:
 	var ur := _scene_history_undo_redo()
 	if ur == null:
-		return {"has_undo": false, "action": ""}
+		return {"has_undo": false, "action": "", "current": -1, "count": 0}
 	var has_undo := ur.has_undo()
 	return {
 		"has_undo": has_undo,
