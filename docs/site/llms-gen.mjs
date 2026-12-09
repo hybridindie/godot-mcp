@@ -61,6 +61,8 @@ const SECTIONS = [
       'getting-started-clients.md',
       'getting-started-first-session.md',
       'getting-started-openwebui.md',
+      'which-version.md',
+      'troubleshooting.md',
     ],
   },
   {

@@ -11,6 +11,12 @@ updated: 2026-09-23
 Errors are structured data an agent can act on. Never a stack trace, never
 silent, and every failure names a fix.
 
+::: tip Starting from a symptom?
+[**Troubleshooting**](troubleshooting.md) walks the common ones — bridge down, a gated
+tool, an edit that did not save, a busy editor, a denied approval — in the order you
+would check them.
+:::
+
 ## The error-code enum
 
 The `ErrorCode` enum (`mcp_server/models/envelope.py`) has **sixteen** members.
