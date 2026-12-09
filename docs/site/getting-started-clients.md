@@ -3,7 +3,7 @@ type: index
 title: "Configure your MCP client"
 description: "Register Godot Editor MCP in OpenCode, Claude, or any MCP host — stdio or HTTP."
 created: 2026-09-19
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # Configure your MCP client
@@ -93,6 +93,10 @@ With a token (non-loopback / Docker):
   }
 }
 ```
+
+A non-loopback server must also terminate TLS — native cert/key
+(`GODOT_MCP_HTTP_TLS_CERT/KEY`) or a trusted TLS proxy with
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true`. The token alone is refused (#882).
 
 ## Other clients
 

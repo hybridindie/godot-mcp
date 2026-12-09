@@ -4,12 +4,17 @@ services:
       context: ..
       dockerfile: infra/Dockerfile
     ports:
-      - "9090:9090"
-      - "9080:9080"
+      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:9080:9080"
     environment:
       GODOT_MCP_TRANSPORT: http
       GODOT_MCP_HTTP_HOST: "0.0.0.0"
       GODOT_MCP_HTTP_PORT: "9090"
+      # The container binds 0.0.0.0 internally; the published ports are
+      # loopback-only. The explicit opt-out covers this local container (#882).
+      # For remote access, mount a cert/key and set GODOT_MCP_HTTP_TLS_CERT/KEY
+      # instead of this opt-out.
+      GODOT_MCP_HTTP_ALLOW_INSECURE: "true"
       # The server binds the bridge port inside the container so the host editor
       # can connect in (bridge inversion, #276). Binding 0.0.0.0 relaxes the
       # localhost-only default — only do this on a trusted host (#226).

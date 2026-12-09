@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import Any
 
 from mcp_server.approval_mode import parse_approval_mode
 from mcp_server.config import ServerConfig
@@ -74,6 +75,19 @@ def log_startup(config: ServerConfig) -> None:
     )
 
 
+def http_run_kwargs(config: ServerConfig) -> dict[str, Any]:
+    """The uvicorn TLS settings for the HTTP transport (#882).
+
+    Native TLS is used when both a certificate and a key are configured; a
+    reverse proxy is the other supported shape (with the explicit insecure
+    opt-out checked by ``validate_http_auth``).
+    """
+    cert, key = config.http_tls_cert, config.http_tls_key
+    if cert is None or key is None:
+        return {}
+    return {"uvicorn_config": {"ssl_certfile": cert, "ssl_keyfile": key}}
+
+
 def main() -> None:
     """Run the MCP server, or dispatch a ``config``/``doctor`` subcommand."""
     argv = sys.argv[1:]
@@ -87,7 +101,21 @@ def main() -> None:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     configure_logging(config.log_level)
-    config.validate_http_auth()
+    try:
+        config.validate_http_auth()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+    if (
+        config.transport == "http"
+        and config.http_allow_insecure
+        and not config.http_tls_enabled
+        and not config.http_bind_is_loopback
+    ):
+        logger.warning(
+            "HTTP transport is bound without TLS (GODOT_MCP_HTTP_ALLOW_INSECURE=true); "
+            "only use this behind a trusted TLS-terminating proxy"
+        )
     log_startup(config)
 
     server = create_server(config)
@@ -100,6 +128,7 @@ def main() -> None:
                 host=config.host,
                 port=config.port,
                 host_origin_protection=config.http_host_origin_protection,
+                **http_run_kwargs(config),
             )
         else:
             server.run(transport="stdio")

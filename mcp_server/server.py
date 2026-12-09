@@ -30,6 +30,7 @@ from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
 from mcp_server.config import ServerConfig
 from mcp_server.consent import ConsentManager
 from mcp_server.diagnostics import register_diagnostics
+from mcp_server.http_auth import ConstantTimeStaticTokenVerifier
 from mcp_server.logging_setup import install_proactor_reset_demotion
 from mcp_server.prompts import register_prompts
 from mcp_server.resources.context import register_resources
@@ -248,9 +249,7 @@ def create_server(
     # in main.py); non-loopback requires a token or main.py refuses to start.
     auth = None
     if config.auth_token:
-        from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
-
-        auth = StaticTokenVerifier(
+        auth = ConstantTimeStaticTokenVerifier(
             tokens={config.auth_token: {"client_id": "godot-mcp-client"}},
         )
 
