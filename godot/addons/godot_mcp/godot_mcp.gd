@@ -19,6 +19,11 @@ const PLUGIN_NAME := "godot_mcp"
 const MIN_GODOT_MAJOR := 4
 const MIN_GODOT_MINOR := 4
 const REFRESH_INTERVAL := 2.0  # seconds between connection-status polls
+# #880: the resource URIs this plugin announces; keep in lockstep with
+# mcp_server/resources/context.py.
+const ResourceSceneCurrent := "godot://scene/current"
+const ResourceSceneTree := "godot://scene/tree"
+const ResourceSelectedNode := "godot://node/selected"
 
 # #539: the cached status-icon textures (one per connection status, built
 # lazily by the helper this module consumes).
@@ -347,7 +352,10 @@ func _on_scene_changed(scene_root: Node) -> void:
 	# #591: re-apply the dirty marker immediately (set_active_scene clears it).
 	_update_editor_state_rows()
 	# #880: scene/tree subscribers should refetch after a scene switch.
-	_queue_resource_changed(["godot://scene/current", "godot://scene/tree"])
+	_queue_resource_changed([ResourceSceneCurrent, ResourceSceneTree])
+	# The history baseline belonged to the previous scene's UndoRedo; reset it
+	# so the next poll re-baselines (and still publishes) in this scene.
+	_last_history_snapshot = {}
 
 
 ## #802: restart the one-shot debounce; an import burst collapses to one notice.
@@ -367,7 +375,9 @@ func _notify_project_tools_changed() -> void:
 func _queue_resource_changed(uris: Array[String]) -> void:
 	for uri in uris:
 		_pending_resource_uris[uri] = true
-	if _resource_timer != null:
+	# Leading-edge debounce: only the first event starts the window, so a
+	# continuous selection/edit burst flushes every 250ms instead of starving.
+	if _resource_timer != null and _resource_timer.is_stopped():
 		_resource_timer.start()
 
 
@@ -385,7 +395,7 @@ func _on_selection_changed() -> void:
 	var nodes := _selection.get_selected_nodes()
 	_dock.set_selected_node(nodes[0].name if not nodes.is_empty() else "")
 	# #880: the selected-node resource changed.
-	_queue_resource_changed(["godot://node/selected"])
+	_queue_resource_changed([ResourceSelectedNode])
 
 
 func _on_refresh_timer() -> void:
@@ -434,7 +444,7 @@ func _on_refresh_timer() -> void:
 	# publish a debounced scene/tree update when it changes.
 	if not snapshot.is_empty() and snapshot != _last_history_snapshot:
 		_last_history_snapshot = snapshot
-		_queue_resource_changed(["godot://scene/current", "godot://scene/tree"])
+		_queue_resource_changed([ResourceSceneCurrent, ResourceSceneTree])
 	# #591: dirty-scene + play/probe state — one poll, no new timer cost.
 	_update_editor_state_rows()
 
@@ -545,7 +555,9 @@ func _on_command_completed(command: String, exec_ms: float, ok: bool, error_code
 	_dock.set_command_stats(_dock.get_command_count(), exec_ms)
 	# #590: a mutating command has committed its UndoRedo action by the time its
 	# response arrives — surface it as "Last action" immediately, without waiting
-	# for the next poll tick.
+	# for the next poll tick. (The poll's duplicate scene/tree publish is harmless;
+	# adopting the snapshot here could swallow a human edit made just before the
+	# command completed.)
 	_update_last_action()
 	if command == "cmd_write_script" or command == "cmd_patch_script":
 		# #417: a script write may introduce a new ``class_name`` global. The

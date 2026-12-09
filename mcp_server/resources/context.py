@@ -24,16 +24,21 @@ from mcp_server.categories import CORE_TAG
 from mcp_server.output import cap_json
 from mcp_server.safety import READ_ONLY
 
-SCENE_TREE_PREFIX = "godot://scene/tree/"
+PROJECT_INFO_URI = "godot://project/info"
+SCENE_CURRENT_URI = "godot://scene/current"
+SCENE_TREE_URI = "godot://scene/tree"
+SELECTED_NODE_URI = "godot://node/selected"
+SCENE_TREE_TEMPLATE = f"{SCENE_TREE_URI}/{{max_depth}}"
+SCENE_TREE_PREFIX = f"{SCENE_TREE_URI}/"
 
 # Static URI → (bridge command, params). The scene/tree depth template is handled
 # separately. This is the single source of truth for both the resources and the
-# read_resource fallback tool.
+# read_resource fallback tool; the addon's #880 constants name the same URIs.
 _STATIC: dict[str, tuple[str, dict[str, object]]] = {
-    "godot://project/info": ("cmd_get_project_info", {}),
-    "godot://scene/current": ("cmd_get_active_scene", {}),
-    "godot://scene/tree": ("cmd_get_scene_tree", {"max_depth": -1}),
-    "godot://node/selected": ("cmd_get_selected_node", {}),
+    PROJECT_INFO_URI: ("cmd_get_project_info", {}),
+    SCENE_CURRENT_URI: ("cmd_get_active_scene", {}),
+    SCENE_TREE_URI: ("cmd_get_scene_tree", {"max_depth": -1}),
+    SELECTED_NODE_URI: ("cmd_get_selected_node", {}),
 }
 
 
@@ -74,31 +79,31 @@ def register_resources(mcp: FastMCP, bridge: Bridge) -> list[str]:
     the caller can advertise them without introspecting FastMCP internals (#231/#233).
     """
 
-    @mcp.resource("godot://project/info", mime_type="application/json")
+    @mcp.resource(PROJECT_INFO_URI, mime_type="application/json")
     async def project_info() -> str:
         """Project metadata: name, Godot version, main scene, autoloads, input actions."""
-        return await _read_uri(bridge, "godot://project/info")
+        return await _read_uri(bridge, PROJECT_INFO_URI)
 
-    @mcp.resource("godot://scene/current", mime_type="application/json")
+    @mcp.resource(SCENE_CURRENT_URI, mime_type="application/json")
     async def scene_current() -> str:
         """The currently open scene: is_open, path, name (is_open=false when none)."""
-        return await _read_uri(bridge, "godot://scene/current")
+        return await _read_uri(bridge, SCENE_CURRENT_URI)
 
-    @mcp.resource("godot://scene/tree", mime_type="application/json")
+    @mcp.resource(SCENE_TREE_URI, mime_type="application/json")
     async def scene_tree() -> str:
         """The full active scene tree {name, type, script, children}. May be large —
         use godot://scene/tree/{max_depth} to limit depth."""
-        return await _read_uri(bridge, "godot://scene/tree")
+        return await _read_uri(bridge, SCENE_TREE_URI)
 
-    @mcp.resource("godot://scene/tree/{max_depth}", mime_type="application/json")
+    @mcp.resource(SCENE_TREE_TEMPLATE, mime_type="application/json")
     async def scene_tree_depth(max_depth: int) -> str:
         """The active scene tree limited to max_depth child levels (0 = root only)."""
         return await _fetch_json(bridge, "cmd_get_scene_tree", {"max_depth": max_depth})
 
-    @mcp.resource("godot://node/selected", mime_type="application/json")
+    @mcp.resource(SELECTED_NODE_URI, mime_type="application/json")
     async def node_selected() -> str:
         """The currently selected node snapshot, or {"selected": null} when none."""
-        return await _read_uri(bridge, "godot://node/selected")
+        return await _read_uri(bridge, SELECTED_NODE_URI)
 
     @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
     async def read_resource(uri: str) -> str:
@@ -110,7 +115,7 @@ def register_resources(mcp: FastMCP, bridge: Bridge) -> list[str]:
         try:
             return await _read_uri(bridge, uri)
         except KeyError:
-            known = ", ".join([*_STATIC, f"{SCENE_TREE_PREFIX}{{max_depth}}"])
+            known = ", ".join([*_STATIC, SCENE_TREE_TEMPLATE])
             raise ToolError(f"Unknown resource URI '{uri}'. Known: {known}.") from None
 
-    return [*_STATIC, f"{SCENE_TREE_PREFIX}{{max_depth}}"]
+    return [*_STATIC, SCENE_TREE_TEMPLATE]

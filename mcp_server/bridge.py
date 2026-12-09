@@ -727,7 +727,9 @@ class Bridge:
                     logger.warning("approval-mode change handler failed", exc_info=True)
             return
         # #880: scene/selection resource change from the addon (control message,
-        # no waiter). Only known godot:// URIs are forwarded.
+        # no waiter). Only godot:// URIs are forwarded; bridge.py cannot import
+        # the resource registry to membership-check them (resources.context
+        # imports this module).
         if isinstance(payload, dict) and payload.get("command") == "cmd_resource_changed":
             params = payload.get("params")
             uris = params.get("uris") if isinstance(params, dict) else None

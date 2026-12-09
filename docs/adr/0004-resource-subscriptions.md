@@ -38,7 +38,11 @@ with no addon work and no extra round-trip.
 
 ### 3. Addon-side: scene, selection and history changes
 
-The addon sends one `cmd_resource_changed` control message per **250 ms burst**:
+The addon sends one `cmd_resource_changed` control message per **250 ms burst**.
+The window starts on the first event and is not restarted by later events, so a
+continuous burst (e.g. arrow-key selection walking) flushes every 250 ms instead
+of starving; the history comparison includes the undo position and count, so two
+same-named commits are distinct.
 
 | Signal | URIs |
 |---|---|

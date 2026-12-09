@@ -42,6 +42,7 @@ from mcp_server.coercion_middleware import coerce_arguments
 from mcp_server.consent import ConsentError, ConsentGrant, ConsentManager, canonical_args
 from mcp_server.models.envelope import NextCall
 from mcp_server.receipt_middleware import apply_receipt
+from mcp_server.resources.context import SCENE_CURRENT_URI, SCENE_TREE_URI
 from mcp_server.result_validation_middleware import (
     as_result_validation_error,
     format_result_validation_error,
@@ -388,7 +389,7 @@ async def notify_stage(run: CallRun) -> None:
         return
     if plan.args.get("dry_run") or getattr(run.result, "is_error", False):
         return
-    for uri in ("godot://scene/current", "godot://scene/tree"):
+    for uri in (SCENE_CURRENT_URI, SCENE_TREE_URI):
         await resources.publish_resource_updated(uri)
 
 

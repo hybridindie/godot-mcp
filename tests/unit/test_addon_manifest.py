@@ -734,3 +734,23 @@ def test_router_registers_node_persistence_probe() -> None:
     # just the owner chain — editable instances DO persist their overrides.
     debugger_or_router = "".join(f.read_text() for f in ADDON_DIR.rglob("*.gd"))
     assert "is_editable_instance" in debugger_or_router
+
+
+def test_resource_event_wiring_is_present() -> None:
+    """#880: scene/selection/history changes feed one coalesced resource control."""
+    source = (ADDON_DIR / "godot_mcp.gd").read_text()
+    for marker in (
+        'const ResourceSceneCurrent := "godot://scene/current"',
+        'const ResourceSceneTree := "godot://scene/tree"',
+        'const ResourceSelectedNode := "godot://node/selected"',
+        "func _queue_resource_changed",
+        "func _flush_resource_changes",
+        "cmd_resource_changed",
+        "_resource_timer.is_stopped()",
+        "_last_history_snapshot = {}",
+    ):
+        assert marker in source, f"missing #880 resource wiring: {marker}"
+
+    router = (ADDON_DIR / "command_router.gd").read_text()
+    assert '"current": ur.get_current_action()' in router
+    assert '"count": ur.get_history_count()' in router
