@@ -3,7 +3,7 @@ type: index
 title: "Safety classes"
 description: "The class model, dry_run/confirm semantics, and the class × tool matrix rules."
 created: 2026-09-19
-updated: 2026-09-23
+updated: 2026-12-08
 ---
 
 # Safety classes
@@ -19,7 +19,7 @@ the machine-checked matrix is [`docs/tool-contracts.md`](https://github.com/hybr
 |-------|------|--------------|----------|
 | `read_only` | Never mutates | none | n/a |
 | `mutating` | Reversible editor change | `dry_run: bool = False` | wrapped |
-| `destructive` | Deletes/overwrites; maybe irreversible | `dry_run`, plus `consent: str` (token approval), the guard elicitation, or `confirm: bool = True` when no approval is configured | wrapped (captures prior state) |
+| `destructive` | Deletes/overwrites; maybe irreversible | `dry_run`, plus the approval the mode requires: `consent: str` (token approval), the guard elicitation, or `confirm: bool = True` under `default` with no approval configured | wrapped (captures prior state) |
 | `runtime` | Controls game execution | varies | varies |
 
 ## `dry_run`
@@ -36,8 +36,10 @@ Runs preconditions and returns what *would* happen. Key properties:
 
 ## `confirm`
 
-Required for every destructive tool **when no approval is configured**. The
-refusal is a structured precondition, so an agent can react:
+Required for a destructive tool **when the mode is `default` and no approval is
+configured**. `ask`/`auto` never accept bare `confirm` (they ask a human);
+`yolo` injects it. The refusal is a structured precondition, so an agent can
+react:
 
 ```jsonc
 { "error": "PRECONDITION_FAILED",
@@ -57,29 +59,38 @@ bytes, except a file over the undo byte cap (`GODOT_MCP_UNDO_MAX_BYTES`, default
 
 `confirm` is self-set, so it guards against accidents, not against an agent that
 has decided to do something destructive. Real oversight is the approval stage,
-and there is exactly one agent-facing flow:
+whose friction the operator's mode sets (ADR 0002); there is exactly one
+agent-facing flow. Read `godot_get_server_info().approval` at session start
+(`mode`, `confirm_required`, `token_required`, `asks_mutating`,
+`asks_destructive`).
 
 For a destructive call, the flow is always the same: preview with
 `dry_run=True`, call `godot_describe_tool(tool, args)` with the exact
 arguments, then follow its `hint`. A `consent_required: true` result means pass
 its `token` as `consent`; a `false` result means approve the elicitation if the
-client asks (guard approval), or pass `confirm=True` when no approval is
-configured.
+client asks (guard approval), or pass `confirm=True` when `confirm_required` is
+true.
 
 Token approval is enabled by `GODOT_MCP_CONSENT_SECRET` or
 `GODOT_MCP_APPROVAL_WEBHOOK`; guard approval by `GODOT_MCP_APPROVAL_REQUIRE`
-with no webhook; with none of them, `confirm` is the accident guard.
+or by the `ask`/`auto` modes, which force it. With none of them, `confirm` is
+the accident guard under `default`. Under `yolo` no approval is needed: the
+server injects `confirm`, stamps `auto_approved: true` on the receipt, and
+audits the bypass — every non-approval gate still runs.
 
 A consent token is an HMAC over the exact `(tool, canonical args)`, expires
 (120s), and is single-use. The webhook is consulted when the token is minted,
-so the approved args are the executed args and the call does not ask twice. A
-missing, changed, expired or replayed token returns `CONSENT_MISMATCH` with a
-`next_call` to `godot_describe_tool`.
+so the approved args are the executed args and the call does not ask twice.
+Only a webhook-minted token pre-clears; a consent secret alone is not a human
+and never pre-clears an enabled guard, so `ask`/`auto` still ask after the
+token. A missing, changed, expired or replayed token returns `CONSENT_MISMATCH`
+with a `next_call` to `godot_describe_tool`.
 
 The guard's elicitation is bound to the exact call (tool, args, safety class),
 expires and is single-use; a denial, expiry or binding mismatch is
 `APPROVAL_DENIED`. `dry_run=True` never needs approval. `confirm=True` is
-accepted in every mode but is only *required* when no approval is configured.
+accepted in every mode but is only *required* under `default` with no approval
+configured; `ask`/`auto` ask instead, and `yolo` injects it.
 `GODOT_MCP_CONSENT_SECRET` both enables token approval and pins the HMAC key
 across restarts; unset with no webhook, no token is minted and a random
 per-process key is irrelevant.
@@ -113,11 +124,13 @@ the result says so via `undoable: false` (the scene is still marked dirty, #643)
 
 ## Approval & the fail-closed default
 
-`confirm` is an *accident guard* the agent sets itself; real human oversight is the
-opt-in **approval stage** (`GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBHOOK`
-for token approval, or the elicitation guard with
-`GODOT_MCP_APPROVAL_REQUIRE`). `mutating`/`destructive` calls are routed to it,
-plus `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
+`confirm` is an *accident guard* the agent sets itself; real human oversight is
+the **approval stage**, whose friction the operator's mode sets (ADR 0002):
+`ask`/`auto` ask, `default` keeps the pre-mode behavior, and `yolo` auto-approves
+and audits. The backends are `GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBHOOK`
+for token approval and the elicitation guard (`GODOT_MCP_APPROVAL_REQUIRE` or the
+forced modes). `mutating`/`destructive` calls are routed to it when the mode says
+so, plus `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
 `evaluate_expression`). With a webhook configured an unreachable webhook **fails
 closed** — it denies — by default (#638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true`
 to opt into fail-open.

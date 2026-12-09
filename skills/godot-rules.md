@@ -3,8 +3,7 @@
 Load this file into your agent's always-on instructions (see `skills/README.md`).
 It is the short version; the skills next to it hold the depth.
 
-You are working in a Godot 4.x project with the Godot editor open on it, driven
-through the Godot Editor MCP server. The project root is your working directory.
+You are working in a Godot 4.x project with the editor open, driven through the Godot Editor MCP server; the project root is your working directory.
 
 ## Paths
 - `res://` is the project root. `res://scripts/foo.gd` is the file `./scripts/foo.gd`.
@@ -12,6 +11,10 @@ through the Godot Editor MCP server. The project root is your working directory.
   Never pass a `res://` path to a file tool; it creates a folder literally named `res:`.
 - MCP tools take `res://` paths and scene node paths (`.` is the scene root,
   `./Parent/Child` for children).
+
+## Approvals
+- Read `godot_get_server_info().approval`: `default` needs `confirm=True`; `ask`/`auto` may elicit; `yolo` needs none. No tool can set the mode.
+- Destructive: preview with `dry_run`, then `godot_describe_tool(tool, args)` and follow its `hint` (pass the token as `consent` when required).
 
 ## Which tool for which change
 - A tool category must be enabled before its tools exist:
