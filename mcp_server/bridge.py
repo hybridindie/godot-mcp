@@ -128,6 +128,10 @@ class Bridge:
         # message. Synchronous (it updates the policy and schedules the echo push),
         # so the read loop never blocks. Injected by server.py; None in unit tests.
         self.on_approval_mode_change: Callable[[dict[str, Any]], None] | None = None
+        # #880: the addon reports a scene/selection change; the server publishes
+        # resource updates to open listen streams. Synchronous (it schedules the
+        # async fan-out) so the read loop never blocks. Injected by server.py.
+        self.on_resource_changed: Callable[[list[str]], None] | None = None
         # #802: the addon sends a debounced control message when the project
         # filesystem changes; the server coalesces it into a project-tool rescan.
         # Synchronous on purpose (it only schedules a task) so the read loop never
@@ -721,6 +725,21 @@ class Bridge:
                     self.on_approval_mode_change(params)
                 except Exception:
                     logger.warning("approval-mode change handler failed", exc_info=True)
+            return
+        # #880: scene/selection resource change from the addon (control message,
+        # no waiter). Only godot:// URIs are forwarded; bridge.py cannot import
+        # the resource registry to membership-check them (resources.context
+        # imports this module).
+        if isinstance(payload, dict) and payload.get("command") == "cmd_resource_changed":
+            params = payload.get("params")
+            uris = params.get("uris") if isinstance(params, dict) else None
+            if isinstance(uris, list) and self.on_resource_changed is not None:
+                known = [uri for uri in uris if isinstance(uri, str) and uri.startswith("godot://")]
+                if known:
+                    try:
+                        self.on_resource_changed(known)
+                    except Exception:
+                        logger.warning("resource-change handler failed", exc_info=True)
             return
         try:
             response = ResponseEnvelope.model_validate(payload)

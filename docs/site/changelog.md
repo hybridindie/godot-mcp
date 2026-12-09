@@ -33,6 +33,12 @@ summarizes the recent ones.
   uvicorn) or an explicit `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted
   TLS-terminating proxy. The static token is compared in constant time; the
   docs point at FastMCP JWT/OAuth for multi-user deployments.
+- **Resource subscriptions (#880)** — the `godot://` resources advertise
+  `application/json`, and a `2026-07-28` `subscriptions/listen` client can
+  subscribe to scene/tree/selection updates (`notifications/resources/updated`)
+  after agent mutations, scene switches, selection changes and undo-history
+  changes. Best-effort and level-triggered; clients that ignore resource updates
+  keep using `godot_read_resource`.
 
 ## 2026.11.04b2 — Godot 4.8-beta2
 

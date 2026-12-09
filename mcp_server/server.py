@@ -37,7 +37,7 @@ from mcp_server.resources.context import register_resources
 from mcp_server.runtime import GodotRunner, Runner
 from mcp_server.safety import ApprovalGate, register_safety_tools
 from mcp_server.subcommand_policy import mutating_commands
-from mcp_server.subscriptions import install_toolset_subscriptions
+from mcp_server.subscriptions import ServerSubscriptionHub, install_subscriptions
 from mcp_server.tool_surface import ToolSurfaceTransform
 from mcp_server.tools.analysis import register_analysis
 from mcp_server.tools.animation import register_animation
@@ -138,6 +138,8 @@ def create_server(
     # single-approval flow consistent (ADR 0001/0002). The policy is mutable so
     # the dock can change the mode at runtime (#978) and every reader sees it.
     policy = ApprovalPolicy.from_config(config, approval)
+    # #880: one bus serves toolset changes (#620) and resource updates.
+    subscription_hub = ServerSubscriptionHub()
 
     async def push_approval_mode() -> None:
         """Echo the live mode to the dock (#978); best-effort like #592."""
@@ -199,6 +201,21 @@ def create_server(
         schedule_approval_push()
 
     bridge.on_approval_mode_change = on_approval_mode_change
+
+    resource_tasks: set[asyncio.Task[None]] = set()
+
+    def on_resource_changed(uris: list[str]) -> None:
+        """Publish addon scene/selection changes to resource subscribers (#880)."""
+
+        async def publish() -> None:
+            for uri in uris:
+                await subscription_hub.publish_resource_updated(uri)
+
+        task = asyncio.create_task(publish())
+        resource_tasks.add(task)
+        task.add_done_callback(resource_tasks.discard)
+
+    bridge.on_resource_changed = on_resource_changed
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -284,6 +301,7 @@ def create_server(
                 approval=approval,
                 guard=GuardApprover(approval),
                 policy=policy,
+                resources=subscription_hub,
             )
         )
     )
@@ -356,7 +374,7 @@ def create_server(
     # #620: serve subscriptions/listen on the modern protocol and fan toolset
     # toggles out to subscribers, so the advertised tools.listChanged is true and
     # capable clients (Claude Code CLI) actually refresh.
-    hub = install_toolset_subscriptions(mcp)
+    hub = install_subscriptions(mcp, subscription_hub)
     # #761: the scanner registers project tools at call time, so it needs the hub
     # to announce the changed surface.
     register_project_tools(mcp, bridge, hub)

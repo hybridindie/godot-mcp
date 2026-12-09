@@ -498,15 +498,18 @@ func set_history_seam(ur: UndoRedo) -> void:
 ## human's view of the same guarantee the agent has — the last agent action is
 ## reversible with Ctrl+Z (house rule #6) — instead of opening the editor's Undo
 ## History panel and guessing which entry the agent added. Not a command; the
-## plugin's own dock consumes it on the refresh tick.
+## plugin's own dock consumes it on the refresh tick. `current`/`count` let the
+## #880 resource-change detector tell two same-named commits apart.
 func history_snapshot() -> Dictionary:
 	var ur := _scene_history_undo_redo()
 	if ur == null:
-		return {"has_undo": false, "action": ""}
+		return {"has_undo": false, "action": "", "current": -1, "count": 0}
 	var has_undo := ur.has_undo()
 	return {
 		"has_undo": has_undo,
 		"action": str(ur.get_current_action_name()) if has_undo else "",
+		"current": ur.get_current_action(),
+		"count": ur.get_history_count(),
 	}
 
 

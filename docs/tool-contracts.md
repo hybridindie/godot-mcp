@@ -1805,6 +1805,32 @@ failure it returns valid JSON carrying the structured error (`{ "error", "hint" 
 above by URI — for clients without resource-protocol support. Unknown URIs return a
 structured `ToolError`.
 
+All resources declare `mimeType: application/json` (each returns a JSON string).
+
+### Resource updates (issue #880)
+
+Resources are snapshots; on the sessionless `2026-07-28` protocol a client can
+subscribe to change notifications instead of polling. The server serves
+`subscriptions/listen`; a client that includes `resource_subscriptions` receives
+`notifications/resources/updated` with the URI. Events are level-triggered and
+carry no payload: refetch the resource.
+
+| Source | URIs published |
+|--------|----------------|
+| a successful mutating/destructive tool call | `godot://scene/current`, `godot://scene/tree` |
+| addon scene switch | `godot://scene/current`, `godot://scene/tree` |
+| addon selection change | `godot://node/selected` |
+| addon undo-history change (2 s poll) | `godot://scene/current`, `godot://scene/tree` |
+
+The addon coalesces its scene/selection/history signals into one
+`cmd_resource_changed` control per 250 ms burst. Publishing is best-effort and
+there is no replay; a missed event is covered by the next poll. The five URIs are
+static, so this path emits no `resources/list_changed`.
+
+Client support is uneven — Claude Code does not consume resource updates yet
+(open feature request); `read_resource(uri)` and ordinary polling remain the
+fallback.
+
 Game-specific resources from the original issue (`godot://game/towers|enemies|waves|domain`)
 are **out of scope** here — they depend on a game's domain model and belong to the
 separate game project.

@@ -98,6 +98,11 @@ A non-loopback server must also terminate TLS — native cert/key
 (`GODOT_MCP_HTTP_TLS_CERT/KEY`) or a trusted TLS proxy with
 `GODOT_MCP_HTTP_ALLOW_INSECURE=true`. The token alone is refused (#882).
 
+Resource subscriptions ride the same `2026-07-28` `subscriptions/listen` stream:
+a client that consumes `notifications/resources/updated` gets scene/selection
+updates without polling. Claude Code does not yet; keep using
+`godot_read_resource` (or the normal tools) there.
+
 ## Other clients
 
 Any MCP client works the same way — the server speaks standard MCP over stdio

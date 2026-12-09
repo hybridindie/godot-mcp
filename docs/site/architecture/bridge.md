@@ -62,6 +62,11 @@ Why the editor dials:
   `cmd_server_hello` (server version, #521) and `cmd_toolsets_update` (the
   enabled toolset set, #592, so the dock's *Toolsets* row mirrors the server).
   A replaced peer also receives a `PEER_REPLACED` notice before its link closes (#593).
+- **Addon→server controls:** the addon also sends fire-and-forget control
+  messages the server consumes without a reply — `cmd_editor_status` (heartbeat,
+  #762), `cmd_peer_hello` (identity, #537), `cmd_project_tools_changed` (#802),
+  `cmd_set_approval_mode` (#978), and `cmd_resource_changed` (#880, a coalesced
+  scene/selection/history notice that becomes a `ResourceUpdated` event).
 
 ## Threat model
 
