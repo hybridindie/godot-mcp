@@ -74,28 +74,28 @@ def register_resources(mcp: FastMCP, bridge: Bridge) -> list[str]:
     the caller can advertise them without introspecting FastMCP internals (#231/#233).
     """
 
-    @mcp.resource("godot://project/info")
+    @mcp.resource("godot://project/info", mime_type="application/json")
     async def project_info() -> str:
         """Project metadata: name, Godot version, main scene, autoloads, input actions."""
         return await _read_uri(bridge, "godot://project/info")
 
-    @mcp.resource("godot://scene/current")
+    @mcp.resource("godot://scene/current", mime_type="application/json")
     async def scene_current() -> str:
         """The currently open scene: is_open, path, name (is_open=false when none)."""
         return await _read_uri(bridge, "godot://scene/current")
 
-    @mcp.resource("godot://scene/tree")
+    @mcp.resource("godot://scene/tree", mime_type="application/json")
     async def scene_tree() -> str:
         """The full active scene tree {name, type, script, children}. May be large —
         use godot://scene/tree/{max_depth} to limit depth."""
         return await _read_uri(bridge, "godot://scene/tree")
 
-    @mcp.resource("godot://scene/tree/{max_depth}")
+    @mcp.resource("godot://scene/tree/{max_depth}", mime_type="application/json")
     async def scene_tree_depth(max_depth: int) -> str:
         """The active scene tree limited to max_depth child levels (0 = root only)."""
         return await _fetch_json(bridge, "cmd_get_scene_tree", {"max_depth": max_depth})
 
-    @mcp.resource("godot://node/selected")
+    @mcp.resource("godot://node/selected", mime_type="application/json")
     async def node_selected() -> str:
         """The currently selected node snapshot, or {"selected": null} when none."""
         return await _read_uri(bridge, "godot://node/selected")

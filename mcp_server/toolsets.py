@@ -27,7 +27,7 @@ from mcp_types import ToolListChangedNotification
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from mcp_server.subscriptions import ToolsetSubscriptionHub
+    from mcp_server.subscriptions import ServerSubscriptionHub
 
 from mcp_server.bridge import Bridge
 from mcp_server.categories import (
@@ -485,7 +485,7 @@ def register_toolset_tools(
     mcp: FastMCP,
     manager: ToolsetManager,
     *,
-    hub: ToolsetSubscriptionHub | None = None,
+    hub: ServerSubscriptionHub | None = None,
 ) -> None:
     """Register the always-on toolset introspection/management tools.
 
@@ -528,7 +528,7 @@ def register_toolset_tools(
         return result
 
 
-async def _notify_tools_changed(ctx: Context, hub: ToolsetSubscriptionHub | None = None) -> None:
+async def _notify_tools_changed(ctx: Context, hub: ServerSubscriptionHub | None = None) -> None:
     """Emit ``notifications/tools/list_changed`` after the enabled set changes so
     clients refresh their cached tool registry (issue #485).
 

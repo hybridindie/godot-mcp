@@ -7,6 +7,7 @@ once, then every stage reads that plan instead of calling ``get_tool`` again.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 from mcp_server.approval_middleware import GuardApprover
 from mcp_server.call_policy import (
     STAGES,
+    CallPlan,
     CallPolicyMiddleware,
     CallRun,
     CallServices,
@@ -23,6 +25,7 @@ from mcp_server.call_policy import (
     gate_consent_stage,
     gate_readiness_stage,
     gate_toolset_stage,
+    notify_stage,
     resolve_stage,
 )
 from mcp_server.config import ServerConfig
@@ -49,6 +52,7 @@ def test_stages_are_one_explicit_ordered_list() -> None:
         "gate_approval_stage",
         "invoke_stage",
         "receipt_stage",
+        "notify_stage",
     ]
 
 
@@ -131,3 +135,62 @@ def test_call_services_share_one_approval_policy() -> None:
     middleware = next(m for m in server.middleware if isinstance(m, CallPolicyMiddleware))
     assert middleware.services.policy.token_approval is True
     assert middleware.services.policy.mode.value == "default"
+
+
+class _ResourceRecorder:
+    def __init__(self) -> None:
+        self.uris: list[str] = []
+
+    async def publish_resource_updated(self, uri: str) -> None:
+        self.uris.append(uri)
+
+
+def _mutation_run(
+    services: CallServices,
+    *,
+    safety_class: str = "mutating",
+    dry_run: bool = False,
+    is_error: bool = False,
+) -> CallRun:
+    plan = CallPlan(
+        name="godot_test_tool",
+        tool=SimpleNamespace(meta={}, tags={"core"}, parameters={}),
+        args={"dry_run": True} if dry_run else {},
+        safety_class=safety_class,
+        effective_safety_class=safety_class,
+    )
+    context = SimpleNamespace(
+        message=SimpleNamespace(name=plan.name, arguments=plan.args),
+        fastmcp_context=None,
+    )
+    return CallRun(
+        context=context,
+        call_next=None,
+        services=services,
+        plan=plan,
+        result=SimpleNamespace(is_error=is_error),
+    )
+
+
+@pytest.mark.asyncio
+async def test_notify_stage_publishes_scene_resources_after_a_mutation() -> None:
+    recorder = _ResourceRecorder()
+    services = replace(_services(), resources=recorder)  # type: ignore[arg-type]
+    await notify_stage(_mutation_run(services))
+    assert recorder.uris == ["godot://scene/current", "godot://scene/tree"]
+
+
+@pytest.mark.parametrize(
+    ("safety_class", "dry_run", "is_error"),
+    [("read_only", False, False), ("mutating", True, False), ("mutating", False, True)],
+)
+@pytest.mark.asyncio
+async def test_notify_stage_skips_non_mutations_dry_runs_and_failures(
+    safety_class: str, dry_run: bool, is_error: bool
+) -> None:
+    recorder = _ResourceRecorder()
+    services = replace(_services(), resources=recorder)  # type: ignore[arg-type]
+    await notify_stage(
+        _mutation_run(services, safety_class=safety_class, dry_run=dry_run, is_error=is_error)
+    )
+    assert recorder.uris == []

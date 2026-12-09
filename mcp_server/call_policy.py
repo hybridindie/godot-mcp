@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
 from fastmcp.exceptions import ValidationError as FastMCPValidationError
@@ -52,6 +52,9 @@ from mcp_server.subcommand_policy import effective_safety_class
 from mcp_server.suggestions import suggest
 from mcp_server.tools.consent import DESCRIBE_TOOL
 from mcp_server.toolset_middleware import ToolsetMiddleware
+
+if TYPE_CHECKING:
+    from mcp_server.subscriptions import ServerSubscriptionHub
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +90,8 @@ class CallServices:
     # ADR 0002: the one policy shared with godot_get_server_info (and, later,
     # the dock control). Stages ask the policy, never ad-hoc config booleans.
     policy: ApprovalPolicy = field(default_factory=ApprovalPolicy)
+    # #880: resource subscribers are notified after a successful mutation.
+    resources: ServerSubscriptionHub | None = None
 
 
 @dataclass
@@ -375,6 +380,18 @@ async def receipt_stage(run: CallRun) -> None:
     run.result = apply_receipt(_plan(run), run.result)
 
 
+async def notify_stage(run: CallRun) -> None:
+    """Stage 9: tell resource subscribers a mutation may have changed them (#880)."""
+    plan = _plan(run)
+    resources = run.services.resources
+    if resources is None or plan.safety_class not in ("mutating", "destructive"):
+        return
+    if plan.args.get("dry_run") or getattr(run.result, "is_error", False):
+        return
+    for uri in ("godot://scene/current", "godot://scene/tree"):
+        await resources.publish_resource_updated(uri)
+
+
 STAGES = (
     resolve_stage,
     coerce_stage,
@@ -385,6 +402,7 @@ STAGES = (
     gate_approval_stage,
     invoke_stage,
     receipt_stage,
+    notify_stage,
 )
 
 
