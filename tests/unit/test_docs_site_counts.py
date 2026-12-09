@@ -53,7 +53,8 @@ _PATTERNS: list[tuple[re.Pattern[str], tuple[str, ...]]] = [
     # stable count and the gated subset are stated without the exact
     # "N tools" / "N toolsets" shape.
     (re.compile(r"\(\*\*(\d+)\*\* on stable\)"), ("stable_tools",)),
-    (re.compile(r"\b(\d+)\s+(?:toggleable|further)\s+toolsets\b"), ("gated_toolsets",)),
+    (re.compile(r"\b(\d+)\s+toggleable\s+toolsets\b"), ("gated_toolsets",)),
+    (re.compile(r"\b(\d+)\s+further\s+toolsets\b"), ("gated_off_toolsets",)),
     (re.compile(r"\b(\d+)-tool\b"), ("tools", "default_tools", "stable_tools")),
     (re.compile(r"\b(\d+)\s+tools\b"), ("tools", "default_tools", "stable_tools")),
 ]
@@ -74,6 +75,7 @@ def _live_counts() -> dict[str, int]:
         "toolsets": len(TOOLSETS) + 1,  # +1: always-on core
         "default_tools": default,  # the core + inspection surface (24)
         "gated_toolsets": len(TOOLSETS),  # all but core (inspection is toggleable)
+        "gated_off_toolsets": len(TOOLSETS) - 1,  # disabled by default (not inspection)
         # The published stable surface, stated in README + which-version.md.
         # This branch is the beta line (``tools`` above); stable ships fewer
         # tools. Bump this when a stable release changes the surface — the
