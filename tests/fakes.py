@@ -47,6 +47,9 @@ def _default_base_responder(
     if command.command == "cmd_toolsets_update":
         # The #592 enabled-toolset push; the server ignores this response.
         return ResponseEnvelope.success(command.id, {"received": True})
+    if command.command in ("cmd_approval_mode_update", "cmd_policy_event"):
+        # The #978 dock pushes; the server ignores these responses.
+        return ResponseEnvelope.success(command.id, {"received": True})
     return None
 
 

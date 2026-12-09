@@ -308,6 +308,7 @@ async def gate_approval_stage(run: CallRun) -> None:
         _inject_confirm(plan)
         run.context.message.arguments = plan.args
         _log_yolo_bypass(plan, safety_class)
+        await _push_policy_event(run, plan, safety_class)
         return
 
     if not policy.asks(safety_class, meta):
@@ -434,6 +435,11 @@ def _inject_confirm(plan: CallPlan) -> None:
         plan.args["confirm"] = True
 
 
+def _args_digest(plan: CallPlan) -> str:
+    """A stable hash of the effect args — correlation without leaking values."""
+    return hashlib.sha256(canonical_args(plan.args).encode("utf-8")).hexdigest()
+
+
 def _log_yolo_bypass(plan: CallPlan, safety_class: str) -> None:
     """Record one yolo bypass without leaking arguments (#977, ADR 0002)."""
     logger.info(
@@ -441,9 +447,24 @@ def _log_yolo_bypass(plan: CallPlan, safety_class: str) -> None:
         extra={
             "tool": plan.name,
             "safety_class": safety_class,
-            "args_digest": hashlib.sha256(canonical_args(plan.args).encode("utf-8")).hexdigest(),
+            "args_digest": _args_digest(plan),
         },
     )
+
+
+async def _push_policy_event(run: CallRun, plan: CallPlan, safety_class: str) -> None:
+    """Best-effort dock log line for a yolo bypass (#978); never fails the call."""
+    try:
+        await run.services.bridge.notify(
+            "cmd_policy_event",
+            {
+                "tool": plan.name,
+                "safety_class": safety_class,
+                "args_digest": _args_digest(plan),
+            },
+        )
+    except Exception:
+        logger.debug("policy event push to addon failed", exc_info=True)
 
 
 def _token_approval_hint(services: CallServices) -> str:
