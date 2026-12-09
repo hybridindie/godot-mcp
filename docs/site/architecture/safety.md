@@ -12,6 +12,26 @@ Every tool carries a **safety class** that determines its risk and required
 parameters. The class is metadata on the tool (`meta.safety_class`), and every
 class change is pinned by contract tests.
 
+## Approvals in one minute
+
+The class says *what* a call can do; a separate **operator** setting says *who
+must say yes first*. The agent can never change this setting.
+
+| Mode | `mutating` calls | `destructive` calls |
+|------|------------------|---------------------|
+| `ask` | ask | ask |
+| `default` (default) | run | token if configured, else `confirm=True` |
+| `auto` | run | ask |
+| `yolo` | run | run — audited (`auto_approved: true`) |
+
+Set it once with `GODOT_MCP_APPROVAL_MODE` or `--approval-mode`; the dock can
+change it for the current session. Gating, preconditions, `dry_run`, and path
+containment stay on in every mode.
+
+**Which mode?** `ask` to see every edit; `default` for normal work; `auto` for
+long autonomous sessions that still stop at destruction; `yolo` only with
+version control as the backstop.
+
 ## The classes
 
 | Class | Risk | Extra params | Examples |
