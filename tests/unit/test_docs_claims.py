@@ -13,11 +13,16 @@ from pathlib import Path
 
 from fastmcp import Client
 
-from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT
+from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
 from mcp_server.server import create_server
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE = REPO_ROOT / "docs" / "site"
+
+# The latest non-prerelease release. The docs state it in the README badge and
+# the setup pages; this branch is the beta line, so it is not ``__version__``.
+# Bump alongside a stable release.
+STABLE_VERSION = "2026.11.04"
 
 
 def _docs_sources() -> list[Path]:
@@ -174,3 +179,37 @@ def test_agents_names_the_pinned_fastmcp_version() -> None:
         f"AGENTS.md names FastMCP {', '.join(sorted(claims)) or '(none)'} "
         f"but pyproject.toml pins {pin.group(1)}"
     )
+
+
+def test_version_and_channel_claims_match_the_releases() -> None:
+    """Stable and beta are stated in several places; pin every one of them.
+
+    The docs are built from ``main`` (the beta line), so the beta claim must be
+    ``__version__``. The stable claim is the latest non-prerelease tag; it is a
+    constant here because the suite runs offline.
+    """
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"stable-{STABLE_VERSION}-blue.svg" in readme, (
+        f"README stable badge must name {STABLE_VERSION}"
+    )
+    assert f"releases/tag/{STABLE_VERSION}" in readme, (
+        f"README stable badge must link the {STABLE_VERSION} tag"
+    )
+    assert f"badge/version-{__version__}-" in readme, (
+        f"README version badge must name the beta {__version__}"
+    )
+
+    install = (SITE / "getting-started-install.md").read_text(encoding="utf-8")
+    assert f"stable** channel (`{STABLE_VERSION}`" in install, (
+        f"getting-started-install.md must name stable {STABLE_VERSION}"
+    )
+
+    version_page = (SITE / "which-version.md").read_text(encoding="utf-8")
+    assert f"`{STABLE_VERSION}`" in version_page
+    assert f"`{__version__}`" in version_page
+
+    # The addon download must follow the beta tag, or a beta bump ships the
+    # previous addon next to the new server (the mismatch this page prevents).
+    beta_addon = f"releases/download/{__version__}/godot_mcp_addon.zip"
+    assert beta_addon in readme, "README beta addon URL must follow __version__"
+    assert beta_addon in version_page, "which-version.md beta addon URL must follow __version__"

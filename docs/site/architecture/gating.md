@@ -3,14 +3,14 @@ type: index
 title: "Toolset gating"
 description: "Why 208 tools are gated, how the enabled set works, and what list_changed does."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-09
 ---
 
 # Toolset gating
 
 A large flat tool surface degrades agent tool-selection and burns context. So
 the *live* surface stays small: `core` + `inspection` are exposed by default
-(29 tools), and 28 further toolsets are **gated off** until the agent enables
+(29 tools), and 27 further toolsets are **gated off** until the agent enables
 them.
 
 ## The enabled set
