@@ -382,10 +382,9 @@ def create_server(
     # Register workflow prompts (instruction templates for the agent).
     prompt_names = register_prompts(mcp, bridge)
 
-    # Derive standard MCP annotations (readOnlyHint/destructiveHint/...) from each
-    # tool's safety_class, for every tool incl. gated-off ones (issue #220).
-    # Applied inside the async lifespan (see above) since FastMCP 4.0's
-    # local_provider.list_tools() is async.
+    # #879: annotations, destructive `consent` and the fallback receipt are
+    # derived by ToolSurfaceTransform on every list/get (installed above), so
+    # dynamically registered tools and the no-lifespan surface are covered.
 
     # Expose every tool as godot_<toolset>_<action> (issue #312). FastMCP 4.0's
     # ToolTransform renames tools as they flow to clients and reverse-maps public
