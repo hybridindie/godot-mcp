@@ -63,11 +63,6 @@ It is **game-agnostic** — it knows Godot, not your game. A tower-defense rogue
 AI client ──stdio / HTTP──▶ FastMCP server ──WebSocket──▶ Godot addon ──▶ live editor
 ```
 
-<!-- TODO(demo): record the flagship demo and embed the 10–15s GIF here, above
-     the fold. Brief: 20+ nodes across 2–3 scenes, Ctrl+Z back to the exact
-     baseline, and the transcript showing `undoable: true` *before* the undo.
-     Do not add an <img> tag until the asset exists. -->
-
 ## Why build on this
 
 Godot Editor MCP is meant to be the base you build a game's AI vocabulary on, not
@@ -106,6 +101,12 @@ this one is *not* ahead): **[Comparison with other tools](https://hybridindie.gi
 | **Package manager** | [uv](https://docs.astral.sh/uv/) | uv |
 
 ## Quick start
+
+> **Making a game?** Don't run the quickstart yourself — paste the
+> [one-paste setup prompt](https://hybridindie.github.io/godot-mcp/getting-started-with-an-agent.html)
+> into your AI assistant; it installs the server, the addon and the skills. You do
+> one manual click (enable the addon). The developer steps below are for wiring it
+> up by hand.
 
 **1. Install the server**
 
