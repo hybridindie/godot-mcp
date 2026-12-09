@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 
 import pytest
@@ -16,6 +17,12 @@ def test_loopback_http_allowed_without_token_or_tls() -> None:
     config = ServerConfig(transport="http", host="127.0.0.1")
     assert config.auth_token is None
     config.validate_http_auth()  # should not raise
+
+
+def test_http_bind_is_loopback_recognizes_the_four_hosts() -> None:
+    for host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        assert ServerConfig(host=host).http_bind_is_loopback is True
+    assert ServerConfig(host="0.0.0.0").http_bind_is_loopback is False
 
 
 def test_non_loopback_http_without_token_raises() -> None:
@@ -95,6 +102,31 @@ async def test_constant_time_verifier_accepts_and_rejects() -> None:
     assert await verifier.verify_token("wrong-token") is None
     # A non-ASCII bearer value must be rejected without compare_digest raising.
     assert await verifier.verify_token("sécrét-token") is None
+
+
+@pytest.mark.asyncio
+async def test_constant_time_verifier_does_not_short_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#882: a match on the first candidate must not stop the scan."""
+    verifier = ConstantTimeStaticTokenVerifier(
+        tokens={
+            "first-secret": {"client_id": "first"},
+            "second-secret": {"client_id": "second"},
+        }
+    )
+    calls: list[tuple[bytes, bytes]] = []
+    real = hmac.compare_digest
+
+    def spy(a: bytes, b: bytes) -> bool:
+        calls.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(hmac, "compare_digest", spy)
+    matched = await verifier.verify_token("first-secret")
+    assert matched is not None
+    assert matched.client_id == "first"
+    assert len(calls) == 2, "the scan must compare every candidate, not break on a match"
 
 
 def test_auth_token_from_env() -> None:

@@ -106,7 +106,12 @@ def main() -> None:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
-    if config.transport == "http" and config.http_allow_insecure and not config.http_tls_enabled:
+    if (
+        config.transport == "http"
+        and config.http_allow_insecure
+        and not config.http_tls_enabled
+        and not config.http_bind_is_loopback
+    ):
         logger.warning(
             "HTTP transport is bound without TLS (GODOT_MCP_HTTP_ALLOW_INSECURE=true); "
             "only use this behind a trusted TLS-terminating proxy"

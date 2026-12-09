@@ -28,6 +28,7 @@ DEFAULT_MAX_INBOUND_MESSAGE_BYTES = 32 * 1024 * 1024
 # MCP HTTP transport defaults (distinct from Godot's bridge port 9080).
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 9090
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 
 # Environment overrides.
 BRIDGE_URL_ENV = "GODOT_MCP_BRIDGE_URL"
@@ -242,6 +243,11 @@ class ServerConfig(BaseModel):
         """True when native TLS has both a certificate and a key (#882)."""
         return bool(self.http_tls_cert and self.http_tls_key)
 
+    @property
+    def http_bind_is_loopback(self) -> bool:
+        """True for the loopback hosts that need neither a token nor TLS (#882)."""
+        return self.host in LOOPBACK_HOSTS
+
     def validate_http_auth(self) -> None:
         """Refuse an unsafe remote HTTP bind (#226/#882).
 
@@ -258,7 +264,7 @@ class ServerConfig(BaseModel):
             raise ValueError(
                 "Set both GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY (or neither)."
             )
-        if self.host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        if self.http_bind_is_loopback:
             return
         if not self.auth_token:
             raise ValueError(
