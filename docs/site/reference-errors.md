@@ -21,7 +21,7 @@ Ten can cross the bridge from the addon:
 | `PRECONDITION_FAILED` | a required state is missing | no scene open, missing `confirm`, toolset version gate |
 | `RESOURCE_NOT_FOUND` | a node/scene/script/resource path does not exist | typo'd path; use `get_scene_tree` / `get_filesystem_tree` first |
 | `VALIDATION_ERROR` | parameters are malformed or refused | unknown ProjectSettings key, dimension mismatch, bad enum value |
-| `BRIDGE_DISCONNECTED` | Godot is not reachable | editor closed / addon disabled / bridge URL wrong |
+| `BRIDGE_DISCONNECTED` | Godot is not reachable | editor closed / addon disabled / bridge URL wrong, or the server could not bind the bridge port (the hint names the bind cause and the port fix, #883) |
 | `TIMEOUT` | the request outlived its timeout (may carry a readiness `reason`) | a capture that never landed; a stalled editor |
 | `INTERNAL_ERROR` | a handler failed without producing a response | a GDScript error inside the addon (see the editor's Output panel) |
 | `APPROVAL_DENIED` | the webhook or guard denied the call (the `ask`/`auto` modes or a configured backend), or its approval expired/was replayed/was bound to other args | retry with a fresh approval; do not send different args under an old one |

@@ -182,7 +182,7 @@ def require_bridge_connected(bridge: Bridge) -> None:
     """Fail fast if the Godot editor bridge is not connected."""
     if not bridge.connected:
         raise PreconditionError(
-            "Godot is not connected. Open the editor with the godot_mcp addon enabled.",
+            bridge.disconnected_hint(),
             required="bridge_connected",
             error=ErrorCode.BRIDGE_DISCONNECTED,
         )

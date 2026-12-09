@@ -152,6 +152,25 @@ class Bridge:
     def connected(self) -> bool:
         return self._conn is not None
 
+    def disconnected_hint(self) -> str:
+        """An actionable ``BRIDGE_DISCONNECTED`` hint (#883).
+
+        When the listener never bound, name the bind cause and the fix instead
+        of sending the agent to check an editor that cannot connect.
+        """
+        if self.bind_error:
+            return (
+                f"The bridge listener could not bind {self.url}: {self.bind_error}. "
+                "Another godot-mcp server or process may own that port. Run one "
+                "server per editor, or set GODOT_MCP_BRIDGE_URL to a free port on "
+                "both the server and the editor. godot_health_check reports "
+                "bridge_bind_error."
+            )
+        return (
+            "Godot is not connected to the bridge. Open the editor with the "
+            "godot_mcp addon enabled."
+        )
+
     @property
     def url(self) -> str:
         return self._config.url
@@ -520,7 +539,7 @@ class Bridge:
         conn = self._conn
         if conn is None:
             return ResponseEnvelope.failure(
-                "-", ErrorCode.BRIDGE_DISCONNECTED, "Godot is not connected to the bridge."
+                "-", ErrorCode.BRIDGE_DISCONNECTED, self.disconnected_hint()
             )
 
         msg_id = self._next_id()

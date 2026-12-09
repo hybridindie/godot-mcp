@@ -109,6 +109,29 @@ def test_require_bridge_connected_when_disconnected() -> None:
         require_bridge_connected(bridge)
     assert exc.value.error == "BRIDGE_DISCONNECTED"
     assert exc.value.required == "bridge_connected"
+    assert "addon" in exc.value.hint.lower()
+
+
+def test_require_bridge_connected_names_a_bind_failure() -> None:
+    """#883: a listener that never bound must not send the agent to the editor."""
+    bridge = Bridge(BridgeConfig(url="ws://127.0.0.1:9080"))
+    bridge.bind_error = "address already in use"
+    with pytest.raises(PreconditionError) as exc:
+        require_bridge_connected(bridge)
+    hint = exc.value.hint
+    assert "ws://127.0.0.1:9080" in hint
+    assert "address already in use" in hint
+    assert "GODOT_MCP_BRIDGE_URL" in hint
+
+
+async def test_send_without_a_peer_names_a_bind_failure() -> None:
+    bridge = Bridge(BridgeConfig(url="ws://127.0.0.1:9080"))
+    bridge.bind_error = "address already in use"
+    response = await bridge.send("cmd_ping")
+    assert response.error == "BRIDGE_DISCONNECTED"
+    assert response.hint is not None
+    assert "address already in use" in response.hint
+    assert "another godot-mcp" in response.hint.lower()
 
 
 async def test_require_active_scene_passes_when_open() -> None:
