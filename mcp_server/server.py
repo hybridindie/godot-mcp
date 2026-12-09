@@ -29,16 +29,15 @@ from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
 from mcp_server.config import ServerConfig
 from mcp_server.consent import ConsentManager
-from mcp_server.consent_middleware import apply_consent_schema
 from mcp_server.diagnostics import register_diagnostics
 from mcp_server.logging_setup import install_proactor_reset_demotion
 from mcp_server.prompts import register_prompts
-from mcp_server.receipt_middleware import apply_receipt_schema
 from mcp_server.resources.context import register_resources
 from mcp_server.runtime import GodotRunner, Runner
-from mcp_server.safety import ApprovalGate, apply_safety_annotations, register_safety_tools
+from mcp_server.safety import ApprovalGate, register_safety_tools
 from mcp_server.subcommand_policy import mutating_commands
 from mcp_server.subscriptions import install_toolset_subscriptions
+from mcp_server.tool_surface import ToolSurfaceTransform
 from mcp_server.tools.analysis import register_analysis
 from mcp_server.tools.animation import register_animation
 from mcp_server.tools.audio import register_audio
@@ -229,18 +228,6 @@ def create_server(
                 )
                 if attempt < 3:
                     await asyncio.sleep(float(attempt))
-        try:
-            await apply_safety_annotations(mcp)
-        except Exception:
-            logger.warning("failed to apply safety annotations", exc_info=True)
-        try:
-            await apply_receipt_schema(mcp)
-        except Exception:
-            logger.warning("failed to apply receipt schema", exc_info=True)
-        try:
-            await apply_consent_schema(mcp)
-        except Exception:
-            logger.warning("failed to apply consent schema", exc_info=True)
         # #644: tell the bridge which addon commands are mutating, so a timeout on
         # one is flagged may_have_applied (the editor runs commands serially).
         try:
@@ -358,6 +345,12 @@ def create_server(
         approval,
         token_approval_configured=policy.token_approval,
     )
+
+    # #879: derive annotations / consent / receipt on every list/get, so
+    # dynamically registered project tools (#761) and the no-lifespan test
+    # surface match clients. The naming ToolTransform still needs the lifespan
+    # (it builds its reverse map from the async registry).
+    mcp.add_transform(ToolSurfaceTransform())
 
     # Gate the tool surface by category (server-global via the pipeline above).
     manager = ToolsetManager(mcp, bridge=bridge, middleware=toolset_mw)

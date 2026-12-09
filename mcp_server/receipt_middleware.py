@@ -161,25 +161,6 @@ def _first(result: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
-async def apply_receipt_schema(mcp: Any) -> None:
-    """Advertise the fallback ``receipt`` field on every mutating tool's schema.
-
-    The receipt stage may add the field at call time; a client validating
-    structuredContent against the declared outputSchema must see it declared.
-    """
-    for tool in await mcp.local_provider.list_tools():
-        if (getattr(tool, "meta", None) or {}).get("safety_class") not in (
-            "mutating",
-            "destructive",
-        ):
-            continue
-        schema = getattr(tool, "output_schema", None)
-        if not isinstance(schema, dict):
-            continue
-        props = schema.setdefault("properties", {})
-        props.setdefault("receipt", {"type": "object", "additionalProperties": True})
-
-
 def apply_receipt(plan: CallPlan, result: Any) -> Any:
     """Fill the coarse receipt on a successful mutating/destructive result.
 
