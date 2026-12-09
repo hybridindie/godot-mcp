@@ -3,7 +3,7 @@ type: index
 title: "Configure your MCP client"
 description: "Register Godot Editor MCP in OpenCode, Claude, or any MCP host — stdio or HTTP."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-08
 ---
 
 # Configure your MCP client
@@ -203,6 +203,8 @@ use them even when its registry never refreshes.
 Just ask your assistant, in plain language: *"is Godot connected, and what's available?"*
 It calls `godot_health_check` and `godot_get_server_info` for you — **you never type these
 yourself.** If it reports `bridge_connected: false`, open Godot with the addon enabled,
-check the status dock, then ask again.
+check the status dock, then ask again. If `bridge_bind_error` is set, another server
+may own the bridge port: run one server per editor, or give this pair its own
+`GODOT_MCP_BRIDGE_URL` (see [multiple sessions](architecture/bridge.md#multiple-sessions)).
 
 Next: [your first session](getting-started-first-session.md).

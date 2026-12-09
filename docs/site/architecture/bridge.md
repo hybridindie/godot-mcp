@@ -3,7 +3,7 @@ type: index
 title: "Bridge & transport"
 description: "The WebSocket contract — connection direction, backoff, timeouts, and configuration."
 created: 2026-09-19
-updated: 2026-10-19
+updated: 2026-12-08
 ---
 
 # Bridge & transport
@@ -94,7 +94,32 @@ not hang the agent. Concretely:
 | Reconnect backoff | addon `mcp_bridge.gd` | ~500 ms start, capped |
 
 A send with **no connected peer** resolves to `BRIDGE_DISCONNECTED`
-immediately — it does not wait for an editor that isn't coming.
+immediately — it does not wait for an editor that isn't coming. When the
+listener never bound, that hint names the bind cause and the fix (#883) instead
+of telling you to open an editor that cannot connect.
+
+## Multiple sessions
+
+One server process owns one bridge listener and one editor peer. Two supported
+shapes:
+
+- **Several MCP clients, one editor:** run one server over HTTP
+  (`GODOT_MCP_TRANSPORT=http`) and point every client at it. Toolset and
+  approval-mode state are server-global (the protocol is sessionless), and the
+  clients share the one editor.
+- **Two editors:** run one server per editor, each with its own port. Set the
+  same `GODOT_MCP_BRIDGE_URL` on that server and in that editor's environment:
+
+```bash
+# Session B: server + editor on 9081
+GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9081 uv run godot-editor-mcp
+GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9081 godot --editor --path ./game-b
+```
+
+A second server that cannot bind the default port still starts (so the client
+gets a server); `godot_health_check` reports `bridge_bind_error`, and every
+bridge-backed call returns `BRIDGE_DISCONNECTED` carrying the bind cause and
+this port fix.
 
 ## Concurrency model
 
