@@ -35,6 +35,9 @@ SITE = REPO_ROOT / "docs" / "site"
 # is the beta line, so the live registry is larger; the docs are allowed to
 # state both. Update alongside a stable release.
 STABLE_TOOLS = 201
+# Categories the stable release ships. Stated next to STABLE_TOOLS on the
+# version page; the beta line may add a toolset before stable does.
+STABLE_TOOLSETS = 29
 
 # Files whose counts are historical or generated, not current-state prose.
 _EXCLUDE_FILES = {"changelog.md", "reference-toolsets.md"}
@@ -45,7 +48,12 @@ _EXCLUDE_FILES = {"changelog.md", "reference-toolsets.md"}
 # number that is neither is drift.
 _PATTERNS: list[tuple[re.Pattern[str], tuple[str, ...]]] = [
     (re.compile(r"\b(\d+)\s+toolsets\b"), ("toolsets", "gated_toolsets")),
-    (re.compile(r"\b(\d+)\s+categor(?:y|ies)\b"), ("toolsets",)),
+    (re.compile(r"\b(\d+)\s+categor(?:y|ies)\b"), ("toolsets", "stable_toolsets")),
+    # "(**201** on stable)" and "28 toggleable / further toolsets": the
+    # stable count and the gated subset are stated without the exact
+    # "N tools" / "N toolsets" shape.
+    (re.compile(r"\(\*\*(\d+)\*\* on stable\)"), ("stable_tools",)),
+    (re.compile(r"\b(\d+)\s+(?:toggleable|further)\s+toolsets\b"), ("gated_toolsets",)),
     (re.compile(r"\b(\d+)-tool\b"), ("tools", "default_tools", "stable_tools")),
     (re.compile(r"\b(\d+)\s+tools\b"), ("tools", "default_tools", "stable_tools")),
 ]
@@ -65,12 +73,13 @@ def _live_counts() -> dict[str, int]:
         "tools": len(tools),
         "toolsets": len(TOOLSETS) + 1,  # +1: always-on core
         "default_tools": default,  # the core + inspection surface (24)
-        "gated_toolsets": len(TOOLSETS) - 1,  # all but core and inspection
+        "gated_toolsets": len(TOOLSETS),  # all but core (inspection is toggleable)
         # The published stable surface, stated in README + which-version.md.
         # This branch is the beta line (``tools`` above); stable ships fewer
         # tools. Bump this when a stable release changes the surface — the
         # release notes state the number.
         "stable_tools": STABLE_TOOLS,
+        "stable_toolsets": STABLE_TOOLSETS,
     }
 
 
