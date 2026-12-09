@@ -37,10 +37,12 @@ Running several clients against one editor, or driving Godot remotely? See
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
-| **Godot** | 4.4 | 4.7 (validated target) |
+| **Godot** | 4.4 | 4.7 stable (validated) · 4.8-beta2 (beta channel) |
 | **Python** | 3.11 | 3.13 |
 | **Package manager** | [uv](https://docs.astral.sh/uv/) | uv |
 | **OS** | macOS / Linux / Windows | Any desktop |
+
+Which channel, and the matching addon? **[Which version?](which-version.md)**
 
 ::: info Godot 4.4 is the floor
 The addon checks the editor version on enable and warns if it's older. A few toolsets

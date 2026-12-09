@@ -3,7 +3,7 @@ type: index
 title: "Skills"
 description: "The three installable AI skills — what each teaches, how they auto-trigger, and the godot-expert reference guides."
 created: 2026-09-30
-updated: 2026-11-08
+updated: 2026-12-09
 ---
 
 # Skills

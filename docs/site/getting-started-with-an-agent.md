@@ -70,6 +70,9 @@ Set up Godot Editor MCP for my Godot project so you can drive the editor.
 Ask me for my project folder path if you're not sure where it is.
 ```
 
+The per-client skills directory, the "keep `references/`" rule, and the verification
+step: **[Skills → Install](reference-skills.md#install)**.
+
 ## Step 3 — Enable the addon (the one click that's yours)
 
 In Godot: **Project → Project Settings → Plugins**, and switch on **Godot Editor MCP - Addon**. A small

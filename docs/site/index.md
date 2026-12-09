@@ -78,6 +78,7 @@ Settings → Plugins*. **[For creators](./for-creators)** walks it through.
 
 New to all this? **[For creators](./for-creators)** walks it through step by step — your
 assistant does the installing. Prefer to do it yourself? **[Manual setup](./getting-started-install)**.
+Stable or beta, and the matching addon? **[Which version?](./which-version)**.
 
 ## Choose your track
 
