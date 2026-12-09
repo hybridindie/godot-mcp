@@ -3,6 +3,26 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 
 const BASE = '/godot-mcp/'
 
+// Shared between the nav dropdowns and the sidebar groups so the two cannot
+// drift apart when a page is added.
+const startHereItems = [
+  { text: 'Overview', link: '/getting-started' },
+  { text: 'For creators', link: '/for-creators' },
+  { text: 'For developers', link: '/for-developers' },
+  { text: 'Concepts', link: '/concepts' },
+  { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
+  { text: 'Your first session', link: '/getting-started-first-session' },
+  { text: 'Troubleshooting', link: '/troubleshooting' }
+]
+
+const setUpItems = [
+  { text: 'Install the MCP server', link: '/getting-started-install' },
+  { text: 'Install the Godot addon', link: '/getting-started-addon' },
+  { text: 'Configure your MCP client', link: '/getting-started-clients' },
+  { text: 'Remote & multi-client', link: '/getting-started-openwebui' },
+  { text: 'Which version?', link: '/which-version' }
+]
+
 export default withMermaid(defineConfig({
   lang: 'en-US',
   title: 'Godot Editor MCP',
@@ -46,28 +66,8 @@ export default withMermaid(defineConfig({
   themeConfig: {
     siteTitle: 'Godot Editor MCP',
     nav: [
-      {
-        text: 'Start here',
-        items: [
-          { text: 'Overview', link: '/getting-started' },
-          { text: 'For creators', link: '/for-creators' },
-          { text: 'For developers', link: '/for-developers' },
-          { text: 'Concepts', link: '/concepts' },
-          { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
-          { text: 'Your first session', link: '/getting-started-first-session' },
-          { text: 'Troubleshooting', link: '/troubleshooting' }
-        ]
-      },
-      {
-        text: 'Set up',
-        items: [
-          { text: 'Install the MCP server', link: '/getting-started-install' },
-          { text: 'Install the Godot addon', link: '/getting-started-addon' },
-          { text: 'Configure your MCP client', link: '/getting-started-clients' },
-          { text: 'Remote & multi-client', link: '/getting-started-openwebui' },
-          { text: 'Which version?', link: '/which-version' }
-        ]
-      },
+      { text: 'Start here', items: startHereItems },
+      { text: 'Set up', items: setUpItems },
       { text: 'Guides', link: '/guides' },
       { text: 'Reference', link: '/reference' },
       { text: 'Under the hood', link: '/architecture/' },
@@ -76,7 +76,7 @@ export default withMermaid(defineConfig({
         items: [
           { text: 'llms.txt (page index)', link: BASE + 'llms.txt' },
           { text: 'llms-full.txt (the site as one doc)', link: BASE + 'llms-full.txt' },
-          { text: 'Skills & always-on rules', link: '/reference-skills' },
+          { text: 'Skills', link: '/reference-skills' },
         ],
       },
       {
@@ -85,28 +85,8 @@ export default withMermaid(defineConfig({
       }
     ],
     sidebar: [
-      {
-        text: 'Start here',
-        items: [
-          { text: 'Overview', link: '/getting-started' },
-          { text: 'For creators', link: '/for-creators' },
-          { text: 'For developers', link: '/for-developers' },
-          { text: 'Concepts', link: '/concepts' },
-          { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
-          { text: 'Your first session', link: '/getting-started-first-session' },
-          { text: 'Troubleshooting', link: '/troubleshooting' }
-        ]
-      },
-      {
-        text: 'Set up',
-        items: [
-          { text: 'Install the MCP server', link: '/getting-started-install' },
-          { text: 'Install the Godot addon', link: '/getting-started-addon' },
-          { text: 'Configure your MCP client', link: '/getting-started-clients' },
-          { text: 'Remote & multi-client', link: '/getting-started-openwebui' },
-          { text: 'Which version?', link: '/which-version' }
-        ]
-      },
+      { text: 'Start here', items: startHereItems },
+      { text: 'Set up', items: setUpItems },
       {
         text: 'Guides',
         items: [

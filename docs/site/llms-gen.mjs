@@ -56,13 +56,18 @@ const SECTIONS = [
       'for-creators.md',
       'for-developers.md',
       'getting-started-with-an-agent.md',
+      'getting-started-first-session.md',
+      'troubleshooting.md',
+    ],
+  },
+  {
+    name: 'Set up',
+    sources: [
       'getting-started-install.md',
       'getting-started-addon.md',
       'getting-started-clients.md',
-      'getting-started-first-session.md',
       'getting-started-openwebui.md',
       'which-version.md',
-      'troubleshooting.md',
     ],
   },
   {
@@ -109,7 +114,7 @@ const SECTIONS = [
       'architecture/readiness.md',
     ],
   },
-  { name: 'Optional', sources: ['changelog.md'], optional: true },
+  { name: 'Changelog', sources: ['changelog.md'], optional: true },
 ]
 
 // Source path -> the site URL VitePress actually serves. VitePress's default
