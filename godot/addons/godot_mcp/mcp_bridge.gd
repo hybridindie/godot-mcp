@@ -366,13 +366,13 @@ func _send_peer_hello() -> void:
 ## Send a control envelope the server consumes without replying (no ``id``, no
 ## waiter). Same shape as ``cmd_editor_status``; used for the debounced
 ## project-tools notice (#802) and resource changes (#880). The addon still never
-## originates ``cmd_*`` requests. Returns false when the peer is not open, so a
-## caller that must not lose an event can keep it queued.
+## originates ``cmd_*`` requests. Returns false when the peer is not open or the
+## socket rejects the frame, so a caller that must not lose an event can keep it
+## queued.
 func send_control(command: String, params: Dictionary = {}) -> bool:
 	if _peer == null or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return false
-	_peer.send_text(JSON.stringify({"command": command, "params": params}))
-	return true
+	return _peer.send_text(JSON.stringify({"command": command, "params": params})) == OK
 
 
 ## Authenticate the connection (issue #538): the FIRST message after connecting
