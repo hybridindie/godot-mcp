@@ -3,7 +3,7 @@ type: index
 title: "Environment variables"
 description: "Every configuration knob on both the server and the addon."
 created: 2026-09-19
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # Environment variables
@@ -17,7 +17,10 @@ All knobs are optional; the defaults serve a local single-user setup.
 | `GODOT_MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `GODOT_MCP_HTTP_HOST` | `127.0.0.1` | HTTP bind host |
 | `GODOT_MCP_HTTP_PORT` | `9090` | HTTP bind port (`/mcp` is FastMCP's mount path) |
-| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token; **required** for non-loopback HTTP binds (fail-fast, #226) |
+| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token; **required** for non-loopback HTTP binds, together with TLS (fail-fast, #226/#882) |
+| `GODOT_MCP_HTTP_TLS_CERT` | unset | native TLS certificate path (PEM), passed to uvicorn (#882); set together with `_KEY` |
+| `GODOT_MCP_HTTP_TLS_KEY` | unset | native TLS private key path (PEM), passed to uvicorn (#882); set together with `_CERT` |
+| `GODOT_MCP_HTTP_ALLOW_INSECURE` | `false` | explicit opt-out for a non-loopback bind when a **trusted TLS-terminating proxy** fronts the server (#882); logs a warning; never use it on a plaintext network |
 | `GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION` | `auto` | HTTP Host/Origin (DNS-rebinding) guard (#636): `auto` validates the `Host` header + browser `Origin` for a loopback-bound server (foreign `Host` → `421`, foreign `Origin` → `403`); `false` opts out; `true`/`strict` validates every request |
 | `GODOT_MCP_BRIDGE_URL` | `ws://127.0.0.1:9080` | bridge listen (server) / connect (addon) URL. One server owns one port/editor; for a second editor set a distinct URL on both sides (e.g. `ws://127.0.0.1:9081`). |
 | `GODOT_MCP_BRIDGE_TOKEN` | unset | opt-in shared secret for the bridge handshake (#538) — when set, the addon must send the matching token as its first message or the peer is refused at the handshake; never logged |
@@ -59,14 +62,23 @@ the editor focused. No tool can set it.
 |------|------|------|-----|
 | `stdio` (default) | N/A (local subprocess) | none | only the spawning client can talk to it |
 | `http` on loopback | `127.0.0.1` | none | only local processes reach it |
-| `http` non-loopback | `0.0.0.0` / external IP | **`GODOT_MCP_AUTH_TOKEN` required** | the server refuses to start otherwise (#226) — without a token, anyone on the network could write scripts, run the game, or export builds through your editor |
+| `http` non-loopback | `0.0.0.0` / external IP | **token + TLS** | requires `GODOT_MCP_AUTH_TOKEN` **and** native TLS (`GODOT_MCP_HTTP_TLS_CERT/KEY`) or the explicit `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy (#226/#882); the server refuses to start otherwise |
 
 ```bash
-# Generate + set a token
+# Generate + set a token; native TLS keeps the bearer token off the wire in cleartext
 TOKEN=$(openssl rand -hex 32)
 GODOT_MCP_TRANSPORT=http GODOT_MCP_HTTP_HOST=0.0.0.0 GODOT_MCP_AUTH_TOKEN=$TOKEN \
+  GODOT_MCP_HTTP_TLS_CERT=/etc/ssl/godot-mcp.crt \
+  GODOT_MCP_HTTP_TLS_KEY=/etc/ssl/godot-mcp.key \
   uv run godot-editor-mcp
 ```
+
+If TLS is terminated by a trusted proxy in front of the server, set
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true` instead of the cert/key pair; the server
+logs a warning. A bearer token is never an acceptable substitute for transport
+encryption on a remote client. The static token is one shared secret (compared
+in constant time); multi-user or Internet-facing deployments should use a
+FastMCP JWT/OAuth provider instead.
 
 Clients pass the same token (HTTP `Authorization: Bearer …` header).
 
@@ -113,8 +125,9 @@ are hardened by default:
   code-executing tool (`write_script`, `run_and_capture`, `export_project`) is
   reachable. Opt out with `GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION=false`.
 
-Neither guard replaces the auth token — a non-loopback HTTP bind still requires
-`GODOT_MCP_AUTH_TOKEN`.
+Neither guard replaces the auth token or transport encryption — a non-loopback
+HTTP bind still requires `GODOT_MCP_AUTH_TOKEN` and TLS (native, or the explicit
+proxy opt-out).
 
 ## Logging
 

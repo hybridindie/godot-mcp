@@ -37,6 +37,12 @@ BRIDGE_TOKEN_ENV = "GODOT_MCP_BRIDGE_TOKEN"  # pragma: allowlist secret (env var
 # HTTP Host/Origin protection (issue #636). Unset = "auto" (protect loopback);
 # set "false" to opt out, or "true"/"strict" to validate every request.
 HOST_ORIGIN_PROTECTION_ENV = "GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION"
+# Remote HTTP transport encryption (#882). A non-loopback bind needs TLS, either
+# native (cert + key passed to uvicorn) or declared as terminated in front with
+# the explicit insecure opt-out.
+HTTP_TLS_CERT_ENV = "GODOT_MCP_HTTP_TLS_CERT"
+HTTP_TLS_KEY_ENV = "GODOT_MCP_HTTP_TLS_KEY"
+HTTP_ALLOW_INSECURE_ENV = "GODOT_MCP_HTTP_ALLOW_INSECURE"
 LONG_REQUEST_TIMEOUT_ENV = "GODOT_MCP_LONG_REQUEST_TIMEOUT"
 # Operator approval mode (ADR 0002, #976). One stated choice over the ADR 0001
 # approval stage; unset follows the pre-mode configuration.
@@ -167,6 +173,12 @@ class ServerConfig(BaseModel):
     # HTTP transport auth (issue #226). Opt-in: loopback HTTP is allowed without a
     # token; a non-loopback bind requires a token or the server refuses to start.
     auth_token: str | None = None
+    # Remote HTTP transport encryption (#882): native TLS via uvicorn, or an
+    # explicit opt-out when a trusted proxy terminates TLS. A non-loopback bind
+    # requires one of the two after the token check; loopback is unchanged.
+    http_tls_cert: str | None = None
+    http_tls_key: str | None = None
+    http_allow_insecure: bool = False
     # HTTP DNS-rebinding protection (issue #636). FastMCP's HostOriginGuardMiddleware
     # ships off; default "auto" validates the Host header (and a browser Origin) for
     # a loopback-bound server — a foreign Host yields 421, a foreign Origin 403,
@@ -214,6 +226,10 @@ class ServerConfig(BaseModel):
             approval_mode_source=approval_mode_source,
             consent_secret=os.environ.get("GODOT_MCP_CONSENT_SECRET") or None,
             auth_token=os.environ.get("GODOT_MCP_AUTH_TOKEN"),
+            http_tls_cert=os.environ.get(HTTP_TLS_CERT_ENV) or None,
+            http_tls_key=os.environ.get(HTTP_TLS_KEY_ENV) or None,
+            http_allow_insecure=os.environ.get(HTTP_ALLOW_INSECURE_ENV, "").lower()
+            in ("1", "true", "yes"),
             http_host_origin_protection=_parse_host_origin_protection(
                 os.environ.get(HOST_ORIGIN_PROTECTION_ENV)
             ),
@@ -221,22 +237,42 @@ class ServerConfig(BaseModel):
             in ("1", "true", "yes"),
         )
 
-    def validate_http_auth(self) -> None:
-        """Refuse a non-loopback HTTP bind unless an auth token is configured.
+    @property
+    def http_tls_enabled(self) -> bool:
+        """True when native TLS has both a certificate and a key (#882)."""
+        return bool(self.http_tls_cert and self.http_tls_key)
 
-        Loopback (127.0.0.1 / localhost) is the default and safe without auth.
-        Binding off-loopback exposes unauthenticated code execution (write_script,
-        run_and_capture, export) — require a token or fail fast with a clear error.
-        stdio is never gated (local subprocess).
+    def validate_http_auth(self) -> None:
+        """Refuse an unsafe remote HTTP bind (#226/#882).
+
+        Loopback (127.0.0.1 / localhost / ::1) is the default and needs neither a
+        token nor TLS. A non-loopback bind exposes code execution (write_script,
+        run_and_capture, export), so it requires a bearer token **and** transport
+        encryption: native TLS (cert + key) or an explicit
+        ``GODOT_MCP_HTTP_ALLOW_INSECURE=true`` for a trusted TLS-terminating
+        proxy. stdio is never gated (local subprocess).
         """
         if self.transport != "http":
             return
-        if self.auth_token:
-            return
-        host = self.host
-        if host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        if bool(self.http_tls_cert) != bool(self.http_tls_key):
             raise ValueError(
-                f"HTTP transport bound to {host} (non-loopback) without GODOT_MCP_AUTH_TOKEN. "
-                "Binding off-loopback exposes unauthenticated code execution. "
-                "Set GODOT_MCP_AUTH_TOKEN to a bearer token, or bind 127.0.0.1."
+                "Set both GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY (or neither)."
+            )
+        if self.host in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            return
+        if not self.auth_token:
+            raise ValueError(
+                f"HTTP transport bound to {self.host} (non-loopback) without "
+                "GODOT_MCP_AUTH_TOKEN. Binding off-loopback exposes unauthenticated "
+                "code execution. Set GODOT_MCP_AUTH_TOKEN to a bearer token, then "
+                "configure TLS (GODOT_MCP_HTTP_TLS_CERT/KEY) or "
+                "GODOT_MCP_HTTP_ALLOW_INSECURE=true, or bind 127.0.0.1."
+            )
+        if not self.http_tls_enabled and not self.http_allow_insecure:
+            raise ValueError(
+                f"HTTP transport bound to {self.host} (non-loopback) without TLS. A "
+                "bearer token over plain HTTP is exposed on the network. Set "
+                "GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY for native TLS, "
+                "terminate TLS at a trusted proxy and set "
+                "GODOT_MCP_HTTP_ALLOW_INSECURE=true, or bind 127.0.0.1."
             )

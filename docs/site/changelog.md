@@ -3,7 +3,7 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # Changelog
@@ -28,6 +28,11 @@ summarizes the recent ones.
   pre-clears an enabled guard, and a token is spent only when the tool runs.
 - **Deprecated** — `GODOT_MCP_APPROVAL_REQUIRE` maps to `ask`; prefer
   `GODOT_MCP_APPROVAL_MODE`.
+- **Remote HTTP hardening (#882)** — a non-loopback HTTP bind now requires a
+  bearer token **and** TLS: native `GODOT_MCP_HTTP_TLS_CERT/KEY` (passed to
+  uvicorn) or an explicit `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted
+  TLS-terminating proxy. The static token is compared in constant time; the
+  docs point at FastMCP JWT/OAuth for multi-user deployments.
 
 ## 2026.11.04b2 — Godot 4.8-beta2
 

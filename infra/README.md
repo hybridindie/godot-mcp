@@ -68,11 +68,18 @@ Run it:
 
 ```bash
 docker run -d \
-  -p 9090:9090 \
-  -p 9080:9080 \
+  -p 127.0.0.1:9090:9090 \
+  -p 127.0.0.1:9080:9080 \
   -e GODOT_MCP_AUTH_TOKEN=your-token \
+  -e GODOT_MCP_HTTP_ALLOW_INSECURE=true \
   ghcr.io/hybridindie/godot-mcp:latest
 ```
+
+The container binds `0.0.0.0` internally, so the server requires a token **and**
+transport encryption (#226/#882). The example publishes the ports to `127.0.0.1`
+only and sets the explicit insecure opt-out for that loopback-published
+container. For remote access, mount a certificate/key and set
+`GODOT_MCP_HTTP_TLS_CERT/KEY` instead of the opt-out.
 
 The server listens on:
 - `http://localhost:9090` — MCP HTTP transport
@@ -103,8 +110,10 @@ connects *in*, so the container publishes the bridge port and binds all interfac
 - On the host, point the editor's addon at the published port:
   `GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9080`.
 - Binding `0.0.0.0` relaxes the localhost-only default — only do this on a trusted host.
-  The server refuses a non-loopback bind without `GODOT_MCP_AUTH_TOKEN`; clients pass
-  the token as `auth=<token>` (see [#226](https://github.com/hybridindie/godot-mcp/issues/226)).
+  The server refuses a non-loopback bind without a token **and** TLS (native
+  cert/key, or the explicit proxy opt-out); clients pass the token as
+  `auth=<token>` (see [#226](https://github.com/hybridindie/godot-mcp/issues/226) /
+  [#882](https://github.com/hybridindie/godot-mcp/issues/882)).
 
 ## Mounting a project
 

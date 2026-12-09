@@ -3,7 +3,7 @@ type: index
 title: "The safety model"
 description: "Safety classes, preconditions, dry_run/confirm, and why safety lives in the server."
 created: 2026-09-19
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # The safety model
@@ -160,9 +160,12 @@ Reasoning:
 - The split makes the surface reviewable: `safety.py` (one file) is where an
   auditor reads the whole permission model.
 
-The classes apply **in every transport mode**; transport-level auth (the
-`GODOT_MCP_AUTH_TOKEN` gate on non-loopback HTTP binds) is a second, separate
-layer that gates *who can connect at all*. Listener hardening (#636) is the
+The classes apply **in every transport mode**; transport-level auth is a second,
+separate layer that gates *who can connect at all*: a non-loopback HTTP bind
+requires `GODOT_MCP_AUTH_TOKEN` **and** TLS — native cert/key or an explicit
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy (#882) — while
+loopback needs neither. The static token is compared in constant time; it is a
+single shared secret, not multi-user auth. Listener hardening (#636) is the
 third: the bridge refuses browser-`Origin` WebSocket handshakes and the HTTP
 transport's Host/Origin guard is on by default, so a visited web page (WebSocket
 same-origin exemption, DNS rebinding) can't reach the code-executing tools —

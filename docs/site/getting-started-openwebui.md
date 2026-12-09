@@ -3,7 +3,7 @@ type: index
 title: "Remote & multi-client"
 description: "Drive Godot over HTTP from another machine — several clients on one editor, OpenWebUI, Docker, VPN-from-a-phone."
 created: 2026-09-19
-updated: 2026-11-08
+updated: 2026-12-09
 ---
 
 # Remote & multi-client
@@ -17,11 +17,16 @@ client.
 
 ```bash
 GODOT_MCP_TRANSPORT=http GODOT_MCP_HTTP_HOST=0.0.0.0 \
-GODOT_MCP_AUTH_TOKEN=<token> uv run godot-editor-mcp
+GODOT_MCP_AUTH_TOKEN=<token> \
+GODOT_MCP_HTTP_TLS_CERT=/etc/ssl/godot-mcp.crt \
+GODOT_MCP_HTTP_TLS_KEY=/etc/ssl/godot-mcp.key \
+uv run godot-editor-mcp
 ```
 
-Non-loopback binds **require** a token (fail-fast, #226). The addon still
-connects to the bridge on `ws://<host>:9080`.
+Non-loopback binds **require** a token **and** TLS — native cert/key above, or
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true` when a trusted TLS proxy terminates it
+(fail-fast, #226/#882). The addon still connects to the bridge on
+`ws://<host>:9080`.
 
 ## 2. Godot + addon
 
@@ -35,7 +40,7 @@ OpenWebUI ≥ 0.11 speaks MCP Streamable HTTP.
 
 1. **Settings → Tools → Integrations → External tool servers → +**
 2. Switch the type from OpenAPI to **MCP Streamable HTTP**:
-   - **URL**: `http://<server-host>:9090/mcp`
+   - **URL**: `https://<server-host>:9090/mcp`
    - **Auth**: Bearer → paste the same `GODOT_MCP_AUTH_TOKEN`
    - **ID**: a short, simple name (e.g. `godot`) — see the caveat below
 3. Test the connection (the round-trip arrows) and save.

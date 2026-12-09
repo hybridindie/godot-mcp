@@ -53,8 +53,9 @@ Why the editor dials:
   has no handshake. Set `GODOT_MCP_BRIDGE_TOKEN` on both sides for
   shared/remote-editor setups: the addon authenticates as its first message, a
   mismatch is refused at the handshake, tokens are never logged. Separately, a
-  non-loopback HTTP bind requires `GODOT_MCP_AUTH_TOKEN` (#226) — a fail-fast
-  guard refuses to start otherwise.
+  non-loopback HTTP bind requires `GODOT_MCP_AUTH_TOKEN` **and** TLS — native
+  cert/key or the explicit proxy opt-out (#226/#882) — a fail-fast guard refuses
+  to start otherwise.
 - **`cmd_ping` → `{pong: true}`** is the health check, both directions.
 - **Server→addon pushes:** besides commands the addon answers, the server sends
   a few fire-and-forget control messages the addon consumes without a waiter —
@@ -78,7 +79,7 @@ default (#636):
   localhost-only; for shared/remote setups the opt-in token (#538) is the gate,
   and a bad/missing token is refused **before** it can displace the authenticated
   editor (#635). A non-loopback HTTP bind still requires `GODOT_MCP_AUTH_TOKEN`
-  (#226).
+  **and** TLS (#226/#882).
 
 ## Timeouts, everywhere
 
@@ -140,7 +141,8 @@ this port fix.
 | `GODOT_MCP_BRIDGE_URL` | `ws://127.0.0.1:9080` | bridge listen/connect URL (both sides) |
 | `GODOT_MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `GODOT_MCP_HTTP_HOST` / `_PORT` | `127.0.0.1:9090` | HTTP bind |
-| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token — **required** for non-loopback HTTP binds (#226) |
+| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token — **required** for non-loopback HTTP binds (#226), together with TLS |
+| `GODOT_MCP_HTTP_TLS_CERT` / `_KEY` | unset | native TLS cert/key for a non-loopback HTTP bind (#882); or `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy |
 | `GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION` | `auto` | HTTP Host/Origin (DNS-rebinding) guard (#636) — `auto` protects loopback, `false` opts out |
 | `GODOT_MCP_BRIDGE_TOKEN` | unset | opt-in shared secret for the bridge handshake (#538) — set on both sides; the addon authenticates as its first message; a mismatch is refused at the handshake; never logged |
 | `GODOT_MCP_PROJECT_DIR` | unset | explicit project dir (else the connected editor's) |
