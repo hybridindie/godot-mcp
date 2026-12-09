@@ -105,7 +105,7 @@ def test_approval_guidance_matches_the_middleware_ttl() -> None:
 
 def test_approval_guidance_names_the_single_flow() -> None:
     text = APPROVALS.read_text(encoding="utf-8")
-    flow = text.split("## One approval flow", 1)[1].split("\n## ", 1)[0]
+    flow = text.split("## The destructive flow", 1)[1].split("\n## ", 1)[0]
     assert "2. Call `godot_describe_tool(tool, args)`" in flow, (
         "the one flow starts at describe_tool"
     )
@@ -117,12 +117,12 @@ def test_approval_guidance_names_the_single_flow() -> None:
     assert "before any approval" in text
 
 
-def test_getting_started_teaches_the_single_approval_flow() -> None:
+def test_getting_started_teaches_the_mode_aware_approval_flow() -> None:
     text = GETTING_STARTED.read_text(encoding="utf-8")
-    assert "one configured approval" in text
-    assert "`confirm=True` when no approval is configured" in text, (
-        "confirm is required only when no approval is configured (#968)"
-    )
+    assert "the approval the session's mode requires" in text
+    assert "`confirm_required`" in text
+    assert "`token_required`" in text
+    assert "`confirm=True`" in text, "confirm is the no-approval accident guard"
 
 
 def test_editor_busy_guidance_names_a_mutation_in_flight() -> None:

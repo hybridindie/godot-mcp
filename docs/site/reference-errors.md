@@ -24,7 +24,7 @@ Ten can cross the bridge from the addon:
 | `BRIDGE_DISCONNECTED` | Godot is not reachable | editor closed / addon disabled / bridge URL wrong |
 | `TIMEOUT` | the request outlived its timeout (may carry a readiness `reason`) | a capture that never landed; a stalled editor |
 | `INTERNAL_ERROR` | a handler failed without producing a response | a GDScript error inside the addon (see the editor's Output panel) |
-| `APPROVAL_DENIED` | the webhook or guard denied the call, or its approval expired/was replayed/was bound to other args | retry with a fresh approval; do not send different args under an old one |
+| `APPROVAL_DENIED` | the webhook or guard denied the call (the `ask`/`auto` modes or a configured backend), or its approval expired/was replayed/was bound to other args | retry with a fresh approval; do not send different args under an old one |
 | `PEER_REPLACED` | a server **notice** to the editor that a second editor took over the bridge (not a tool failure) | two editors pointed at one server; the replaced dock shows purple and stops reconnecting (#593) |
 | `UNSUPPORTED` | the capability exists but this Godot version cannot provide it | paused-frame stack/eval not exposed to debugger plugins on 4.7 (#677); upgrade or use a supported path |
 | `RESPONSE_TOO_LARGE` | an addon reply exceeded the outbound buffer and was dropped | an oversized payload from the editor; narrow the request (#647) |
@@ -38,7 +38,7 @@ before dispatching, or bounds the payload locally):
 | `OUTPUT_LIMIT` | a result payload would exceed the 25k character cap | an oversized `snapshot_subtree` — narrow with `max_depth` |
 | `DOWNLOAD_FAILED` | fetching a remote asset failed | a bad URL, an HTTP error status, or a transport failure in `import_asset` |
 | `UNDECLARED_PARAMETER` | an argument the tool does not declare (#757) | the `hint` lists the accepted names; `next_call` renames a near-miss |
-| `CONSENT_MISMATCH` | token approval is configured, and the consent token is missing, expired, replayed, or bound to different args (#759/#968) | call `godot_describe_tool` with the exact args, then pass its `token` as `consent` |
+| `CONSENT_MISMATCH` | token approval is configured, and the consent token is missing, expired, replayed, or bound to different args (#759/#968). A consent secret alone is not a human: it does not satisfy an enabled guard. | call `godot_describe_tool` with the exact args, then pass its `token` as `consent` |
 | `EDITOR_BUSY` | a mutating call was refused because the editor is importing, showing a modal, or busy (#762) | wait for the editor to finish, then retry; `godot_health_check` shows `editor_status` |
 
 ## The recovery table
@@ -47,7 +47,7 @@ before dispatching, or bounds the payload locally):
 |-----------------|-----|
 | `unknown tool` | the toolset isn't enabled → `godot_enable_toolset(...)`; or you mixed a server-side tool with an editor tool |
 | `[required=active_scene]` | `godot_scene_edit_open_scene(path)` or `create_scene` |
-| `[required=confirm]` | no approval is configured → `dry_run` first, then `confirm=True` |
+| `[required=confirm]` | only under `default` with no approval configured → `dry_run` first, then `confirm=True` |
 | `[required=consent]` | token approval is configured → `godot_describe_tool(tool, args)` and pass its `token` as `consent` |
 | `[required=editor_ready]` | the editor is importing/modal/busy — retry when `godot_health_check` reports `ready` |
 | `[required=bridge_connected]` | open Godot with the addon; check the status dock |
@@ -58,7 +58,7 @@ before dispatching, or bounds the payload locally):
 | `[required=godot_bin]` | install Godot or set `GODOT_MCP_GODOT_BIN` (or `GODOT_BIN` on CI) |
 | `[required=project_dir]` | set `GODOT_MCP_PROJECT_DIR` or open the project in Godot |
 | `[required=toolset]` | `godot_enable_toolset(category=…)` for the tool you are calling |
-| `[required=human_approval]` | the webhook or guard denied, or the approval expired/was replayed → call again for a fresh approval |
+| `[required=human_approval]` | the guard (`ask`/`auto` or a configured backend) denied, or the approval expired/was replayed → call again for a fresh approval |
 | `VALIDATION_ERROR: Unknown ProjectSettings key … did you mean …` | use the suggested key (e.g. `application/run/main_scene`, not `application/config/main_scene`) |
 | `persisted: false` + `hint` | act on the hint (e.g. `godot_scene_edit_set_editable_children`) or retarget |
 | `rescan_pending: true` | re-run the parse check once; the editor's scan hadn't flushed |

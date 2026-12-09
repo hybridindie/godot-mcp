@@ -3,7 +3,7 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-11-04
+updated: 2026-12-08
 ---
 
 # Changelog
@@ -11,6 +11,23 @@ updated: 2026-11-04
 Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
 summarizes the recent ones.
+
+## Unreleased
+
+- **Approval modes (ADR 0002, #903)** — one operator choice over the approval
+  stage: `ask` / `default` / `auto` / `yolo` (`GODOT_MCP_APPROVAL_MODE` or
+  `--approval-mode`; CLI wins). `default` keeps pre-mode behavior; `ask`/`auto`
+  force the elicitation guard; `yolo` skips approval, audits each gated call,
+  and stamps `auto_approved` on receipts. `godot_get_server_info` reports the
+  effective policy (`approval{mode, confirm_required, token_required,
+  asks_mutating, asks_destructive}`).
+- **Dock control (#978)** — the editor dock shows the mode badge (`YOLO`
+  prominent) and can change it for the session; loosening needs the editor
+  focused. No tool can change the mode.
+- **One approval flow cleanup (#977)** — a consent secret alone no longer
+  pre-clears an enabled guard, and a token is spent only when the tool runs.
+- **Deprecated** — `GODOT_MCP_APPROVAL_REQUIRE` maps to `ask`; prefer
+  `GODOT_MCP_APPROVAL_MODE`.
 
 ## 2026.11.04b2 — Godot 4.8-beta2
 

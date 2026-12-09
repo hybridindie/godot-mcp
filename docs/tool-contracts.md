@@ -117,12 +117,26 @@ from the tool's Pydantic return annotation automatically, so the rule is simply:
   the emitted `structuredContent` validates against the declared schema, and no
   tool on the surface (image tool aside) ships a degenerate schema.
 
-### Approval (issues #153/#346/#759; one flow, ADR 0001)
+### Approval (issues #153/#346/#759; one flow, ADR 0001/0002)
 
-Approval is **opt-in**, and agents see one flow regardless of which backend is
-configured. The single approval stage runs at the `tools/call` boundary and only
-gates `destructive` calls (plus `runtime` tools flagged `writes_disk` /
-`executes_code`).
+Approval is controlled by one operator-selected **mode** (ADR 0002); `default`
+is the pre-mode behavior, so the surface stays opt-in unless the operator
+chooses otherwise. The single approval stage runs at the `tools/call` boundary
+and gates `destructive` calls (plus `runtime` tools flagged `writes_disk` /
+`executes_code`) according to the mode:
+
+| Mode | `mutating` | `destructive` / gated `runtime` |
+|------|------------|---------------------------------|
+| `ask` | asks | asks; token when configured |
+| `default` | pre-mode behavior | pre-mode behavior |
+| `auto` | runs | asks; never satisfied by bare `confirm` |
+| `yolo` | runs | runs; `confirm` injected and audited |
+
+The mode changes approval only; every other gate still runs. The agent reads
+the effective policy from `godot_get_server_info().approval`:
+`{mode, confirm_required, token_required, asks_mutating, asks_destructive}`.
+`confirm_required` is true only under `default` with no token approval
+configured.
 
 For a destructive call the agent flow is always the same:
 
@@ -131,28 +145,36 @@ For a destructive call the agent flow is always the same:
 3. Follow its `hint`:
    - `consent_required: true` → pass its `token` as `consent` on the call.
    - `consent_required: false` → approve the elicitation if the client asks
-     (guard approval), or pass `confirm=True` when no approval is configured.
+     (guard approval), or pass `confirm=True` when the mode is `default` and no
+     approval is configured. Under `yolo` the server injects `confirm`; no
+     approval step is needed.
 
 Token approval is enabled by `GODOT_MCP_CONSENT_SECRET` or
 `GODOT_MCP_APPROVAL_WEBHOOK`; guard approval by `GODOT_MCP_APPROVAL_REQUIRE`
-with no webhook; with none of them, `confirm` is the accident guard.
+or by the `ask`/`auto` modes, which force it. Under `default`, with none of
+them, `confirm` is the accident guard.
 
-A consent token binds the exact tool and canonical args, expires (120s), is
-single-use, and **pre-clears** the call. A webhook is consulted when the token
-is minted, so the approved args are the executed args. The guard is asked at
-call time and its approval is bound to the exact call, expiring and single-use.
-`confirm` is accepted in every mode, but it is only *required* when no approval
-is configured — after a token or guard approval the server injects it for the
-tool's own body gate. `dry_run=True` never needs approval.
+A webhook-minted consent token binds the exact tool and canonical args, expires
+(120s), is single-use, and **pre-clears** the call. A consent secret alone binds
+the args but is not a human: it never pre-clears an enabled guard, so
+`ask`/`auto` still ask after it (and `default`'s old shortcut for this case is
+closed). `yolo` skips the token requirement entirely. A webhook is consulted
+when the token is minted, so the approved args are the executed args. The guard
+is asked at call time and its approval is bound to the exact call, expiring and
+single-use. `confirm` is accepted in every mode, but it is only *required* under
+`default` with no approval configured — after a token or guard approval the
+server injects it for the tool's own body gate. `dry_run=True` never needs
+approval.
 
 Configure via environment:
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
+| `GODOT_MCP_APPROVAL_MODE` | `default` | `ask` / `default` / `auto` / `yolo` (ADR 0002). `--approval-mode` wins over this; no tool can set it; a dock change is session-only. |
 | `GODOT_MCP_APPROVAL_WEBHOOK` | unset | Approval endpoint URL; setting it turns on token approval. |
 | `GODOT_MCP_APPROVAL_TIMEOUT` | `30.0` | Per-request timeout, seconds. |
 | `GODOT_MCP_APPROVAL_FAIL_OPEN` | `false` | On an unreachable/slow webhook: `false` **denies** (fail closed, #638), `true` approves. |
-| `GODOT_MCP_APPROVAL_REQUIRE` | `false` | Guard-pattern approval (elicitation) when no webhook is configured. |
+| `GODOT_MCP_APPROVAL_REQUIRE` | `false` | **Deprecated** guard-pattern approval (#346): `true` maps to `ask` when no explicit mode is set; an explicit mode wins. |
 | `GODOT_MCP_CONSENT_SECRET` | random per process | Enables token approval and pins the token HMAC key across restarts. |
 
 When a webhook is set, the server `POST`s an **`ApprovalRequest`** before the action runs
@@ -169,9 +191,11 @@ and expects an **`ApprovalResponse`**:
 A denial (or a fail-closed unreachable webhook) raises the structured error
 `APPROVAL_DENIED` (`required: "human_approval"`) **before the destructive command
 executes**. A missing or invalid token raises `CONSENT_MISMATCH`
-(`required: "consent"`) with a `next_call` to `godot_describe_tool`. A malformed
-webhook reply fails safe to *denied*, never auto-approved. Every decision is
-logged. Gated tools today: `godot_scene_edit_delete_node`,
+(`required: "consent"`) with a `next_call` to `godot_describe_tool`. Under
+`ask`/`auto`, bare `confirm=True` is not a fallback: with token approval
+configured the call is `CONSENT_MISMATCH`, otherwise it asks via the guard. A
+malformed webhook reply fails safe to *denied*, never auto-approved. Every
+decision is logged. Gated tools today: `godot_scene_edit_delete_node`,
 `godot_scene_edit_reload_scene`, `godot_project_scaffold`,
 `godot_input_map_remove_action`, `godot_input_map_clear_action_events`.
 
@@ -339,6 +363,9 @@ lands.
   `vcs` reserved for the snapshot backstop (#760). Over-threshold batches report
   `none`.
 - `changes` is bounded (50); `truncated: true` means entries were dropped.
+- `auto_approved` (optional, `true` only under `yolo`): the server bypassed
+  approval for this call. It also logs one audit line and pushes a dock event;
+  human- or token-approved receipts omit the field.
 - A write the engine silently drops returns `set: false` with a `noop` receipt
   and the read-back value — never an `updated` success.
 
