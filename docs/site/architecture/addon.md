@@ -3,7 +3,7 @@ type: index
 title: "The Godot addon"
 description: "The GDScript half — an EditorPlugin that dials the server, routes commands to the Editor API, and shows a read-only status dock."
 created: 2026-09-30
-updated: 2026-09-30
+updated: 2026-12-09
 ---
 
 # The Godot addon
@@ -111,6 +111,7 @@ makes it verifiable headlessly. It shows:
 | Selected | the selected node |
 | Last action | the most recent undoable change — *"create_node 'Player' (Ctrl+Z to undo)"* |
 | Playing | the running scene + whether the runtime probe is attached |
+| Approval | the active approval mode — **`YOLO` in loud red** — plus the operator's change control (session-only; an older server shows `(unknown)`) |
 | Toolsets | the enabled set, pushed by the server (honestly `(unknown)` before the first push) |
 | Recent commands | an outcome-bearing log (✓ success, ✗ **error code**) with a per-session count and a **Copy** button |
 

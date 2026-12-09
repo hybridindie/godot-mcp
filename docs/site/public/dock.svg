@@ -1,12 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 140" width="960" height="140" role="img" aria-label="The godot-mcp status dock in the Godot editor. Row one: a green Connected dot, Godot 4.7, the bridge URL ws://127.0.0.1:9080, the active scene main.tscn (unsaved, dot marker), and the selected node Player. Row two: last action create_node 'Player' (Ctrl+Z to undo) and the enabled toolsets core, inspection, scene_edit. Row three: an outcome-bearing recent-command log listing enable_toolset('scene_edit') in 12 ms and scene_edit_create_node('Player') in 31 ms.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 176" width="960" height="176" role="img" aria-label="The godot-mcp status dock in the Godot editor. Row one: a green Connected dot, Godot 4.7, the bridge URL ws://127.0.0.1:9080, the active scene main.tscn (unsaved, dot marker), and the selected node Player. Row two: last action create_node 'Player' (Ctrl+Z to undo) and the enabled toolsets core, inspection, scene_edit. Row three: the Approval row, showing the loud red YOLO badge, its change control, and the operator-only, session-only note. Row four: an outcome-bearing recent-command log listing enable_toolset('scene_edit') in 12 ms and scene_edit_create_node('Player') in 31 ms.">
   <style>
     text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
     .p { fill: #e6eaf0; font-size: 15px; font-weight: 700; }
     .s { fill: #9aa3b2; font-size: 13.5px; }
     .l { fill: #8b93a1; font-size: 13px; }
     .v { fill: #d7dce4; font-size: 13.5px; }
+    .b { fill: #ffffff; font-size: 13.5px; font-weight: 700; letter-spacing: 0.5px; }
   </style>
-  <rect x="1" y="1" width="958" height="138" rx="10" fill="#22262e" stroke="#3a3f47" stroke-width="2"/>
+  <rect x="1" y="1" width="958" height="174" rx="10" fill="#22262e" stroke="#3a3f47" stroke-width="2"/>
 
   <!-- row 1: connection + project + bridge + scene + node -->
   <circle cx="26" cy="31" r="6" fill="#4ec26b"/>
@@ -28,11 +29,20 @@
 
   <line x1="20" y1="98" x2="940" y2="98" stroke="#3a3f47" stroke-width="1"/>
 
-  <!-- row 3: recent-command log (outcome-bearing) -->
-  <text x="26" y="124" class="s" fill="#4ec26b">✓</text>
-  <text x="44" y="124" class="v">enable_toolset('scene_edit')</text>
-  <text x="336" y="124" class="l">12 ms</text>
-  <text x="420" y="124" class="s" fill="#4ec26b">✓</text>
-  <text x="438" y="124" class="v">scene_edit_create_node('Player')</text>
-  <text x="756" y="124" class="l">31 ms</text>
+  <!-- row 3: approval mode badge (loud YOLO) + operator control -->
+  <text x="26" y="124" class="l">Approval:</text>
+  <rect x="110" y="110" width="62" height="19" rx="4" fill="#f23333"/>
+  <text x="141" y="124" class="b" text-anchor="middle">YOLO</text>
+  <text x="186" y="124" class="v">▾</text>
+  <text x="212" y="124" class="l">operator-only · session-only · the server re-checks it</text>
+
+  <line x1="20" y1="142" x2="940" y2="142" stroke="#3a3f47" stroke-width="1"/>
+
+  <!-- row 4: recent-command log (outcome-bearing) -->
+  <text x="26" y="168" class="s" fill="#4ec26b">✓</text>
+  <text x="44" y="168" class="v">enable_toolset('scene_edit')</text>
+  <text x="336" y="168" class="l">12 ms</text>
+  <text x="420" y="168" class="s" fill="#4ec26b">✓</text>
+  <text x="438" y="168" class="v">scene_edit_create_node('Player')</text>
+  <text x="756" y="168" class="l">31 ms</text>
 </svg>
