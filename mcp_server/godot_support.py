@@ -103,8 +103,8 @@ def classify_godot_version(version: str | None) -> GodotSupportInfo:
             status="prerelease",
             notice=(
                 f"Godot {version} is a {kind} prerelease. This build is verified "
-                f"against {VERIFIED_AGAINST}, the validated target — newer engines "
-                "may behave differently."
+                f"against {VERIFIED_AGAINST}; {validated} remains the validated "
+                "stable target — results may differ."
             ),
         )
 
