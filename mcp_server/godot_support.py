@@ -98,19 +98,15 @@ def classify_godot_version(version: str | None) -> GodotSupportInfo:
 
     if prerelease:
         kind = prerelease.group(1).lower()
-        if VERIFIED_AGAINST:
-            notice = (
+        return GodotSupportInfo(
+            detected=version,
+            status="prerelease",
+            notice=(
                 f"Godot {version} is a {kind} prerelease. This build is verified "
-                f"against {VERIFIED_AGAINST} on the advisory lane, but {validated} "
-                "remains the validated stable target — results may differ."
-            )
-        else:
-            notice = (
-                f"Godot {version} is a {kind} prerelease. This build is validated "
-                f"on {validated}; prerelease engines are not verified — results "
-                "may differ."
-            )
-        return GodotSupportInfo(detected=version, status="prerelease", notice=notice)
+                f"against {VERIFIED_AGAINST}, the validated target — newer engines "
+                "may behave differently."
+            ),
+        )
 
     if engine == VALIDATED:
         return GodotSupportInfo(detected=version, status="validated")

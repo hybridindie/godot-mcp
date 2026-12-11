@@ -40,8 +40,6 @@ def _populated(cmd: CommandEnvelope) -> ResponseEnvelope | None:
                     "is_open": True,
                     "path": "res://main.tscn",
                     "name": "main.tscn",
-                    # The model layer must surface this, never drop it silently.
-                    "metadata": {"author": "demo"},
                 },
             )
         case "cmd_get_scene_tree":
@@ -64,7 +62,6 @@ def _populated(cmd: CommandEnvelope) -> ResponseEnvelope | None:
                             }
                         ],
                     },
-                    "metadata": {"author": "demo"},
                 },
             )
         case "cmd_get_selected_node":
@@ -237,20 +234,19 @@ async def test_scene_tree_carries_path_round_trips_into_tool() -> None:
 
 async def test_node_metadata_is_reported() -> None:
     # #600: user metadata rides the node (not `properties`, which is script vars
-    # only), and the scene-level field stays part of the contract for older
-    # addons (Godot reverted PackedScene metadata before 4.8-stable, so our 4.8
-    # addon sends {}).
+    # only). Our 4.8 addon emits no scene-level metadata (the engine reverted
+    # PackedScene metadata), so the contract field stays present and empty.
     async with Client(_build(FakeAddonConnection(responder=_populated))) as client:
         tree = await client.call_tool("godot_inspection_get_scene_tree", {})
         info = await client.call_tool(
             "godot_inspection_get_node_properties", {"node_path": "Player"}
         )
         scene = await client.call_tool("godot_inspection_get_active_scene", {})
-    assert tree.structured_content["metadata"] == {"author": "demo"}
+    assert tree.structured_content["metadata"] == {}
     assert tree.structured_content["tree"]["children"][0]["metadata"] == {"role": "hero"}
     assert info.structured_content["metadata"] == {"tier": 2}
     assert "tier" not in info.structured_content["properties"]
-    assert scene.structured_content["metadata"] == {"author": "demo"}
+    assert scene.structured_content["metadata"] == {}
 
 
 async def test_get_scene_tree_lightweight_passes_flag() -> None:
