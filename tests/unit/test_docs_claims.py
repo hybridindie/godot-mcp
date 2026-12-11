@@ -218,15 +218,24 @@ def test_version_and_channel_claims_match_the_releases() -> None:
 def test_llms_index_mirrors_the_nav_groups() -> None:
     """``llms.txt`` sections must list the same pages, in the same order, as the
     nav/sidebar groups they mirror. ``loadBody`` silently drops a missing source,
-    so a page added to the nav but not here would vanish from the agent index.
+    so a page added to nav but not here would vanish from the agent index.
     """
     config = (SITE / ".vitepress" / "config.mts").read_text(encoding="utf-8")
     llms = (SITE / "llms-gen.mjs").read_text(encoding="utf-8")
 
+    def to_source(link: str) -> str:
+        # The sidebar links the architecture directory; llms.txt lists its index.
+        return "architecture/index.md" if link == "/architecture/" else link.strip("/") + ".md"
+
     def nav_links(const: str) -> list[str]:
         block = re.search(rf"const {const} = \[(.*?)\n\]", config, re.S)
         assert block, f"{const} array not found in config.mts"
-        return [link.strip("/") + ".md" for link in re.findall(r"link: '([^']+)'", block.group(1))]
+        return [to_source(link) for link in re.findall(r"link: '([^']+)'", block.group(1))]
+
+    def sidebar_links(group: str) -> list[str]:
+        block = re.search(rf"text: '{re.escape(group)}',\n\s*items: \[(.*?)\n\s*\]", config, re.S)
+        assert block, f"{group!r} sidebar group not found in config.mts"
+        return [to_source(link) for link in re.findall(r"link: '([^']+)'", block.group(1))]
 
     def section_sources(name: str) -> list[str]:
         block = re.search(rf"name: '{re.escape(name)}',\s*sources: \[(.*?)\]", llms, re.S)
@@ -235,3 +244,5 @@ def test_llms_index_mirrors_the_nav_groups() -> None:
 
     assert section_sources("Start here") == nav_links("startHereItems")
     assert section_sources("Set up") == nav_links("setUpItems")
+    assert section_sources("Reference") == sidebar_links("Reference")
+    assert section_sources("Under the hood") == sidebar_links("Under the hood")

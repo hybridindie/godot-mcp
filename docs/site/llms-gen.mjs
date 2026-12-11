@@ -45,9 +45,9 @@ const DETAILS =
   'whole site in one fetch.'
 
 // section -> ordered source paths (relative to docs/site/), mirroring the
-// sidebar groups and their order. `optional: true` only switches to the
-// "release history" note; the spec's "## Optional" section is the fixed footer
-// below (tool contracts + raw sources), not a SECTIONS entry.
+// sidebar groups and their order (pinned by test_docs_claims.py). `optional:
+// true` only switches to the "release history" note; the spec's "## Optional"
+// section is the fixed footer below (tool contracts + raw sources).
 const SECTIONS = [
   { name: 'Home', sources: ['index.md'] },
   {
@@ -95,11 +95,11 @@ const SECTIONS = [
       'reference-safety-classes.md',
       'reference-value-shapes.md',
       'reference-errors.md',
-      'reference-env-vars.md',
       'reference-prompts.md',
       'reference-skills.md',
       'reference-consumers.md',
       'reference-compare.md',
+      'reference-env-vars.md',
     ],
   },
   {
