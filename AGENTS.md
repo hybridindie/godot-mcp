@@ -17,10 +17,10 @@ It has **no dependency on any specific consumer.** Other projects depend on Godo
 
 Two long-lived branches coexist:
 
-- **`main`** — beta/preview line (Godot 4.8-only surface; prerelease versions,
-  beta tags cut here).
-- **`stable`** — stable line (Godot 4.4–4.7, no 4.8-only tools; stable tags cut
-  here).
+- **`main`** — beta/preview line (the 4.8 surface plus work landed after the
+  last stable; prerelease versions, beta tags cut here).
+- **`stable`** — stable line (Godot 4.4–4.8, including the 4.8-only tools;
+  stable tags cut here).
 
 Fixes land on `main` first, then cherry-pick to `stable` for a stable patch.
 Never merge `stable` into `main` (it would revert preview work); merge `main`
@@ -107,7 +107,7 @@ Godot Editor MCP deliberately ships **no** game vocabulary — no Tower/Enemy/Wa
 
 The scaffold (issue #1) is in place: `uv`-managed Python package, the addon under `godot/`, docs, and CI.
 
-- Godot **4.4+** (floor), **validated on 4.7-stable** (the `godot/` project declares `config/features=PackedStringArray("4.7")`); Python **3.11+**; **FastMCP 4.1.6** (PrefectHQ/fastmcp, stable) on **mcp 2.3.0** — MCP SDK v2, the 2026-07-28 sessionless protocol — managed with **uv**. Always verify Godot APIs against the current docs for the pinned version (via `context7` or `docs.godotengine.org`) rather than from memory — see [[addon]].
+- Godot **4.4+** (floor), **validated on 4.8-stable** (the `godot/` project declares `config/features=PackedStringArray("4.8")`); Python **3.11+**; **FastMCP 4.1.6** (PrefectHQ/fastmcp, stable) on **mcp 2.3.0** — MCP SDK v2, the 2026-07-28 sessionless protocol — managed with **uv**. Always verify Godot APIs against the current docs for the pinned version (via `context7` or `docs.godotengine.org`) rather than from memory — see [[addon]].
 - **Dev commands** (run from repo root, mirrored by `.github/workflows/ci.yml`):
   - `uv sync` — create the venv and install runtime + dev deps.
   - `uv run pytest -q` — full suite; single file `uv run pytest tests/unit/test_smoke.py`; single test `uv run pytest tests/unit/test_smoke.py::test_version_is_calver`.

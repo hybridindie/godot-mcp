@@ -94,24 +94,6 @@ static func node_metadata(node: Node) -> Dictionary:
 	return meta
 
 
-## Scene-level metadata on the edited scene's PackedScene (#600). Godot 4.8
-## serializes `metadata/` on the text-scene resource; on 4.4–4.7 the list is
-## empty, so this degrades to {} rather than failing.
-static func scene_metadata(root: Node) -> Dictionary:
-	if root == null or root.scene_file_path.is_empty():
-		return {}
-	var packed := ResourceLoader.load(root.scene_file_path) as PackedScene
-	if packed == null:
-		return {}
-	var meta: Dictionary = {}
-	for key in packed.get_meta_list():
-		var name := String(key)
-		if name.begins_with("_edit_"):
-			continue
-		meta[name] = Coerce.to_json(packed.get_meta(key))
-	return meta
-
-
 ## Exported / script-declared properties, JSON-coerced.
 static func node_properties(node: Node) -> Dictionary:
 	var props: Dictionary = {}

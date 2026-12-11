@@ -457,9 +457,9 @@ states return an empty model (`is_open=False` / `tree=None` / `selected=None`), 
 | Tool | Params | Returns | Bridge command |
 |------|--------|---------|----------------|
 | `godot_inspection_get_project_info` | — | `ProjectInfo { name, godot_version, main_scene?, autoloads, input_actions }` | `cmd_get_project_info` |
-| `godot_inspection_get_active_scene` | — | `ActiveScene { is_open, path?, name?, dirty, dirty_known, metadata }` | `cmd_get_active_scene` |
+| `godot_inspection_get_active_scene` | — | `ActiveScene { is_open, path?, name?, dirty, dirty_known }` | `cmd_get_active_scene` |
 | `godot_inspection_list_scenes` | — | `ScenesResult { scenes: [SceneEntry { path, is_main, is_open, is_active }], main_scene? }` | `cmd_list_scenes` |
-| `godot_inspection_get_scene_tree` | `max_depth: int = -1, lightweight: bool = False` | `SceneTree { tree: SceneNode?, metadata }` | `cmd_get_scene_tree` |
+| `godot_inspection_get_scene_tree` | `max_depth: int = -1, lightweight: bool = False` | `SceneTree { tree: SceneNode? }` | `cmd_get_scene_tree` |
 | `godot_inspection_get_selected_node` | — | `SelectedNode { selected: NodeInfo? }` | `cmd_get_selected_node` |
 | `godot_inspection_get_node_properties` | `node_path: str` | `NodeInfo { node_path, type, script?, properties, metadata, children }` | `cmd_get_node_properties` |
 | `godot_inspection_get_node_property` | `node_path: str, property: str` | `NodeProperty { node_path, property, value, exists }` | `cmd_get_node_property` |
@@ -479,6 +479,11 @@ by the path-taking tools (`godot_scene_edit_set_node_property`, `godot_scene_edi
 Instanced nodes (from another scene) carry `owner` — the source scene's `res://` path —
 and `editable_children: true` when Editable Children is on (#487); local nodes carry
 neither key. `lightweight=True` drops `script` *and* the instance metadata.
+Nodes carrying user metadata (`Node.set_meta`) expose it as `metadata` on the tree node
+when non-empty and always on `NodeInfo.metadata` — JSON-coerced, never in `properties`
+(#600). Scene-level `PackedScene` metadata was reverted upstream before 4.8-stable
+(godotengine/godot#126014), so the scene results keep the `metadata` field for
+contract compatibility but it is `{}` on 4.8.
 `lightweight=True` (#168) drops `script` → `{ name, type, path, children }` for a smaller
 discovery payload (pair with `max_depth`). `godot_inspection_get_node_properties` errors
 with `RESOURCE_NOT_FOUND` (bad path) or `PRECONDITION_FAILED` (no scene open).
@@ -1652,7 +1657,7 @@ history returns zero-values, not an error.
 refused with `EDITOR_BUSY` before reaching the editor when it is not ready, and
 `BRIDGE_DISCONNECTED` when stale; dry-runs and read-only tools are not gated.
 
-`godot_support` describes the engine that is **actually attached**, classified against the support surface: `floor` 4.4, `validated` 4.7, and `verified_against` naming the newest prerelease the advisory lane verifies (currently `4.8-beta3`). `status` is one of `disconnected` (no editor), `unknown` (unparseable version), `below_floor`, `supported` (4.4–4.6), `validated` (4.7.x), `prerelease` (alpha/beta/rc/dev), or `newer` (a stable newer than 4.7). `notice` is populated only when the agent should act differently — below-floor upgrade advice, a prerelease/validated-target warning, or a newer-than-validated warning. This is how the MCP reflects the real binary instead of assuming the validation target.
+`godot_support` describes the engine that is **actually attached**, classified against the support surface: `floor` 4.4, `validated` 4.8, and `verified_against` naming the newest engine build the lane verifies (`4.8-stable` until a newer prerelease is exercised). `status` is one of `disconnected` (no editor), `unknown` (unparseable version), `below_floor`, `supported` (4.4–4.7), `validated` (4.8.x), `prerelease` (alpha/beta/rc/dev), or `newer` (a stable newer than 4.8). `notice` is populated only when the agent should act differently — below-floor upgrade advice, a prerelease/validated-target warning, or a newer-than-validated warning. This is how the MCP reflects the real binary instead of assuming the validation target.
 
 Both `godot_health_check` and `godot_get_server_info` report the connected addon's version and, when it differs from the server's, a `version_notice` naming which side is behind — a direct compare that the command-set `addon_drift_warning` proxy can miss (a version bump with no command change). Update checking is **opt-in and offline by default**: with `GODOT_MCP_CHECK_UPDATES` unset, `godot_check_for_updates` returns `enabled: false` and makes no request; when set, it queries the GitHub release feed (falling back to PyPI), caches the result (TTL), and reports `{current, latest, update_available, url}`. A known update is also folded into `godot_get_server_info.update` and its `next_steps`, and pushed to the editor dock via `cmd_update_available` so the human sees it too.
 

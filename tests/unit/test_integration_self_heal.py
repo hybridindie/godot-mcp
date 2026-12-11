@@ -132,7 +132,8 @@ _SCRATCH_FILES = (
     "e2e_physics3d_scratch.tscn",
     "e2e_project_tools.gd",
     "session_a.tscn",
-    "__meta_roundtrip.tscn",
+    "__node_meta_roundtrip.tscn",
+    "__node_meta_roundtrip.tscn.uid",
     ".mcp/validators/e2e_validator.gd",
     "scenes/main.tscn/keep.gd",
 )

@@ -18,9 +18,10 @@ infra/
 ## CI runner images
 
 `runner.Dockerfile` and the `k8s-runner-*.yml` deployments are deliberately owned
-here. The `[self-hosted, godot]` runner needs Godot 4.7 baked in for this repo's
-e2e suite; moving the runner build into a consumer would couple this repo's CI to
-that consumer.
+here. The `[self-hosted, godot]` runner needs Godot 4.8 (validated) and 4.7
+(supported) baked in for this repo's e2e suites, plus the 4.4 floor binary;
+moving the runner build into a consumer would couple this repo's CI to that
+consumer.
 
 `.github/workflows/runner-image.yml` builds and pushes both
 `ghcr.io/hybridindie/godot-mcp-runner` (Godot 4.7/4.4/4.8 + the pinned uv) and

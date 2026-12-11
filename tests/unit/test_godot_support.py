@@ -14,8 +14,8 @@ from mcp_server.godot_support import (
 
 def test_constants_match_the_repo_claims() -> None:
     assert FLOOR == (4, 4)
-    assert VALIDATED == (4, 7)
-    assert VERIFIED_AGAINST == "4.8-beta3"
+    assert VALIDATED == (4, 8)
+    assert VERIFIED_AGAINST == "4.8-stable"
 
 
 def test_no_engine_is_disconnected_not_an_error() -> None:
@@ -28,15 +28,15 @@ def test_no_engine_is_disconnected_not_an_error() -> None:
 @pytest.mark.parametrize(
     ("version", "status"),
     [
-        ("4.7.2-stable (official)", "validated"),
-        ("4.7.stable.official.5b4e0cb0f", "validated"),
+        ("4.8.2-stable (official)", "validated"),
+        ("4.8.stable.official.6b1d992e8", "validated"),
+        ("4.7.2-stable (official)", "supported"),
         ("4.6.3-stable", "supported"),
         ("4.4.1-stable", "supported"),
-        ("4.8.beta3.official.c51ff06e8", "prerelease"),
-        ("4.8-beta3", "prerelease"),
-        ("4.8.rc1.official.abc", "prerelease"),
-        ("4.8.stable.official.abc", "newer"),
+        ("4.9.beta1.official.abc", "prerelease"),
+        ("4.9-rc1", "prerelease"),
         ("4.9.dev1", "prerelease"),
+        ("4.9.stable.official.abc", "newer"),
         ("4.3.stable", "below_floor"),
         ("3.6.3-stable", "below_floor"),
     ],
@@ -46,15 +46,21 @@ def test_status_matrix(version: str, status: str) -> None:
 
 
 def test_validated_engine_has_no_notice() -> None:
-    info = classify_godot_version("4.7.2-stable (official)")
+    info = classify_godot_version("4.8.2-stable (official)")
     assert info.notice is None
 
 
-def test_beta_notice_names_the_verified_binary() -> None:
-    info = classify_godot_version("4.8.beta3.official.c51ff06e8")
+def test_prerelease_notice_names_the_verified_build() -> None:
+    info = classify_godot_version("4.9.beta1.official.abc")
     assert "prerelease" in (info.notice or "")
     assert VERIFIED_AGAINST in (info.notice or "")
-    assert "4.7" in (info.notice or "")
+    assert "4.8" in (info.notice or "")
+
+
+def test_newer_stable_notice_is_actionable() -> None:
+    info = classify_godot_version("4.9.stable.official.abc")
+    assert info.status == "newer"
+    assert VERIFIED_AGAINST in (info.notice or "")
 
 
 def test_below_floor_notice_is_actionable() -> None:

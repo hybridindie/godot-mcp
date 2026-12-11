@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# Custom GitHub Actions runner image with the Godot 4.7 editor binary baked in
-# (and the pinned 4.4 floor binary for the `godot-floor` CI job, issue #701).
+# Custom GitHub Actions runner image with the Godot 4.7 (supported) and 4.8
+# (validated) editor binaries baked in, plus the pinned 4.4 floor binary for the
+# `godot-floor` CI job (issue #701).
 # Serves the `hybridindie-godot-mcp-godot` runner scale set (fedora-only) for
 # the e2e suites, and is the same image the apeiron pool mounts.
 #
@@ -83,26 +84,26 @@ RUN mkdir -p /opt/godot/4.4 \
 RUN /opt/godot/4.4/godot --version | grep -q "^4.4" \
     || (echo "::error::Godot floor binary did not report 4.4.x" && exit 1)
 
-# Godot 4.8 beta verification lane (#739). Betas are served from
-# downloads.godotengine.org (no GitHub release / SHA512-SUMS file), so the zip's
-# SHA512 is pinned here (verified against the official download for the pinned
-# beta commit cafc17a1). Update the version, asset, URL and hash together.
-ARG GODOT48_VERSION=4.8-beta3
-ARG GODOT48_ASSET=Godot_v4.8-beta3_linux.x86_64.zip
-ARG GODOT48_SHA512=c6dfb51e2d305934345042bedcf19ea8f421b774e601cd11b92cd39112d3f8855ab600a4602d458a5509076b647db1171d23440c365ee3d4fc78111958a77a28
+# Godot 4.8 validated lane (#739). The zip's SHA512 is pinned here (verified
+# against the official 4.8-stable download). Update the version, asset, URL and
+# hash together, and keep them in lockstep with .github/workflows/e2e.yml —
+# tests/contract/test_godot_48_lane_pin.py enforces it.
+ARG GODOT48_VERSION=4.8-stable
+ARG GODOT48_ASSET=Godot_v4.8-stable_linux.x86_64.zip
+ARG GODOT48_SHA512=3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
 
 RUN mkdir -p /opt/godot48 \
     && curl -fsSL -o /tmp/${GODOT48_ASSET} \
-        "https://downloads.godotengine.org/?version=4.8&flavor=beta3&slug=linux.x86_64.zip" \
+        "https://downloads.godotengine.org/?version=4.8&flavor=stable&slug=linux.x86_64.zip" \
     && echo "${GODOT48_SHA512}  /tmp/${GODOT48_ASSET}" | sha512sum -c - \
     && unzip -o /tmp/${GODOT48_ASSET} -d /opt/godot48 \
     && chmod +x /opt/godot48/Godot_v${GODOT48_VERSION}_linux.x86_64 \
     && ln -sf /opt/godot48/Godot_v${GODOT48_VERSION}_linux.x86_64 /opt/godot48/godot \
     && rm -f /tmp/${GODOT48_ASSET}
 
-# Sanity: the beta binary reports the pinned beta line.
-RUN /opt/godot48/godot --version | grep -Eq "^4[.-]8[.-]beta3([.-]|$)" \
-    || (echo "::error::Godot 4.8 beta binary did not report 4.8.beta3" && exit 1)
+# Sanity: the validated binary reports the pinned stable line.
+RUN /opt/godot48/godot --version | grep -Eq "^4[.-]8[.-]stable([.-]|$)" \
+    || (echo "::error::Godot 4.8 binary did not report 4.8.stable" && exit 1)
 
 ENV GODOT_BIN=/opt/godot/godot
 

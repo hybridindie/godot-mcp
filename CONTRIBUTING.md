@@ -5,7 +5,7 @@ Thanks for your interest in contributing! Godot Editor MCP (repo: `godot-mcp`) i
 ## Prerequisites
 
 - **Python 3.11+** managed with [uv](https://docs.astral.sh/uv/)
-- **Godot 4.4+** (validated on 4.7-stable)
+- **Godot 4.4+** (validated on 4.8-stable)
 - **FastMCP 4.1.6** on **mcp 2.3.0** (stable — MCP SDK v2, the 2026-07-28 sessionless protocol)
 
 ## Branches and release channels
@@ -14,9 +14,9 @@ Two long-lived branches carry the two support channels, side by side:
 
 - **`main`** — the **beta / preview** line. Carries the Godot 4.8-only surface
   (those tools return `UNSUPPORTED` on 4.4–4.7) and is versioned as a
-  prerelease (e.g. `2026.11.04b2`). Beta tags are cut here.
-- **`stable`** — the **stable** line. Godot 4.4–4.7, no 4.8-only tools, and the
-  branch stable tags are cut from (e.g. `2026.11.04`).
+  prerelease (e.g. `2026.12.12b1`). Beta tags are cut here.
+- **`stable`** — the **stable** line. Godot 4.4–4.8, including the 4.8 surface, and
+  the branch stable tags are cut from (e.g. `2026.12.11`).
 
 Rules:
 

@@ -5,13 +5,13 @@ description: "Use at the start of any task in a Godot project when the Godot Edi
 
 # godot: getting started
 
-Godot Editor MCP exposes the Godot editor (inspection, scene edits, scripts, runtime) over MCP. This skill documents the **2026.11.04b2** surface. Tools are named `godot_<toolset>_<action>`; when a live tool disagrees with this text, `godot_get_server_info()` and `godot_list_toolsets()` win.
+Godot Editor MCP exposes the Godot editor (inspection, scene edits, scripts, runtime) over MCP. This skill documents the **2026.12.12b1** surface. Tools are named `godot_<toolset>_<action>`; when a live tool disagrees with this text, `godot_get_server_info()` and `godot_list_toolsets()` win.
 
 ## 1. Confirm the bridge and the version
 
 - `godot_health_check()` returns `version`; `godot_get_server_info()` returns `contract_version` (currently 1), toolsets, active scene and `next_steps`.
-- If `version` isn't **2026.11.04b2**, this skill may be stale — trust the live inventory.
-- Disconnected: open **your Godot project** with the addon enabled (Godot 4.4+; the beta line is validated on 4.8-beta3, stable on 4.7), then check the status dock.
+- If `version` isn't **2026.12.12b1**, this skill may be stale — trust the live inventory.
+- Disconnected: open **your Godot project** with the addon enabled (Godot 4.4+; validated on 4.8), then check the status dock.
 - A server↔addon mismatch appears as `version_notice`; with `GODOT_MCP_CHECK_UPDATES`, `godot_check_for_updates()` reports a newer release.
 
 ## 2. Toolsets are gated — enable before you use

@@ -37,7 +37,7 @@ Running several clients against one editor, or driving Godot remotely? See
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
-| **Godot** | 4.4 | 4.7 stable (validated) · 4.8-beta2 (beta channel) |
+| **Godot** | 4.4 | 4.8 stable (validated) |
 | **Python** | 3.11 | 3.13 |
 | **Package manager** | [uv](https://docs.astral.sh/uv/) | uv |
 | **OS** | macOS / Linux / Windows | Any desktop |

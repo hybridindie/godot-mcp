@@ -34,7 +34,7 @@ SITE = REPO_ROOT / "docs" / "site"
 # The published stable surface (the latest non-prerelease release). This branch
 # is the beta line, so the live registry is larger; the docs are allowed to
 # state both. Update alongside a stable release.
-STABLE_TOOLS = 201
+STABLE_TOOLS = 208
 # Categories the stable release ships. Stated next to STABLE_TOOLS on the
 # version page; the beta line may add a toolset before stable does.
 STABLE_TOOLSETS = 29

@@ -4,14 +4,15 @@ The MCP already reports the engine it is *actually* attached to (the addon's
 ``Engine.get_version_info().string`` in the bridge handshake). This module turns
 that raw string into a support status, so an agent can tell three cases apart:
 
-* the **validated** stable target (currently 4.7),
-* an engine that is merely **supported** (4.4–4.6), and
+* the **validated** stable target (currently 4.8),
+* an engine that is merely **supported** (4.4–4.7), and
 * a **prerelease** or **newer** engine, which is reported honestly instead of
   being silently treated as validated.
 
-``VERIFIED_AGAINST`` names the newest Godot prerelease this build is verified
-against on the advisory lane. It is deliberately separate from ``VALIDATED``:
-a beta is a verification target, not a supported release.
+``VERIFIED_AGAINST`` names the newest engine build the verification lane
+exercised — the validated stable when no newer prerelease exists, the newer
+prerelease otherwise. It is deliberately separate from ``VALIDATED``: a
+prerelease is a verification target, not a supported release.
 """
 
 from __future__ import annotations
@@ -24,9 +25,10 @@ from pydantic import BaseModel
 #: Oldest editor the addon parses and runs on (``MIN_GODOT_*`` in godot_mcp.gd).
 FLOOR = (4, 4)
 #: The stable engine the project is validated against (``config/features``).
-VALIDATED = (4, 7)
-#: Newest Godot prerelease verified on the advisory e2e lane (#855).
-VERIFIED_AGAINST = "4.8-beta3"
+VALIDATED = (4, 8)
+#: Newest engine build verified on the e2e lane (#855): the validated stable
+#: until a newer prerelease is exercised.
+VERIFIED_AGAINST = "4.8-stable"
 
 Status = Literal[
     "disconnected",
@@ -47,9 +49,9 @@ class GodotSupportInfo(BaseModel):
 
     detected: str | None = None
     status: Status = "disconnected"
-    floor: str = "4.4"
-    validated: str = "4.7"
-    #: The Godot prerelease this build is verified against (advisory lane).
+    floor: str = f"{FLOOR[0]}.{FLOOR[1]}"
+    validated: str = f"{VALIDATED[0]}.{VALIDATED[1]}"
+    #: The newest engine build this release is verified against.
     verified_against: str = VERIFIED_AGAINST
     notice: str | None = None
 
@@ -101,8 +103,8 @@ def classify_godot_version(version: str | None) -> GodotSupportInfo:
             status="prerelease",
             notice=(
                 f"Godot {version} is a {kind} prerelease. This build is verified "
-                f"against {VERIFIED_AGAINST} on the advisory lane, but {validated} "
-                "remains the validated stable target — results may differ."
+                f"against {VERIFIED_AGAINST}; {validated} remains the validated "
+                "stable target — results may differ."
             ),
         )
 

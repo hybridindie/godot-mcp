@@ -50,7 +50,7 @@ input schemas.
 
 ```jsonc
 godot_health_check()
-// { "bridge_connected": true, "version": "2026.11.04b2", "bridge_url": "ws://127.0.0.1:9080", ... }
+// { "bridge_connected": true, "version": "2026.12.12b1", "bridge_url": "ws://127.0.0.1:9080", ... }
 
 godot_get_server_info()
 // { "version": "...", "contract_version": 1, "toolsets": [...], "active_scene": {...}, "next_steps": [...] }

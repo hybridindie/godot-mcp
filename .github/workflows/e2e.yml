@@ -34,10 +34,10 @@
 # fork-PR protection for the self-hosted runner (see SECURITY below).
 #
 # RUNNER REQUIREMENTS (scale set `hybridindie-godot-mcp-godot`, fedora-only):
-#   - Godot 4.7 *editor* binary (not the export-template/server build — the suites
-#     need `--editor`). The editor runs headless via `--headless` (dummy audio), but
-#     the *play-session* suites need a display: `xvfb-run` provides a virtual one
-#     (#672), without which those tests skip.
+#   - Godot 4.8 (validated) and 4.7 (supported) *editor* binaries (not the
+#     export-template/server builds — the suites need `--editor`). The editor runs
+#     headless via `--headless` (dummy audio), but the *play-session* suites need a
+#     display: `xvfb-run` provides a virtual one (#672), without which those tests skip.
 #   - `xvfb` installed (provides `xvfb-run`) — required for play-session e2e (#672).
 #   - Python 3.11+ and uv available (or installed by the steps below).
 #   - The binary path is `$GODOT_BIN` — set the `GODOT_BIN` repo/org Actions
@@ -45,16 +45,14 @@
 # The `godot-eval` GPU pool is dormant (no workflow targets it); if it is
 # revived it should become its own scale set rather than a label list.
 #
-# 4.8 BETA LANE (#739): a second, ADVISORY job runs the same suites against the
-# pinned Godot 4.8-beta3 binary (`/opt/godot48/godot`, baked by the runner image;
-# a SHA512-verified download is the fallback until that image rolls out). It
-# shares the trigger policy above (dispatch + the addon/server paths filter) and
-# is `continue-on-error`: a beta regression is visible but does not block — the
-# 4.7 lane remains the stable gate. The beta1 MeshLibrary regression
-# (godotengine/godot#124712) was fixed upstream before beta2 (#842), so the
-# suites now run with their strict expectations and no known-bad branches. Each
-# beta bump (#842, #855) moves both pins together — see
-# tests/contract/test_beta_lane_pin.py.
+# 4.8 LANE (#739): a second job runs the same suites against the pinned Godot
+# 4.8-stable binary (`/opt/godot48/godot`, baked by the runner image; a
+# SHA512-verified download is the fallback until that image rolls out). It
+# shares the trigger policy above (dispatch + the addon/server paths filter).
+# Since 4.8-stable (2026-12-10) this is the validated lane, so it gates: the
+# 4.7 lane stays as the supported-version check. The version and SHA512 pins in
+# the workflow and the image must move together — see
+# tests/contract/test_godot_48_lane_pin.py.
 #
 # SECURITY (public repo): a self-hosted runner must never execute untrusted fork
 # code. The job below is guarded so only same-repo branch PRs and manual dispatch
@@ -100,7 +98,7 @@ permissions:
 # restore, which hangs on the self-hosted cache service (#579).
 env:
   # The editor-dependent contract suites, expanded by both editor lanes below:
-  # one list, so the gating 4.7 lane and the advisory 4.8 lane cannot drift
+  # one list, so the 4.7 supported lane and the 4.8 validated lane cannot drift
   # (#938). Add a suite here once, not in two run steps.
   E2E_CONTRACTS: >-
     tests/contract/test_addon_guards.py
@@ -148,8 +146,9 @@ jobs:
         run: uv sync --frozen
 
       - name: Verify Godot version (pinned to 4.7)
-        # The suites are validated against the version the godot/ project declares
-        # (config/features=PackedStringArray("4.7")). Fail fast if the runner drifts.
+        # Supported-version lane: this job pins the 4.7 runner. The 4.4 floor
+        # runs in ci.yml's godot-floor job; 4.8 is the validated target (its own
+        # job below). Fail fast if this runner drifts.
         run: |
           ver="$("$GODOT_BIN" --version)"
           echo "Godot: $ver"
@@ -202,16 +201,14 @@ jobs:
             echo "::warning::stray godot processes survived the reaping"
           fi
 
-  godot-4-8-beta:
-    name: live editor (Godot 4.8 beta, advisory)
+  godot-4-8:
+    name: live editor (Godot 4.8, validated)
     runs-on: hybridindie-godot-mcp-godot
     # SECURITY: same fork-PR protection as the 4.7 lane (see the header).
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    # Beta verification is advisory (#739): a red check is visible, but only the
-    # 4.7 lane gates a stable release. Remove continue-on-error at 4.8-stable.
-    continue-on-error: true
+    # 4.8 is the validated target since 2026-12-10, so this lane gates.
     timeout-minutes: 20
     env:
       # Baked at /opt/godot48 by infra/runner.Dockerfile; override with a repo var.
@@ -232,28 +229,28 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
-      - name: Resolve Godot 4.8 beta (baked, else verified download)
-        # Pinned to beta3 commit c51ff06e8 (4.8.beta3.official). Betas have no
-        # GitHub release checksum file, so the SHA512 below is the pinned hash of
-        # the official downloads.godotengine.org zip. Update both together.
+      - name: Resolve Godot 4.8-stable (baked, else verified download)
+        # Pinned to the 4.8-stable release (SHA512 of the official
+        # downloads.godotengine.org zip). Update the pin here and in
+        # infra/runner.Dockerfile together (test_godot_48_lane_pin.py enforces it).
         run: |
           set -euo pipefail
-          version=4.8-beta3
-          pattern='^4[.-]8[.-]beta3([.-]|$)'
-          # A baked binary only short-circuits when it is the pinned beta; an
-          # older beta in the image falls through to the verified download.
+          version=4.8-stable
+          pattern='^4[.-]8[.-]stable([.-]|$)'
+          # A baked binary only short-circuits when it is the pinned release; an
+          # older binary in the image falls through to the verified download.
           if [ -x "$GODOT_BIN" ] && "$GODOT_BIN" --version | grep -Eq "$pattern"; then
             "$GODOT_BIN" --version
             exit 0
           fi
           asset="Godot_v${version}_linux.x86_64.zip"
-          sha512="c6dfb51e2d305934345042bedcf19ea8f421b774e601cd11b92cd39112d3f8855ab600a4602d458a5509076b647db1171d23440c365ee3d4fc78111958a77a28"
+          sha512="3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
           dir="$RUNNER_TEMP/godot48"
           mkdir -p "$dir"
           cd "$dir"
           if [ ! -x godot ] || ! ./godot --version | grep -Eq "$pattern"; then
-            curl -fsSL -o "$asset" \
-              "https://downloads.godotengine.org/?version=4.8&flavor=beta3&slug=linux.x86_64.zip"
+            curl -fsSL --connect-timeout 15 --max-time 300 -o "$asset" \
+              "https://downloads.godotengine.org/?version=4.8&flavor=stable&slug=linux.x86_64.zip"
             echo "${sha512}  ${asset}" | sha512sum -c -
             unzip -o -q "$asset"
             chmod +x "Godot_v${version}_linux.x86_64"
@@ -262,32 +259,30 @@ jobs:
           echo "GODOT_BIN=$dir/godot" >> "$GITHUB_ENV"
           "$dir/godot" --version
 
-      - name: Verify Godot 4.8 beta version
+      - name: Verify Godot 4.8 version
         run: |
           set -euo pipefail
           ver="$("$GODOT_BIN" --version)"
           echo "Godot: $ver"
           {
-            echo "### Godot 4.8 beta verification lane"
+            echo "### Godot 4.8 validated lane"
             echo ""
             echo "| | |"
             echo "|---|---|"
             echo "| Binary | \`$GODOT_BIN\` |"
             echo "| Version | \`$ver\` |"
-            echo "| Gate | advisory — the 4.7 lane remains the stable gate |"
-            echo "| Known upstream | none — beta1's MeshLibrary regression ([#124712](https://github.com/godotengine/godot/issues/124712)) is fixed in beta2 |"
+            echo "| Gate | required — 4.8 is the validated target |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if ! printf '%s' "$ver" | grep -Eq '^4[.-]8[.-]beta3([.-]|$)'; then
-            echo "::error::expected Godot 4.8-beta3 on the beta lane, got '$ver'"
+          if ! printf '%s' "$ver" | grep -Eq '^4[.-]8[.-]stable([.-]|$)'; then
+            echo "::error::expected Godot 4.8-stable on the validated lane, got '$ver'"
             exit 1
           fi
 
       - name: Warm asset import
         run: 'timeout 180 "$GODOT_BIN" --headless --import --path godot/ || true'
 
-      - name: Editor e2e + addon smoke suites (4.8 beta)
-        # Same suites as the stable lane, with no beta-version expected-failure
-        # branches: the beta1 MeshLibrary regression is fixed in beta2 (#842).
+      - name: Editor e2e + addon smoke suites (4.8)
+        # Same suites as the 4.7 supported lane, on the validated target.
         run: |
           if ! command -v xvfb-run >/dev/null 2>&1; then
             echo "::error::xvfb-run not found on the runner; the play-session e2e would silently skip. Install xvfb (issue #672)."
