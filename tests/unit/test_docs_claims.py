@@ -22,7 +22,7 @@ SITE = REPO_ROOT / "docs" / "site"
 # The latest non-prerelease release. The docs state it in the README badge and
 # the setup pages; this branch is the beta line, so it is not ``__version__``.
 # Bump alongside a stable release.
-STABLE_VERSION = "2026.11.04"
+STABLE_VERSION = "2026.12.11"
 
 
 def _docs_sources() -> list[Path]:

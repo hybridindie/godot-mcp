@@ -78,6 +78,6 @@ godot_analysis_validate_project(paths=["res://scripts", "res://scenes"], include
 - **http**: one service can carry several concurrent jobs' verification runs, but the editor
   bridge is single-connection — for CI prefer stdio per job.
 - Headless runs need a Godot binary: `GODOT_BIN` (or `godot` on PATH). The parse/compile checks
-  use the same binary; version 4.4+ (4.7 validated).
+  use the same binary; version 4.4+ (4.8 validated).
 - A headless run is a detached subprocess — it never blocks the bridge, so a long-running scene
   times out on its own timer, not the bridge's.
