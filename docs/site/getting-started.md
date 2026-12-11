@@ -3,7 +3,7 @@ type: index
 title: "Get started"
 description: "Install Godot Editor MCP, connect your editor and AI assistant, and drive your first session."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-09
 ---
 
 # Get started
@@ -27,7 +27,7 @@ You're comfortable with installs and MCP. Five steps:
 1. **[Install the MCP server](getting-started-install.md)** — PyPI, Docker, or from source.
 2. **[Install the Godot addon](getting-started-addon.md)** — from the [Godot Asset Store](https://store.godotengine.org/asset/john-d-studios/godot-editor-mcp-addon/) (**Godot Editor MCP - Addon**), or copy it in; then enable it.
 3. **[Configure your client](getting-started-clients.md)** — OpenCode, Claude, or any MCP host.
-4. **[Install the skills](reference-skills.md)** — this is what makes your assistant enable toolsets on its own, read the honesty fields, and avoid the common Godot pitfalls. Do it before your first session.
+4. **[Install the skills](reference-skills.md#install)** — this is what makes your assistant enable toolsets on its own, read the honesty fields, and avoid the common Godot pitfalls. Do it before your first session.
 5. **[Run your first session](getting-started-first-session.md)** — the orient → enable → preview → act → verify rhythm.
 
 Running several clients against one editor, or driving Godot remotely? See
@@ -37,10 +37,12 @@ Running several clients against one editor, or driving Godot remotely? See
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
-| **Godot** | 4.4 | 4.7 (validated target) |
+| **Godot** | 4.4 | 4.8 stable (validated) |
 | **Python** | 3.11 | 3.13 |
 | **Package manager** | [uv](https://docs.astral.sh/uv/) | uv |
 | **OS** | macOS / Linux / Windows | Any desktop |
+
+Which channel, and the matching addon? **[Which version?](which-version.md)**
 
 ::: info Godot 4.4 is the floor
 The addon checks the editor version on enable and warns if it's older. A few toolsets

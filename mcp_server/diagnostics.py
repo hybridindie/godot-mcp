@@ -9,13 +9,17 @@ complete mental model.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastmcp import FastMCP
 from pydantic import BaseModel
 
 from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
+from mcp_server.approval_mode import ApprovalPolicy
 from mcp_server.bridge import Bridge
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
+from mcp_server.godot_support import classify_godot_version
 from mcp_server.safety import READ_ONLY
 from mcp_server.toolsets import ToolsetManager
 from mcp_server.updates import UpdateChecker, UpdateStatus
@@ -70,6 +74,23 @@ class BackendDiagnostics(BaseModel):
     csharp_build: bool = False  # Phase 2: the build primitive is not shipped yet
 
 
+class ApprovalDiagnostics(BaseModel):
+    """The effective operator approval policy (ADR 0002, #976).
+
+    This is the *effective* policy, not the raw config: `default` with a
+    webhook reports `asks_mutating: true`, because that is what the agent will
+    actually meet.
+    """
+
+    mode: str
+    # True only when a destructive call would be refused without `confirm=True`.
+    confirm_required: bool
+    # True when a destructive call needs a consent token.
+    token_required: bool
+    asks_mutating: bool
+    asks_destructive: bool
+
+
 class ServerDiagnostics(BaseModel):
     """Complete server capability and health snapshot.
 
@@ -86,10 +107,22 @@ class ServerDiagnostics(BaseModel):
     contract_version: int
     min_compatible_contract: int
     transport: str
-    toolsets: list[ToolsetSummary]
+    # Snapshot internals are permissive objects: typing them out cost ~1.7 KB of
+    # the default tools/list for fields an agent reads at runtime, not branches
+    # on at compile time (#955). The values are unchanged in structuredContent.
+    toolsets: list[dict[str, Any]]
     prompts: list[str]
     resources: list[str]
     bridge: BridgeDiagnostics
+    # How the *connected* engine relates to the support surface (floor 4.4,
+    # validated 4.7, verified beta). "disconnected" when no editor is attached —
+    # the bridge fields carry that too, but this makes support explicit.
+    godot_support: dict[str, Any]
+    # Operator approval policy (ADR 0002): the friction to expect before a
+    # mutating/destructive call, so the agent does not have to infer it from env.
+    # Permissive like the snapshot internals above: a nested model here costs
+    # listing bytes for fields the agent reads at runtime (#881/#955).
+    approval: dict[str, Any]
     active_scene: str | None = None
     # Server↔addon drift (issue #530): a hint naming the bridge commands the
     # connected addon does not register (None when in sync or handshake absent).
@@ -99,7 +132,7 @@ class ServerDiagnostics(BaseModel):
     version_notice: str | None = None
     # Update check (#629): the last result when GODOT_MCP_CHECK_UPDATES is enabled and
     # a check has run, else None. Populated from ``godot_check_for_updates``'s cache.
-    update: UpdateStatus | None = None
+    update: dict[str, Any] | None = None
     common_errors: list[dict[str, str]]
     next_steps: list[str]
 
@@ -205,9 +238,7 @@ async def _fetch_active_scene(bridge: Bridge) -> str | None:
     return None
 
 
-def _addon_drift_warning(
-    addon_commands: list[str] | None, bridge_commands: set[str]
-) -> str | None:
+def _addon_drift_warning(addon_commands: list[str] | None, bridge_commands: set[str]) -> str | None:
     """A hint when the connected addon lacks bridge commands the server routes to.
 
     Issue #530: without the handshake, a server↔addon version mismatch surfaced
@@ -235,7 +266,7 @@ COMMON_ERRORS: list[dict[str, str]] = [
     {
         "symptom": "Tool '<name>' is not enabled",
         "cause": "The toolset containing that tool is not enabled.",
-        "fix": "Call godot_list_toolsets, then godot_enable_toolset(\"scene_edit\") (or the "
+        "fix": 'Call godot_list_toolsets, then godot_enable_toolset("scene_edit") (or the '
         "relevant category) before using the tool.",
     },
     {
@@ -348,8 +379,10 @@ def register_diagnostics(
     config: ServerConfig,
     manager: ToolsetManager,
     checker: UpdateChecker | None = None,
+    policy: ApprovalPolicy | None = None,
 ) -> None:
     """Register the get_server_info diagnostics tool."""
+    effective_policy = policy or ApprovalPolicy.from_config(config)
 
     @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
     async def get_server_info() -> ServerDiagnostics:
@@ -362,24 +395,33 @@ def register_diagnostics(
         """
         bridge_diag = await _fetch_bridge_diagnostics(bridge)
         active_scene = await _fetch_active_scene(bridge)
-        drift = _addon_drift_warning(
-            bridge_diag.addon_commands, _bridge_command_set()
-        )
+        drift = _addon_drift_warning(bridge_diag.addon_commands, _bridge_command_set())
         update = checker.cached() if checker is not None else None
+        toolsets = [
+            summary.model_dump() for summary in await _build_toolset_summaries(mcp, manager)
+        ]
         return ServerDiagnostics(
             server="godot-mcp",
             version=__version__,
             contract_version=CONTRACT_VERSION,
             min_compatible_contract=MIN_COMPATIBLE_CONTRACT,
             transport=config.transport,
-            toolsets=await _build_toolset_summaries(mcp, manager),
+            toolsets=toolsets,
             prompts=await _list_prompts(mcp),
             resources=await _list_resources(mcp),
             bridge=bridge_diag,
+            godot_support=classify_godot_version(bridge_diag.godot_version).model_dump(),
+            approval=ApprovalDiagnostics(
+                mode=effective_policy.mode.value,
+                confirm_required=effective_policy.confirm_required,
+                token_required=effective_policy.requires_token,
+                asks_mutating=effective_policy.asks_mutating,
+                asks_destructive=effective_policy.asks_destructive,
+            ).model_dump(),
             active_scene=active_scene,
             addon_drift_warning=drift,
             version_notice=version_notice(__version__, bridge_diag.addon_version),
-            update=update,
+            update=update.model_dump() if update is not None else None,
             common_errors=COMMON_ERRORS,
             next_steps=_next_steps(bridge_diag.connected, active_scene, update),
         )

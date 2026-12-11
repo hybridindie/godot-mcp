@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import wraps
@@ -106,46 +106,6 @@ def annotations_for_safety_class(safety_class: str) -> ToolAnnotations | None:
     return ToolAnnotations(read_only_hint=False, destructive_hint=False)
 
 
-async def _iter_registered_tools(mcp: FastMCP) -> AsyncIterator[Any]:
-    """Yield every registered tool object, including toolset-gated (disabled) ones.
-
-    FastMCP's server-level ``list_tools()`` filters out disabled tools, but
-    annotations must be applied to *all* tools so they are already correct the
-    moment a gated toolset is enabled. FastMCP 4.0 exposes the local provider
-    as the public ``mcp.local_provider`` attribute, and its ``list_tools()``
-    returns the unfiltered set (filtering happens at the server level, not the
-    provider level — see ``LocalProvider.list_tools``).
-    """
-    for tool in await mcp.local_provider.list_tools():
-        yield tool
-
-
-async def _apply_safety_annotations_async(mcp: FastMCP) -> None:
-    """Async implementation; ``apply_safety_annotations`` runs this on a loop."""
-    async for tool in _iter_registered_tools(mcp):
-        if tool.annotations is not None:
-            continue
-        safety_class = (tool.meta or {}).get("safety_class")
-        if not safety_class:
-            continue
-        annotations = annotations_for_safety_class(safety_class)
-        if annotations is not None:
-            tool.annotations = annotations
-
-
-async def apply_safety_annotations(mcp: FastMCP) -> None:
-    """Set standard MCP ``annotations`` on every tool from its ``safety_class``.
-
-    Call once after all tools are registered. An annotation set explicitly at
-    registration is preserved (treated as an intentional override).
-
-    Enumerates tools via the public async ``mcp.local_provider.list_tools()``
-    (FastMCP 4.0). Must be called from an async context (e.g. inside the server
-    lifespan or an async test).
-    """
-    await _apply_safety_annotations_async(mcp)
-
-
 class PreconditionError(Exception):
     """A precondition for a tool was not met. Carries the structured fields the
     agent needs to recover (see the precondition envelope in docs/architecture.md).
@@ -182,7 +142,7 @@ def require_bridge_connected(bridge: Bridge) -> None:
     """Fail fast if the Godot editor bridge is not connected."""
     if not bridge.connected:
         raise PreconditionError(
-            "Godot is not connected. Open the editor with the godot_mcp addon enabled.",
+            bridge.disconnected_hint(),
             required="bridge_connected",
             error=ErrorCode.BRIDGE_DISCONNECTED,
         )
@@ -339,8 +299,9 @@ class ApprovalGate:
         """Block ``action`` unless the webhook approves it. No-op without a webhook.
 
         The guard pattern (``require_approval=True`` + no webhook) is handled by
-        :class:`~mcp_server.approval_middleware.ApprovalMiddleware`, which returns
-        an ``InputRequiredResult`` before reaching this method.
+        :class:`~mcp_server.approval_middleware.GuardApprover` via the approval
+        stage, which returns an ``InputRequiredResult`` before reaching this
+        method.
         """
         if not self.webhook_url:
             return  # opt-in: no webhook configured → auto-approve
@@ -433,6 +394,4 @@ def register_safety_tools(mcp: FastMCP) -> None:
         (read_only / mutating / destructive / runtime). Call this to learn which
         tools are safe to call freely and which need ``dry_run``/``confirm``.
         """
-        return SafetyClassListing(
-            tools_by_safety_class=await grouped_by_safety_class(mcp)
-        )
+        return SafetyClassListing(tools_by_safety_class=await grouped_by_safety_class(mcp))

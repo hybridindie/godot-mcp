@@ -3,7 +3,7 @@ type: index
 title: "Bridge & transport"
 description: "The WebSocket contract — connection direction, backoff, timeouts, and configuration."
 created: 2026-09-19
-updated: 2026-10-19
+updated: 2026-12-08
 ---
 
 # Bridge & transport
@@ -53,14 +53,20 @@ Why the editor dials:
   has no handshake. Set `GODOT_MCP_BRIDGE_TOKEN` on both sides for
   shared/remote-editor setups: the addon authenticates as its first message, a
   mismatch is refused at the handshake, tokens are never logged. Separately, a
-  non-loopback HTTP bind requires `GODOT_MCP_AUTH_TOKEN` (#226) — a fail-fast
-  guard refuses to start otherwise.
+  non-loopback HTTP bind requires `GODOT_MCP_AUTH_TOKEN` **and** TLS — native
+  cert/key or the explicit proxy opt-out (#226/#882) — a fail-fast guard refuses
+  to start otherwise.
 - **`cmd_ping` → `{pong: true}`** is the health check, both directions.
 - **Server→addon pushes:** besides commands the addon answers, the server sends
   a few fire-and-forget control messages the addon consumes without a waiter —
   `cmd_server_hello` (server version, #521) and `cmd_toolsets_update` (the
   enabled toolset set, #592, so the dock's *Toolsets* row mirrors the server).
   A replaced peer also receives a `PEER_REPLACED` notice before its link closes (#593).
+- **Addon→server controls:** the addon also sends fire-and-forget control
+  messages the server consumes without a reply — `cmd_editor_status` (heartbeat,
+  #762), `cmd_peer_hello` (identity, #537), `cmd_project_tools_changed` (#802),
+  `cmd_set_approval_mode` (#978), and `cmd_resource_changed` (#880, a coalesced
+  scene/selection/history notice that becomes a `ResourceUpdated` event).
 
 ## Threat model
 
@@ -78,7 +84,7 @@ default (#636):
   localhost-only; for shared/remote setups the opt-in token (#538) is the gate,
   and a bad/missing token is refused **before** it can displace the authenticated
   editor (#635). A non-loopback HTTP bind still requires `GODOT_MCP_AUTH_TOKEN`
-  (#226).
+  **and** TLS (#226/#882).
 
 ## Timeouts, everywhere
 
@@ -94,7 +100,32 @@ not hang the agent. Concretely:
 | Reconnect backoff | addon `mcp_bridge.gd` | ~500 ms start, capped |
 
 A send with **no connected peer** resolves to `BRIDGE_DISCONNECTED`
-immediately — it does not wait for an editor that isn't coming.
+immediately — it does not wait for an editor that isn't coming. When the
+listener never bound, that hint names the bind cause and the fix (#883) instead
+of telling you to open an editor that cannot connect.
+
+## Multiple sessions
+
+One server process owns one bridge listener and one editor peer. Two supported
+shapes:
+
+- **Several MCP clients, one editor:** run one server over HTTP
+  (`GODOT_MCP_TRANSPORT=http`) and point every client at it. Toolset and
+  approval-mode state are server-global (the protocol is sessionless), and the
+  clients share the one editor.
+- **Two editors:** run one server per editor, each with its own port. Set the
+  same `GODOT_MCP_BRIDGE_URL` on that server and in that editor's environment:
+
+```bash
+# Session B: server + editor on 9081
+GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9081 uv run godot-editor-mcp
+GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9081 godot --editor --path ./game-b
+```
+
+A second server that cannot bind the default port still starts (so the client
+gets a server); `godot_health_check` reports `bridge_bind_error`, and every
+bridge-backed call returns `BRIDGE_DISCONNECTED` carrying the bind cause and
+this port fix.
 
 ## Concurrency model
 
@@ -115,7 +146,8 @@ immediately — it does not wait for an editor that isn't coming.
 | `GODOT_MCP_BRIDGE_URL` | `ws://127.0.0.1:9080` | bridge listen/connect URL (both sides) |
 | `GODOT_MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
 | `GODOT_MCP_HTTP_HOST` / `_PORT` | `127.0.0.1:9090` | HTTP bind |
-| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token — **required** for non-loopback HTTP binds (#226) |
+| `GODOT_MCP_AUTH_TOKEN` | unset | Bearer token — **required** for non-loopback HTTP binds (#226), together with TLS |
+| `GODOT_MCP_HTTP_TLS_CERT` / `_KEY` | unset | native TLS cert/key for a non-loopback HTTP bind (#882); or `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy |
 | `GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION` | `auto` | HTTP Host/Origin (DNS-rebinding) guard (#636) — `auto` protects loopback, `false` opts out |
 | `GODOT_MCP_BRIDGE_TOKEN` | unset | opt-in shared secret for the bridge handshake (#538) — set on both sides; the addon authenticates as its first message; a mismatch is refused at the handshake; never logged |
 | `GODOT_MCP_PROJECT_DIR` | unset | explicit project dir (else the connected editor's) |

@@ -59,9 +59,9 @@ def test_addon_ships_a_copy_of_the_project_license() -> None:
     addon_license = ADDON_DIR / "LICENSE"
     root_license = REPO_ROOT / "LICENSE"
     assert addon_license.is_file(), "addon must ship LICENSE in its own folder"
-    assert addon_license.read_text(encoding="utf-8") == root_license.read_text(
-        encoding="utf-8"
-    ), "addon LICENSE drifted from the repository LICENSE"
+    assert addon_license.read_text(encoding="utf-8") == root_license.read_text(encoding="utf-8"), (
+        "addon LICENSE drifted from the repository LICENSE"
+    )
     text = addon_license.read_text(encoding="utf-8")
     assert "MIT License" in text
     assert "Copyright (c)" in text
@@ -713,9 +713,12 @@ def test_plugin_declares_minimum_godot_version() -> None:
     assert "MIN_GODOT_MAJOR := 4" in entry and "MIN_GODOT_MINOR := 4" in entry
     assert "_warn_if_unsupported_version" in entry
     assert "Engine.get_version_info()" in entry
-    # The example project itself targets 4.7 (validated on 4.7-stable, #200); the
+    # The example project itself targets 4.8 (validated on 4.8-stable, #200); the
     # addon's support floor above stays 4.4+. The feature string flags older editor opens.
-    assert '"4.7"' in PROJECT_GODOT.read_text()
+    project = PROJECT_GODOT.read_text()
+    assert re.search(r'config/features=PackedStringArray\("4\.8"\)', project), (
+        "godot/project.godot must declare config/features 4.8"
+    )
 
 
 def test_mutations_use_undo_redo() -> None:
@@ -734,3 +737,36 @@ def test_router_registers_node_persistence_probe() -> None:
     # just the owner chain — editable instances DO persist their overrides.
     debugger_or_router = "".join(f.read_text() for f in ADDON_DIR.rglob("*.gd"))
     assert "is_editable_instance" in debugger_or_router
+
+
+def test_resource_event_wiring_is_present() -> None:
+    """#880: scene/selection/history changes feed one coalesced resource control."""
+    from mcp_server.resources.context import (
+        SCENE_CURRENT_URI,
+        SCENE_TREE_URI,
+        SELECTED_NODE_URI,
+    )
+
+    source = (ADDON_DIR / "godot_mcp.gd").read_text()
+    for name, uri in (
+        ("RESOURCE_SCENE_CURRENT", SCENE_CURRENT_URI),
+        ("RESOURCE_SCENE_TREE", SCENE_TREE_URI),
+        ("RESOURCE_SELECTED_NODE", SELECTED_NODE_URI),
+    ):
+        # The addon constants must announce exactly the server's registered URIs.
+        assert f'const {name} := "{uri}"' in source, f"{name} drifted from {uri}"
+    for marker in (
+        "func _queue_resource_changed",
+        "func _flush_resource_changes",
+        "_resource_timer.timeout.connect(_flush_resource_changes)",
+        "cmd_resource_changed",
+        "_resource_timer.is_stopped()",
+        "_last_history_snapshot = {}",
+        'if _bridge.send_control("cmd_resource_changed"',
+    ):
+        assert marker in source, f"missing #880 resource wiring: {marker}"
+
+    router = (ADDON_DIR / "command_router.gd").read_text()
+    assert '"current": ur.get_current_action()' in router
+    assert '"count": ur.get_history_count()' in router
+    assert '{"has_undo": false, "action": "", "current": -1, "count": 0}' in router

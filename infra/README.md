@@ -8,24 +8,31 @@ Containerized delivery and Kubernetes deployment for godot-mcp.
 infra/
 ├── Dockerfile              # MCP server image (HTTP transport)
 ├── docker-compose.yml      # Local container run
-├── runner.Dockerfile       # CI runner image (Godot + Python)
+├── runner.Dockerfile       # CI runner image (Godot + uv)
+├── runner-linux.Dockerfile # CI runner image (stock actions-runner + uv)
 ├── k8s-runner-godot.yml    # K8s deployment for Godot runner
-├── k8s-runner-linux.yml    # K8s deployment for Linux runner
+├── k8s-runner-linux.md     # Notes: the Linux pool lives in brix (shared uv cache)
 └── README.md               # This file
 ```
 
 ## CI runner images
 
 `runner.Dockerfile` and the `k8s-runner-*.yml` deployments are deliberately owned
-here. The `[self-hosted, godot]` runner needs Godot 4.7 baked in for this repo's
-e2e suite; moving the runner build into a consumer would couple this repo's CI to
-that consumer.
+here. The `[self-hosted, godot]` runner needs Godot 4.8 (validated) and 4.7
+(supported) baked in for this repo's e2e suites, plus the 4.4 floor binary;
+moving the runner build into a consumer would couple this repo's CI to that
+consumer.
 
-`.github/workflows/runner-image.yml` builds and pushes
-`ghcr.io/hybridindie/godot-mcp-runner`. Manual dispatch is the intended rebuild
-path; Dockerfile/workflow changes also trigger a build. The GHCR package must
-grant `hybridindie/godot-mcp` write access for the workflow's `GITHUB_TOKEN` to
-push (issue #706).
+`.github/workflows/runner-image.yml` builds and pushes both
+`ghcr.io/hybridindie/godot-mcp-runner` (Godot 4.7/4.4/4.8 + the pinned uv) and
+`ghcr.io/hybridindie/godot-mcp-runner-linux` (stock actions-runner + the pinned
+uv). Manual dispatch is the intended rebuild path; Dockerfile/workflow changes
+also trigger a build. Both bake the uv version `.github/actions/setup-uv` pins,
+so CI jobs do not download the binary on every ephemeral run; the action also
+points `UV_CACHE_DIR` at the runner's persistent mount (`/opt/uv-cache` on the
+Godot pool, `/runner/_work/_cache` on the Linux pool) instead of the ephemeral
+`/tmp`. The GHCR packages must grant `hybridindie/godot-mcp` write access for the
+workflow's `GITHUB_TOKEN` to push (issue #706).
 
 ## Godot Asset Store
 
@@ -62,11 +69,18 @@ Run it:
 
 ```bash
 docker run -d \
-  -p 9090:9090 \
-  -p 9080:9080 \
+  -p 127.0.0.1:9090:9090 \
+  -p 127.0.0.1:9080:9080 \
   -e GODOT_MCP_AUTH_TOKEN=your-token \
+  -e GODOT_MCP_HTTP_ALLOW_INSECURE=true \
   ghcr.io/hybridindie/godot-mcp:latest
 ```
+
+The container binds `0.0.0.0` internally, so the server requires a token **and**
+transport encryption (#226/#882). The example publishes the ports to `127.0.0.1`
+only and sets the explicit insecure opt-out for that loopback-published
+container. For remote access, mount a certificate/key and set
+`GODOT_MCP_HTTP_TLS_CERT/KEY` instead of the opt-out.
 
 The server listens on:
 - `http://localhost:9090` — MCP HTTP transport
@@ -97,8 +111,10 @@ connects *in*, so the container publishes the bridge port and binds all interfac
 - On the host, point the editor's addon at the published port:
   `GODOT_MCP_BRIDGE_URL=ws://127.0.0.1:9080`.
 - Binding `0.0.0.0` relaxes the localhost-only default — only do this on a trusted host.
-  The server refuses a non-loopback bind without `GODOT_MCP_AUTH_TOKEN`; clients pass
-  the token as `auth=<token>` (see [#226](https://github.com/hybridindie/godot-mcp/issues/226)).
+  The server refuses a non-loopback bind without a token **and** TLS (native
+  cert/key, or the explicit proxy opt-out); clients pass the token as
+  `auth=<token>` (see [#226](https://github.com/hybridindie/godot-mcp/issues/226) /
+  [#882](https://github.com/hybridindie/godot-mcp/issues/882)).
 
 ## Mounting a project
 

@@ -1,4 +1,4 @@
-"""Regression: approval middleware must use ErrorCode.APPROVAL_DENIED, not a
+"""Regression: the approval guard must use ErrorCode.APPROVAL_DENIED, not a
 string literal (issue #368).
 
 `PreconditionError.__init__` accepts ``ErrorCode | str``, so both type-check,
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import inspect
 
-from mcp_server.approval_middleware import ApprovalMiddleware
+from mcp_server.approval_middleware import GuardApprover
 from mcp_server.models.envelope import ErrorCode
 
 
@@ -19,21 +19,21 @@ def test_guard_round_uses_errorcode_enum() -> None:
     """The ``PreconditionError`` raised on guard denial must use
     ``ErrorCode.APPROVAL_DENIED``, not the string literal ``"APPROVAL_DENIED"``.
 
-    Inspects the source of ``ApprovalMiddleware._guard_round`` (the only place
-    the middleware raises a denial) and asserts the ``error=`` kwarg is the
-    enum, not a bare string.
+    Inspects the source of ``GuardApprover.approve`` (the only place the guard
+    raises a denial) and asserts the ``error=`` kwarg is the enum, not a bare
+    string.
     """
-    src = inspect.getsource(ApprovalMiddleware._guard_round)
+    src = inspect.getsource(GuardApprover.approve)
     # The enum member must appear in the source.
     assert "ErrorCode.APPROVAL_DENIED" in src, (
-        "ApprovalMiddleware._guard_round must use ErrorCode.APPROVAL_DENIED, "
+        "GuardApprover.approve must use ErrorCode.APPROVAL_DENIED, "
         "not the string literal 'APPROVAL_DENIED' (issue #368)."
     )
     # And the bare string literal must NOT appear as the error= value.
     # Match `error="APPROVAL_DENIED"` (with quotes) to catch the bug; the enum
     # form `ErrorCode.APPROVAL_DENIED` does not contain a quoted string.
     assert 'error="APPROVAL_DENIED"' not in src, (
-        "ApprovalMiddleware._guard_round passes error=\"APPROVAL_DENIED\" "
+        'GuardApprover.approve passes error="APPROVAL_DENIED" '
         "(string literal) instead of ErrorCode.APPROVAL_DENIED (issue #368)."
     )
 

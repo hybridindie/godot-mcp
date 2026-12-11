@@ -7,8 +7,9 @@ each other). Three properties keep concurrent runs from interfering:
 1. No e2e file hard-codes the bridge port — every listener/editor pair gets an
    ephemeral port from :func:`tests.integration._godot.e2e_bridge_url`, so a
    stale/orphaned editor from another job can never answer the wrong test.
-2. The e2e workflow serializes live-editor runs with a repo-wide ``concurrency``
-   mutex so two live-editor jobs never share the runner at the same time.
+2. The e2e workflow keeps at most one in-flight run per ref, and the
+   self-hosted runner label is a max-1 scale set, so live-editor jobs queue one
+   at a time across PRs instead of contending (issues #444, #899).
 3. The bridge-connect wait retries the *whole* editor-boot path with bounded
    backoff instead of one fixed-deadline poll loop that a cold, contended
    editor can miss.
@@ -41,9 +42,7 @@ def _e2e_files() -> list[Path]:
 
 def test_no_e2e_file_hardcodes_a_bridge_port() -> None:
     offenders = [
-        path.name
-        for path in _e2e_files()
-        if _LEGACY_PORT.search(path.read_text(encoding="utf-8"))
+        path.name for path in _e2e_files() if _LEGACY_PORT.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == [], (
         "e2e files must derive their bridge URL from tests.integration._godot."
@@ -57,11 +56,41 @@ def test_e2e_workflow_serializes_live_editor_runs() -> None:
         (_REPO_ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
     )
     concurrency = workflow["concurrency"]
-    # A repo-wide group (not per-ref): two different PRs' live-editor jobs are
-    # exactly the overlap #444 documents, so the group must span the repo.
-    assert concurrency["group"] == "e2e", concurrency
-    # Superseded pushes within one PR should still cancel in place.
+    # Per-ref (#899): a new push supersedes this PR's own older run, while the
+    # max-1 self-hosted label queues live-editor jobs across PRs. A repo-wide
+    # group here would cancel another PR's run, the #899 defect.
+    assert "github.ref" in concurrency["group"], concurrency
     assert concurrency["cancel-in-progress"] is True
+
+
+def test_editor_contract_list_has_one_source() -> None:
+    """The editor-dependent contract list lives once in ``env.E2E_CONTRACTS`` and
+    is expanded by both editor lanes — two hand-maintained copies are how the
+    advisory 4.8 lane silently loses coverage (#938)."""
+    workflow = yaml.safe_load(
+        (_REPO_ROOT / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
+    )
+    contracts = workflow["env"]["E2E_CONTRACTS"]
+    assert "tests/contract/test_input_map_undo.py" in contracts
+    runs = [
+        str(step.get("run", ""))
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+    ]
+    editor_runs = [run for run in runs if "uv run pytest -q -p no:cacheprovider" in run]
+    assert len(editor_runs) == 2, "expected the two editor lanes"
+    # A job-level `env:` shadows the workflow-level value, so either lane could
+    # silently run a narrowed contract list while the top-level check stays green.
+    for job in workflow["jobs"].values():
+        assert "E2E_CONTRACTS" not in (job.get("env") or {}), (
+            "E2E_CONTRACTS must stay workflow-level; a job-level override "
+            "silently narrows the affected lane's contract coverage"
+        )
+    for run in editor_runs:
+        assert "$E2E_CONTRACTS" in run
+        assert "tests/contract/test_input_map_undo.py" not in run, (
+            "the contract list must not be duplicated in the step"
+        )
 
 
 def test_e2e_bridge_url_is_loopback_ephemeral_and_free() -> None:

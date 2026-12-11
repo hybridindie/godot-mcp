@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 from fastmcp.exceptions import ToolError
 
@@ -29,19 +27,45 @@ from tests.fakes import FakeAddonConnection, Responder, connector_for
 # the synchronous tests below).
 
 
-async def _collect(agen: Any) -> list[Any]:
-    out: list[Any] = []
-    async for item in agen:
-        out.append(item)
-    return out
-
-
 def test_safety_meta_constants() -> None:
     assert READ_ONLY == {"safety_class": "read_only"}
     assert MUTATING == {"safety_class": "mutating"}
     assert DESTRUCTIVE == {"safety_class": "destructive"}
     assert RUNTIME == {"safety_class": "runtime"}
     assert SafetyClass.DESTRUCTIVE.value == "destructive"
+
+
+def test_apply_tool_surface_respects_an_explicit_annotation_override() -> None:
+    import asyncio
+
+    from fastmcp import FastMCP
+    from mcp.types import ToolAnnotations
+
+    from mcp_server.safety import READ_ONLY
+    from mcp_server.tool_surface import apply_tool_surface
+
+    mcp = FastMCP("t")
+
+    @mcp.tool(meta=READ_ONLY)
+    async def derived() -> str:
+        """doc"""
+        return "x"
+
+    @mcp.tool(meta=READ_ONLY, annotations=ToolAnnotations(title="Custom", read_only_hint=False))
+    async def overridden() -> str:
+        """doc"""
+        return "x"
+
+    tools = asyncio.run(mcp.local_provider.list_tools())
+    for tool in tools:
+        apply_tool_surface(tool)
+    by_name = {t.name: t for t in tools}
+    assert by_name["derived"].annotations is not None
+    assert by_name["derived"].annotations.read_only_hint is True
+    # An explicit annotation set at registration is preserved, not overwritten.
+    assert by_name["overridden"].annotations is not None
+    assert by_name["overridden"].annotations.title == "Custom"
+    assert by_name["overridden"].annotations.read_only_hint is False
 
 
 def test_annotations_for_safety_class_mapping() -> None:
@@ -63,39 +87,6 @@ def test_annotations_for_safety_class_mapping() -> None:
     assert annotations_for_safety_class("bogus") is None
 
 
-def test_apply_safety_annotations_respects_explicit_override() -> None:
-    import asyncio
-
-    from fastmcp import FastMCP
-    from mcp.types import ToolAnnotations
-
-    from mcp_server.safety import READ_ONLY, apply_safety_annotations
-
-    mcp = FastMCP("t")
-
-    @mcp.tool(meta=READ_ONLY)
-    async def derived() -> str:
-        """doc"""
-        return "x"
-
-    @mcp.tool(meta=READ_ONLY, annotations=ToolAnnotations(title="Custom", read_only_hint=False))
-    async def overridden() -> str:
-        """doc"""
-        return "x"
-
-    asyncio.run(apply_safety_annotations(mcp))
-
-    # Read back via the public provider surface the production code uses.
-    from mcp_server.safety import _iter_registered_tools
-
-    by_name = {t.name: t for t in asyncio.run(_collect(_iter_registered_tools(mcp)))}
-    assert by_name["derived"].annotations is not None
-    assert by_name["derived"].annotations.read_only_hint is True
-    # An explicit annotation set at registration is preserved, not overwritten.
-    assert by_name["overridden"].annotations.title == "Custom"
-    assert by_name["overridden"].annotations.read_only_hint is False
-
-
 async def _connected(responder: Responder) -> Bridge:
     conn = FakeAddonConnection(responder=responder)
     bridge = Bridge(BridgeConfig(), connector=connector_for(conn))
@@ -109,6 +100,29 @@ def test_require_bridge_connected_when_disconnected() -> None:
         require_bridge_connected(bridge)
     assert exc.value.error == "BRIDGE_DISCONNECTED"
     assert exc.value.required == "bridge_connected"
+    assert "addon" in exc.value.hint.lower()
+
+
+def test_require_bridge_connected_names_a_bind_failure() -> None:
+    """#883: a listener that never bound must not send the agent to the editor."""
+    bridge = Bridge(BridgeConfig(url="ws://127.0.0.1:9080"))
+    bridge.bind_error = "address already in use"
+    with pytest.raises(PreconditionError) as exc:
+        require_bridge_connected(bridge)
+    hint = exc.value.hint
+    assert "ws://127.0.0.1:9080" in hint
+    assert "address already in use" in hint
+    assert "GODOT_MCP_BRIDGE_URL" in hint
+
+
+async def test_send_without_a_peer_names_a_bind_failure() -> None:
+    bridge = Bridge(BridgeConfig(url="ws://127.0.0.1:9080"))
+    bridge.bind_error = "address already in use"
+    response = await bridge.send("cmd_ping")
+    assert response.error == "BRIDGE_DISCONNECTED"
+    assert response.hint is not None
+    assert "address already in use" in response.hint
+    assert "another godot-mcp" in response.hint.lower()
 
 
 async def test_require_active_scene_passes_when_open() -> None:

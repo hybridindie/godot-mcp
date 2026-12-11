@@ -29,6 +29,10 @@ func register(handlers: Dictionary) -> void:
 # -- handlers ----------------------------------------------------------------
 
 func _cmd_add_audio_player(params: Dictionary) -> Dictionary:
+	var stream_path := str(params.get("stream_path", ""))
+	var path_error := MCPHelpers.optional_res_path_error(stream_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	var found := _router._resolve(params.get("parent_path", ""))
 	if not found["ok"]:
 		return found
@@ -40,7 +44,6 @@ func _cmd_add_audio_player(params: Dictionary) -> Dictionary:
 	if player == null:
 		return _router._fail("VALIDATION_ERROR", "Could not instantiate '%s'." % player_type)
 	player.name = str(params.get("name", player_type))
-	var stream_path := str(params.get("stream_path", ""))
 	if not stream_path.is_empty():
 		if not ResourceLoader.exists(stream_path):
 			return _router._fail("RESOURCE_NOT_FOUND", "No resource at '%s'." % stream_path)

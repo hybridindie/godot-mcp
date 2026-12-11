@@ -123,8 +123,10 @@ BARE_TO_COMMAND: dict[str, str] = {
     "runtime_get_game_output": "cmd_get_game_output",
     "runtime_get_game_scene_tree": "cmd_get_game_scene_tree",
     "runtime_get_property_samples": "cmd_get_property_samples",
+    "runtime_get_velocity_at_point": "cmd_get_velocity_at_point",
     "runtime_is_playing": "cmd_is_playing",
     "runtime_monitor_property": "cmd_monitor_property",
+    "runtime_physics_space_query": "cmd_physics_space_query",
     "runtime_play_scene": "cmd_play_scene",
     "runtime_read_property": "cmd_read_property",
     "runtime_stop_scene": "cmd_stop_scene",
@@ -185,11 +187,16 @@ BARE_TO_COMMAND: dict[str, str] = {
     "tilemap_layers": "cmd_tilemap_layers",
     "tilemap_set_cell": "cmd_tilemap_set_cell",
     "undo": "cmd_undo",
+    "visual_shader_add_group_node": "cmd_add_shader_group_node",
     "visual_shader_add_node": "cmd_add_shader_node",
     "visual_shader_connect_nodes": "cmd_connect_shader_nodes",
     "visual_shader_create": "cmd_create_visual_shader",
+    "visual_shader_create_group": "cmd_create_shader_group",
     "visual_shader_list_node_types": "cmd_list_shader_node_types",
     "visual_shader_read": "cmd_read_visual_shader",
+    "visual_shader_remove_group": "cmd_remove_shader_group",
+    "visual_shader_remove_group_node": "cmd_remove_shader_group_node",
+    "visual_shader_rename_group": "cmd_rename_shader_group",
     "visual_shader_set_node_param": "cmd_set_shader_node_param",
 }
 
@@ -216,16 +223,13 @@ ORCHESTRATORS: dict[str, str] = {
     "run_stress_test": "a play + repeated-input workflow; call it directly instead",
     "testing_run_stress_test": "a play + repeated-input workflow; call it directly instead",
     "run_tests": (
-        "a headless GUT run via the Godot binary, not a bridge command;"
-        " call it directly instead"
+        "a headless GUT run via the Godot binary, not a bridge command; call it directly instead"
     ),
     "testing_run_tests": (
-        "a headless GUT run via the Godot binary, not a bridge command;"
-        " call it directly instead"
+        "a headless GUT run via the Godot binary, not a bridge command; call it directly instead"
     ),
     "export_project": (
-        "a headless export via the Godot binary, not a bridge command;"
-        " call it directly instead"
+        "a headless export via the Godot binary, not a bridge command; call it directly instead"
     ),
     "debug_workflow": "an aggregator over several read-only checks; call it directly instead",
     "inspection_diff_snapshots": (
@@ -247,9 +251,7 @@ ORCHESTRATORS: dict[str, str] = {
     "checkpoint_create": (
         "a server-side marker over the scene undo history; call it directly instead"
     ),
-    "checkpoint_restore": (
-        "a server-side undo-to-checkpoint workflow; call it directly instead"
-    ),
+    "checkpoint_restore": ("a server-side undo-to-checkpoint workflow; call it directly instead"),
 }
 
 

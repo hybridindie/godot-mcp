@@ -6,8 +6,8 @@ are unchanged) while carrying the machine-readable fields the client sees in the
 error result's ``structuredContent``: ``error``, ``hint``, ``required`` and
 ``next_call`` (a fully-formed call the client can send as-is).
 
-The middleware in ``agent_error_middleware.py`` converts it to an
-``is_error=True`` ``ToolResult``; without that middleware it still behaves like
+The call-policy adapter (``call_policy.py``) converts it to an
+``is_error=True`` ``ToolResult``; without that adapter it still behaves like
 any other ``ToolError``.
 """
 

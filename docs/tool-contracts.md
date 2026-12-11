@@ -9,8 +9,8 @@ rules are [`../.claude/rules/mcp-tools.md`](../.claude/rules/mcp-tools.md) and
 > **For user-facing setup instructions, see [`README.md`](../README.md).** This document is the
 > authoritative per-tool reference for implementers and agents.
 
-> Scope note: concrete tools land from issue #5 onward. This document fixes the *shape*
-> every tool/resource/prompt must take. Add each concrete contract here as it is built.
+> Scope note: this document is the current-state contract for every registered tool,
+> resource, and prompt. Add or change a row in the same PR as the surface change.
 
 ## Tools
 
@@ -117,19 +117,65 @@ from the tool's Pydantic return annotation automatically, so the rule is simply:
   the emitted `structuredContent` validates against the declared schema, and no
   tool on the surface (image tool aside) ships a degenerate schema.
 
-### Human-in-the-loop approval (issue #153, centralized via middleware #330)
+### Approval (issues #153/#346/#759; one flow, ADR 0001/0002)
 
-An optional webhook gates `destructive` tools behind a human decision. It is **opt-in**:
-with no webhook configured the gate auto-approves, so evals and headless runs are never
-blocked. The gate runs at the `tools/call` boundary via `ApprovalMiddleware` (issue #330)
-— no per-tool wiring; any tool tagged `destructive` is automatically routed through the
-webhook. Configure via environment:
+Approval is controlled by one operator-selected **mode** (ADR 0002); `default`
+is the pre-mode behavior, so the surface stays opt-in unless the operator
+chooses otherwise. The single approval stage runs at the `tools/call` boundary
+and gates `destructive` calls (plus `runtime` tools flagged `writes_disk` /
+`executes_code`) according to the mode:
+
+| Mode | `mutating` | `destructive` / gated `runtime` |
+|------|------------|---------------------------------|
+| `ask` | asks | asks; token when configured |
+| `default` | pre-mode behavior | pre-mode behavior |
+| `auto` | runs | asks; never satisfied by bare `confirm` |
+| `yolo` | runs | runs; `confirm` injected and audited |
+
+The mode changes approval only; every other gate still runs. The agent reads
+the effective policy from `godot_get_server_info().approval`:
+`{mode, confirm_required, token_required, asks_mutating, asks_destructive}`.
+`confirm_required` is true only under `default` with no token approval
+configured.
+
+For a destructive call the agent flow is always the same:
+
+1. Preview with `dry_run=True` (never needs approval).
+2. Call `godot_describe_tool(tool, args)` with the exact arguments.
+3. Follow its `hint`:
+   - `consent_required: true` → pass its `token` as `consent` on the call.
+   - `consent_required: false` → approve the elicitation if the client asks
+     (guard approval), or pass `confirm=True` when the mode is `default` and no
+     approval is configured. Under `yolo` the server injects `confirm`; no
+     approval step is needed.
+
+Token approval is enabled by `GODOT_MCP_CONSENT_SECRET` or
+`GODOT_MCP_APPROVAL_WEBHOOK`; guard approval by `GODOT_MCP_APPROVAL_REQUIRE`
+or by the `ask`/`auto` modes, which force it. Under `default`, with none of
+them, `confirm` is the accident guard.
+
+A webhook-minted consent token binds the exact tool and canonical args, expires
+(120s), is single-use, and **pre-clears** the call. A consent secret alone binds
+the args but is not a human: it never pre-clears an enabled guard, so
+`ask`/`auto` still ask after it (and `default`'s old shortcut for this case is
+closed). `yolo` skips the token requirement entirely. A webhook is consulted
+when the token is minted, so the approved args are the executed args. The guard
+is asked at call time and its approval is bound to the exact call, expiring and
+single-use. `confirm` is accepted in every mode, but it is only *required* under
+`default` with no approval configured — after a token or guard approval the
+server injects it for the tool's own body gate. `dry_run=True` never needs
+approval.
+
+Configure via environment:
 
 | Env var | Default | Meaning |
 |---------|---------|---------|
-| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | Approval endpoint URL. Unset → auto-approve (current behavior). |
+| `GODOT_MCP_APPROVAL_MODE` | `default` | `ask` / `default` / `auto` / `yolo` (ADR 0002). `--approval-mode` wins over this; no tool can set it; a dock change is session-only. |
+| `GODOT_MCP_APPROVAL_WEBHOOK` | unset | Approval endpoint URL; setting it turns on token approval. |
 | `GODOT_MCP_APPROVAL_TIMEOUT` | `30.0` | Per-request timeout, seconds. |
 | `GODOT_MCP_APPROVAL_FAIL_OPEN` | `false` | On an unreachable/slow webhook: `false` **denies** (fail closed, #638), `true` approves. |
+| `GODOT_MCP_APPROVAL_REQUIRE` | `false` | **Deprecated** guard-pattern approval (#346): `true` maps to `ask` when no explicit mode is set; an explicit mode wins. |
+| `GODOT_MCP_CONSENT_SECRET` | random per process | Enables token approval and pins the token HMAC key across restarts. |
 
 When a webhook is set, the server `POST`s an **`ApprovalRequest`** before the action runs
 and expects an **`ApprovalResponse`**:
@@ -144,11 +190,30 @@ and expects an **`ApprovalResponse`**:
 
 A denial (or a fail-closed unreachable webhook) raises the structured error
 `APPROVAL_DENIED` (`required: "human_approval"`) **before the destructive command
-executes** — after `confirm` is checked but before the mutation is sent (a read-only
-existence precondition such as `require_node_exists` may run first). A malformed webhook
-reply fails safe to *denied*, never auto-approved. Every decision is logged. Gated tools
-today: `godot_scene_edit_delete_node`, `godot_scene_edit_reload_scene`, `godot_project_scaffold`, `godot_input_map_remove_action`,
-`godot_input_map_clear_action_events`.
+executes**. A missing or invalid token raises `CONSENT_MISMATCH`
+(`required: "consent"`) with a `next_call` to `godot_describe_tool`. Under
+`ask`/`auto`, bare `confirm=True` is not a fallback: with token approval
+configured the call is `CONSENT_MISMATCH`, otherwise it asks via the guard. A
+malformed webhook reply fails safe to *denied*, never auto-approved. Every
+decision is logged. Gated tools today: `godot_scene_edit_delete_node`,
+`godot_scene_edit_reload_scene`, `godot_project_scaffold`,
+`godot_input_map_remove_action`, `godot_input_map_clear_action_events`.
+
+#### Observable stage order (which error wins)
+
+The pipeline is one ordered list (ADR 0001). A call that can never run is
+refused **before** any approval prompt:
+
+1. Argument coercion (stringified JSON is repaired).
+2. Toolset gate → `PRECONDITION_FAILED` with `required: "toolset"`.
+3. Undeclared argument → `UNDECLARED_PARAMETER` (with a rename `next_call` when
+   exactly one unknown remains).
+4. Readiness → `EDITOR_BUSY` or `BRIDGE_DISCONNECTED`.
+5. Consent / approval → `CONSENT_MISMATCH` (missing/invalid token) or
+   `APPROVAL_DENIED` (webhook/guard denied).
+6. Invoke → result-model validation (`INTERNAL_ERROR`) → receipt.
+
+A disabled tool or a misspelled parameter therefore never asks a human.
 
 #### Version gating (per-toolset)
 
@@ -272,8 +337,9 @@ and the file/resource family (`create_resource`, `set_resource_property`,
 `set_shader_param`, `import_asset`, `delete_resource_file`,
 `move_resource_file`); the remaining mutating tools adopt it as the rollout
 continues. Tools in the remaining domains get a coarse fallback receipt
-synthesized from the addon result flags/paths by `ReceiptMiddleware`; a
-handler-specific read-back replaces it as each domain lands.
+synthesized from the addon result flags/paths by the receipt stage of the
+call-policy pipeline; a handler-specific read-back replaces it as each domain
+lands.
 
 ```json
 {
@@ -297,23 +363,29 @@ handler-specific read-back replaces it as each domain lands.
   `vcs` reserved for the snapshot backstop (#760). Over-threshold batches report
   `none`.
 - `changes` is bounded (50); `truncated: true` means entries were dropped.
+- `auto_approved` (optional, `true` only under `yolo`): the server bypassed
+  approval for this call. It also logs one audit line and pushes a dock event;
+  human- or token-approved receipts omit the field.
 - A write the engine silently drops returns `set: false` with a `noop` receipt
   and the read-back value — never an `updated` success.
 
-**Consent tokens (#759).** With a webhook approval gate configured, a destructive
-call must carry `consent=<token>` from `godot_describe_tool(tool, args)`. The token
-is HMAC-bound to the exact canonical args, expires (default 120s), and is
-single-use; `CONSENT_MISMATCH` carries a `next_call` to `godot_describe_tool`.
-Without a webhook, `confirm=True` remains the accident guard, and the elicitation
-guard is the approval.
+**Consent tokens (#759).** Token approval is the flow described above:
+`godot_describe_tool(tool, args)` mints the `consent=<token>` value, HMAC-bound
+to the exact canonical args, expiring (default 120s) and single-use.
+`CONSENT_MISMATCH` carries a `next_call` to `godot_describe_tool`. With no
+token approval configured, `describe_tool` mints no token and its `hint` names
+what applies instead (`confirm=True`, or the guard).
 
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
 | `godot_describe_tool` | `tool, args={}` | `ConsentToken { tool, consent_required, token?, expires_at?, hint? }` | `read_only` |
 
-`consent_required` is `false` (and no token is minted) for `read_only`/`mutating`
-tools; `args` is validated against the target tool's input schema, so a malformed
-describe is a `VALIDATION_ERROR` rather than a token bound to the wrong call.
+`consent_required` is `false` (and no token is minted) for
+`read_only`/`mutating` tools. For a destructive tool it is `true` only when
+token approval is configured; otherwise `hint` says whether to pass `confirm`
+or approve the guard elicitation. `args` is validated against the target tool's
+input schema, so a malformed describe is a `VALIDATION_ERROR` rather than a
+token bound to the wrong call.
 
 ### Preconditions
 
@@ -389,7 +461,7 @@ states return an empty model (`is_open=False` / `tree=None` / `selected=None`), 
 | `godot_inspection_list_scenes` | — | `ScenesResult { scenes: [SceneEntry { path, is_main, is_open, is_active }], main_scene? }` | `cmd_list_scenes` |
 | `godot_inspection_get_scene_tree` | `max_depth: int = -1, lightweight: bool = False` | `SceneTree { tree: SceneNode? }` | `cmd_get_scene_tree` |
 | `godot_inspection_get_selected_node` | — | `SelectedNode { selected: NodeInfo? }` | `cmd_get_selected_node` |
-| `godot_inspection_get_node_properties` | `node_path: str` | `NodeInfo { node_path, type, script?, properties, children }` | `cmd_get_node_properties` |
+| `godot_inspection_get_node_properties` | `node_path: str` | `NodeInfo { node_path, type, script?, properties, metadata, children }` | `cmd_get_node_properties` |
 | `godot_inspection_get_node_property` | `node_path: str, property: str` | `NodeProperty { node_path, property, value, exists }` | `cmd_get_node_property` |
 | `godot_inspection_get_node_property_list` | `node_path: str` | `NodePropertyList { node_path, type, properties[] }` | `cmd_get_node_property_list` |
 | `godot_inspection_get_node_groups` | `node_path: str` | `NodeGroups { node_path, groups[] }` | `cmd_get_node_groups` |
@@ -407,6 +479,11 @@ by the path-taking tools (`godot_scene_edit_set_node_property`, `godot_scene_edi
 Instanced nodes (from another scene) carry `owner` — the source scene's `res://` path —
 and `editable_children: true` when Editable Children is on (#487); local nodes carry
 neither key. `lightweight=True` drops `script` *and* the instance metadata.
+Nodes carrying user metadata (`Node.set_meta`) expose it as `metadata` on the tree node
+when non-empty and always on `NodeInfo.metadata` — JSON-coerced, never in `properties`
+(#600). Scene-level `PackedScene` metadata was reverted upstream before 4.8-stable
+(godotengine/godot#126014), so the scene results keep the `metadata` field for
+contract compatibility but it is `{}` on 4.8.
 `lightweight=True` (#168) drops `script` → `{ name, type, path, children }` for a smaller
 discovery payload (pair with `max_depth`). `godot_inspection_get_node_properties` errors
 with `RESOURCE_NOT_FOUND` (bad path) or `PRECONDITION_FAILED` (no scene open).
@@ -621,7 +698,7 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
 | `godot_asset_import_asset` | `source: str`, `target_path: str`, `options?: dict`, `wait_for_scan: bool = false`, `timeout_ms: int = 5000` | `ImportAssetResult { imported, target_path, detected_type, scan_complete, loop_applied, scan_deferred }` | `mutating` |
-| `godot_asset_import_create_material_from_textures` | `albedo?, normal?, roughness?, metallic?, ao?, emission?, path?` | `CreateMaterialResult { material_path, created, channels_set }` | `mutating` |
+| `godot_asset_import_create_material_from_textures` | `albedo?, normal?, roughness?, metallic?, ao?, emission?, emission_enabled?, path?, dry_run=False` | `CreateMaterialResult { material_path, created, channels_set }` | `mutating` |
 | `godot_asset_import_get_status` | `target_path: str`, `wait_ms: int = 0` | `ImportStatusResult { imported, last_modified?, type? }` | `read_only` |
 
 `godot_asset_import_asset` auto-detects the Godot type from the file extension (`.png`→`Texture2D`, `.glb`→`PackedScene`, `.wav`→`AudioStreamWAV`, etc.). When `source` is an HTTP(S) URL it is downloaded via `httpx2` with a 60-second timeout, then copied to `target_path` (must start with `res://`). The response is streamed to disk in 64 KiB chunks to avoid buffering the entire payload in memory. The `options` dict may contain `overwrite` (bool, default `false`) and `import_settings` (dict, e.g. `{"type": "Texture2D", "compress": "lossy"}`). For a `.wav`, `import_settings` may carry the AudioStreamWAV loop config `{"loop_mode": 1, "loop_begin": 0, "loop_end": N}` (#418): the params land in the `.import` sidecar and the file is reimported — `loop_applied` in the result reports whether the loop config was applied (looping music/ambience is then expressible end-to-end through the MCP surface). The editor filesystem scan is triggered after copy so Godot imports the file — but the scan is **asynchronous**: `imported: true` means the copy landed, not that import artifacts exist yet. Godot coalesces `scan()` calls, so a scan issued while one is already in flight is dropped; the addon therefore defers and re-issues one when the in-flight scan finishes (#628), reporting `scan_deferred: true` for that call — the import still lands, just a scan cycle later (the plugin's status timer drains the deferred scan). With `wait_for_scan: true` the server polls `cmd_get_import_status` (250 ms steps, up to `timeout_ms`) and reports `scan_complete: true` only once the `.import` sidecar exists (default `false` keeps the old immediate behavior; `scan_complete` is then always `false`). Likewise `godot_asset_import_get_status` accepts `wait_ms` to poll before returning, so agents do not have to hand-roll retry loops after an import (issue #400).
@@ -639,7 +716,7 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 | `godot_project_get_setting` | `name` | `SettingValue { name, value, exists }` | `read_only` |
 | `godot_project_set_setting` | `name, value, confirm=False, dry_run=False` | `SetSettingResult { name, value, set, dry_run }` | `destructive` |
 | `godot_project_resolve_uid` | `value` (a `res://` path or `uid://…`) | `UidResolution { uid?, path? }` | `read_only` |
-| `godot_project_delete_resource_file` | `path, confirm=False, dry_run=False` | `DeleteResourceFileResult { path, deleted, had_uid, tab_closed, dry_run }` | `destructive` |
+| `godot_project_delete_resource_file` | `path, confirm=False, dry_run=False` | `DeleteResourceFileResult { path, deleted, had_uid, tab_closed, undoable, reversible_by, hint?, receipt, dry_run }` | `destructive` |
 | `godot_project_move_file` | `path, new_path, dry_run=False` | `MoveResourceFileResult { old_path, new_path, updated_refs: [MovedRef{file,count}], moved, undoable, hint?, dry_run }` | `mutating` |
 
 Hidden entries (`.godot`, `.git`, …) are skipped. `godot_project_search_files` matches `name_glob`
@@ -1031,7 +1108,12 @@ to the text-shader `shader` toolset (issue #47). All mutating tools support `dry
 | `godot_visual_shader_connect_nodes` | `shader_path, from_node, from_port, to_node, to_port` | `ConnectShaderNodesResult { connected }` | `mutating` |
 | `godot_visual_shader_set_node_param` | `shader_path, node_id, property, value` | `SetShaderNodeParamResult { node_id, property, value, set }` | `mutating` |
 | `godot_visual_shader_list_node_types` | — | `ListShaderNodeTypesResult { types[] }` | `read_only` |
-| `godot_visual_shader_read` | `shader_path` | `VisualShaderGraph { shader_path, mode, nodes[{id, type, position, parameters}], connections[{from_node, from_port, to_node, to_port}] }` | `read_only` |
+| `godot_visual_shader_read` | `shader_path` | `VisualShaderGraph { shader_path, mode, nodes[{id, type, position, parameters, group}], connections[{from_node, from_port, to_node, to_port}], groups[{node_id, name, members[]}] }` | `read_only` |
+| `godot_visual_shader_create_group` | `shader_path, name, node_id, position=[x,y]` | `CreateShaderGroupResult { node_id, name, created }` | `mutating` |
+| `godot_visual_shader_rename_group` | `shader_path, node_id, name` | `RenameShaderGroupResult { node_id, name, renamed }` | `mutating` |
+| `godot_visual_shader_remove_group` | `shader_path, node_id, confirm=False` | `RemoveShaderGroupResult { node_id, name, removed }` | **`destructive`** |
+| `godot_visual_shader_add_group_node` | `shader_path, group_node_id, node_type, node_id, position=[x,y]` | `AddShaderGroupNodeResult { group_node_id, node_id, node_type, added }` | `mutating` |
+| `godot_visual_shader_remove_group_node` | `shader_path, group_node_id, node_id, confirm=False` | `RemoveShaderGroupNodeResult { group_node_id, node_id, removed }` | **`destructive`** |
 
 `godot_visual_shader_create` creates a `VisualShader` resource with `shader_type` set from
 `type` (`"2d"` → canvas_item, `"3d"` → spatial, `"particles"` | `"sky"` | `"fog"`).
@@ -1042,6 +1124,23 @@ integer ids. `godot_visual_shader_set_node_param` sets a property on the node (v
 `VisualShaderNode*` classes so agents know what's available. `godot_visual_shader_read` is the
 inverse read — it serializes the whole graph (mode, every node with its class/position/
 parameters, and the connections) for rollback before edits.
+
+##### Node groups / subgraphs (Godot 4.8+, issue #601)
+
+`godot_visual_shader_create_group` adds a `VisualShaderNodeGroup` (backed by a
+`VisualShaderGroup` resource) to the shader at `node_id`, so the group is addressable by that
+id in the parent graph. `godot_visual_shader_add_group_node` adds a node to the group's internal
+graph — its `node_id` is local to the group (id 0 is available there, unlike the shader graph
+where 0/1 are reserved). `godot_visual_shader_rename_group` renames it;
+`godot_visual_shader_remove_group` removes the group node and its subgraph, and
+`godot_visual_shader_remove_group_node` removes one member. Every mutation is UndoRedo-tracked
+(removes restore the node and its connections), and both remove verbs are `destructive`, so
+they require `confirm=True` (`dry_run=True` previews without changing anything).
+
+Groups are gated on `ClassDB.class_exists("VisualShaderGroup")`. On Godot 4.4–4.7 every group
+verb returns a structured `UNSUPPORTED` error (`required=godot_version`) rather than failing
+opaquely; `godot_visual_shader_read` reports `groups: []`. On 4.8+, `read` lists each group's
+`{node_id, name, members}` and each member carries its owning group's `group` node id.
 
 #### Project scaffold (issue #112) — category: `project_scaffold` (gated off by default)
 
@@ -1226,9 +1325,12 @@ returns the buffered `events` in the same `godot_input_play_sequence` format, so
 
 Edit the project's Input Map (ProjectSettings `input/` entries) — persists via
 `ProjectSettings.save()` (4.4+ reliable; the reason for the toolset's version gate).
-Mutations persist directly and are **not** UndoRedo-tracked (the contract says so);
-`dry_run` previews without saving. `remove_input_action` and `clear_input_action_events`
-are `destructive` (require `confirm=True`).
+Every mutation is UndoRedo-tracked on the editor's history (`reversible_by: "undo"`)
+and mirrors the change into the running `InputMap`. An action with no events is
+settings-only, so it is removed from the runtime `InputMap` (adding the first event
+registers it again). A failed save returns `INTERNAL_ERROR` and the edit stays live
+for the session; `dry_run` previews without saving. `remove_input_action` and
+`clear_input_action_events` are `destructive` (require `confirm=True`).
 
 | Tool | Params | Returns |
 |------|--------|---------|
@@ -1238,7 +1340,7 @@ are `destructive` (require `confirm=True`).
 | `godot_input_map_clear_action_events` | `action, confirm=False, dry_run=False` | `ClearInputActionEventsResult { action, cleared, dry_run }` (destructive) |
 | `godot_input_map_get_action_events` | `action` | `InputActionEvents { action, deadzone, events[] }` (read_only) |
 
-`event_type` is `key | mouse | joy_button | joy_axis`. Each event is validated up front
+`event_type` is `key | mouse | joypad_button | joypad_motion`. Each event is validated up front
 (`keycode`/`physical_keycode` take Godot key names like `"A"`/`"Space"`; modifiers are
 booleans). `godot_input_map_get_action_events` returns events in exactly the shape
 `add_input_event` accepts — snapshot before editing so the change can be rebuilt; the
@@ -1323,7 +1425,7 @@ Operate over many nodes/scenes. Finds/deps are `read_only`; writes are `mutating
 
 | Tool | Params | Returns |
 |------|--------|---------|
-| `godot_batch_find_nodes_by_type` | `node_type, parent_path=".", recursive=True` | `FindNodesResult { type, nodes[], count }` |
+| `godot_batch_find_nodes_by_type` | `node_type, parent_path=".", recursive=True, offset=0, limit=200` | `FindNodesResult { type, nodes[], count, total, returned, truncated, next_offset? }` |
 | `godot_batch_set_property` | `property, value, node_paths?, node_type?, dry_run=False` | `BatchSetResult { property, applied[], skipped[], count, dry_run, undoable, hint?, persistence[] }` |
 | `godot_batch_cross_scene_set_property` | `scenes[], node_type, property, value, confirm=False, dry_run=False` | `CrossSceneResult { results[], total_modified, scenes, dry_run }` |
 | `godot_batch_get_dependencies` | `path` | `DependenciesResult { path, dependencies[], count }` |
@@ -1438,6 +1540,8 @@ play session (issue #638).
 | `godot_runtime_get_property_samples` | — | `PropertySamplesResult { ready, connected, node_path, property, samples[], error, requested?, dropped_duplicates?, sampling_usec?, on_change_only? }` |
 | `godot_runtime_read_property` | `node_path, property, timeout_ms=2000` | `ReadPropertyResult { ready, node_path, property, value, error }` |
 | `godot_runtime_find_ui_elements` | `name_contains="", class_filter="", visible_only=False, timeout_ms=2000` | `UiElementsResult { ready, elements[] }` |
+| `godot_runtime_get_velocity_at_point` | `node_path, point, local=False, timeout_ms=2000` | `VelocityAtPointResult { ready, node_path, node_class, dimension, local, point, velocity, error }` |
+| `godot_runtime_physics_space_query` | `method, query={}, dimension="2d", node_path="", exclude=[], shape_type="", shape_properties={}, max_results=32, timeout_ms=2000` | `PhysicsSpaceQueryResult { ready, method, dimension, hit, count, results[], safe_fraction?, unsafe_fraction?, error }` |
 
 `godot_runtime_monitor_property` captures `samples` readings of a live node's property (one per frame —
 `node_path` is an absolute path from `godot_runtime_get_game_scene_tree`); collect the `[{frame, value}]`
@@ -1461,6 +1565,30 @@ JSON-coerced value — the dedicated #571 one-shot path that never touches the
 `monitor_property` capture slot (assertions and single-value reads during a running
 capture leave the capture's series intact). Same `request_id` + poll pattern as
 `find_ui_elements`; `reason: "read_pending"` while the probe reply is in flight.
+
+**Physics read-back (issue #599, Godot 4.8+).** These live in the `runtime` toolset (not `physics`): they read the running game, so they need a play session + the runtime probe, while `physics` stays editor-side configuration. `godot_runtime_get_velocity_at_point`
+returns the linear velocity at an arbitrary point on a live `RigidBody2D`/`RigidBody3D`
+(`get_velocity_at_position`, or `get_velocity_at_local_position` with `local=true`) —
+not just the centre-of-mass `linear_velocity`. `godot_runtime_physics_space_query` runs
+the non-allocating `PhysicsDirectSpaceState2D/3D.*_into` family with a preallocated typed
+result object: `method` is `intersect_ray` / `intersect_point` / `intersect_shape` /
+`cast_motion` / `collide_shape` / `get_rest_info`. `query` carries that method's
+`Physics*QueryParameters` fields (ray: `from`/`to`; point: `position`; shape:
+`transform`/`motion`/`margin`/`collision_mask`/`collide_with_bodies`/`collide_with_areas`),
+`shape_type` + `shape_properties` build the query shape (e.g. `SphereShape3D` +
+`{"radius": 1.0}`), and `exclude` is a list of live node paths whose colliders are ignored.
+`dimension` selects the 2D/3D space and `node_path` (optional) selects that node's world
+(root viewport by default). The reply is JSON-safe: colliders are reported as
+`{collider_path, collider_class, collider_id, collider_rid (numeric id), shape}`, a ray adds
+`position`/`normal`/`face_index`, `get_rest_info` adds `collider_velocity`, `collide_shape`
+returns `point_on_queried_shape`/`point_on_colliding_shape` pairs, and `cast_motion` adds
+`safe_fraction`/`unsafe_fraction`. A query that hits nothing is `hit=false` with an empty
+`results` list — not an error. Both reads run in the game and are deferred to the probe's
+`_physics_process` (one request per physics frame), so they are legal space-state queries and
+never block the game thread. Both are gated on the 4.8 API via `ClassDB` (never a version-string
+parse): on 4.4–4.7 the addon returns `{ok:false, error:"UNSUPPORTED", hint:"…requires Godot
+4.8+…"}`, surfaced to the agent unchanged. Pending polls report `velocity_pending` /
+`query_pending` through the same readiness envelope as the other probe reads.
 
 ### Editor history — `mutating` / `read_only` (category: `core`)
 
@@ -1513,8 +1641,8 @@ history returns zero-values, not an error.
 
 | Tool | Params | Returns | Notes |
 |------|--------|---------|-------|
-| `godot_health_check` | — | `HealthStatus { server, version, transport, bridge_url, bridge_connected, addon_version?, version_notice?, bridge_bind_error?, editor_status?, editor_heartbeat_age_ms? }` | liveness ping — call first; `version` is the CalVer build (see § contract versioning); `version_notice` flags a server↔addon version mismatch (#629); `bridge_bind_error` is set when the listener could not bind its port (#655); `editor_status` is the readiness heartbeat (#762) |
-| `godot_get_server_info` | — | `ServerDiagnostics { server, version, contract_version, min_compatible_contract, transport, toolsets[], prompts[], resources[], bridge{connected, url, godot_version?, project_name?, project_path?, addon_version?, addon_commands?, backend?{csharp_supported, csharp_project, csharp_build}, editor_status?, editor_heartbeat_age_ms?}, active_scene?, addon_drift_warning?, version_notice?, update?, common_errors[], next_steps[] }` | capability snapshot — call first |
+| `godot_health_check` | — | `HealthStatus { server, version, transport, bridge_url, bridge_connected, godot_version?, godot_support?, addon_version?, version_notice?, bridge_bind_error?, editor_status?, editor_heartbeat_age_ms? }` | liveness ping — call first; `version` is the CalVer build (see § contract versioning); `godot_version`/`godot_support` report the attached engine and its support status (#588); `version_notice` flags a server↔addon version mismatch (#629); `bridge_bind_error` is set when the listener could not bind its port (#655); `editor_status` is the readiness heartbeat (#762) |
+| `godot_get_server_info` | — | `ServerDiagnostics { server, version, contract_version, min_compatible_contract, transport, toolsets[], prompts[], resources[], bridge{connected, url, godot_version?, project_name?, project_path?, addon_version?, addon_commands?, backend?{csharp_supported, csharp_project, csharp_build}, editor_status?, editor_heartbeat_age_ms?}, godot_support{detected?, status, floor, validated, verified_against, notice?}, approval{mode, confirm_required, token_required, asks_mutating, asks_destructive}, active_scene?, addon_drift_warning?, version_notice?, update?, common_errors[], next_steps[] }` | capability snapshot — call first |
 | `godot_check_for_updates` | — | `UpdateStatus { enabled, current, latest?, update_available, url?, checked_at?, error?, hint? }` | opt-in (`GODOT_MCP_CHECK_UPDATES`, off by default → `enabled: false`); when on, queries the release feed and reports a newer version; on finding one it also notifies the editor dock (#629) |
 | `godot_debug_workflow` | `scene="", timeout_seconds=5.0, expected_timeout=False` | `DebugWorkflowResult { bridge{}, scene_tree?, run?, parse{ok, errors[], skipped_reason}, findings[], suggestions[] }` | one-call comprehensive check; `expected_timeout=True` suppresses the timeout/NON-ZERO-EXIT findings for games that never self-quit (#490) |
 | `godot_read_resource` | `uri` | JSON string for any `godot://` URI (see § resources) | the resources-as-tools fallback for clients without resource-protocol support; unknown URIs → structured `ToolError` |
@@ -1528,6 +1656,8 @@ history returns zero-values, not an error.
 `disconnected`, or `unknown` (an older addon). Mutating/destructive calls are
 refused with `EDITOR_BUSY` before reaching the editor when it is not ready, and
 `BRIDGE_DISCONNECTED` when stale; dry-runs and read-only tools are not gated.
+
+`godot_support` describes the engine that is **actually attached**, classified against the support surface: `floor` 4.4, `validated` 4.8, and `verified_against` naming the newest engine build the lane verifies (`4.8-stable` until a newer prerelease is exercised). `status` is one of `disconnected` (no editor), `unknown` (unparseable version), `below_floor`, `supported` (4.4–4.7), `validated` (4.8.x), `prerelease` (alpha/beta/rc/dev), or `newer` (a stable newer than 4.8). `notice` is populated only when the agent should act differently — below-floor upgrade advice, a prerelease/validated-target warning, or a newer-than-validated warning. This is how the MCP reflects the real binary instead of assuming the validation target.
 
 Both `godot_health_check` and `godot_get_server_info` report the connected addon's version and, when it differs from the server's, a `version_notice` naming which side is behind — a direct compare that the command-set `addon_drift_warning` proxy can miss (a version bump with no command change). Update checking is **opt-in and offline by default**: with `GODOT_MCP_CHECK_UPDATES` unset, `godot_check_for_updates` returns `enabled: false` and makes no request; when set, it queries the GitHub release feed (falling back to PyPI), caches the result (TTL), and reports `{current, latest, update_available, url}`. A known update is also folded into `godot_get_server_info.update` and its `next_steps`, and pushed to the editor dock via `cmd_update_available` so the human sees it too.
 
@@ -1644,6 +1774,8 @@ in their `TIMEOUT` expiry error so an agent can act on the cause:
 | `recording_pending` | `godot_input_stop_recording` | the stop push hasn't landed from the probe yet |
 | `capture_pending` | `godot_runtime_get_property_samples`, game-frame capture | the monitor/capture request is dispatched; the probe answers on a later frame |
 | `read_pending` | `godot_runtime_read_property` | the one-shot read is dispatched; the probe replies on a later frame (#571) |
+| `velocity_pending` | `godot_runtime_get_velocity_at_point` | the velocity read is queued for the next physics frame (#599) |
+| `query_pending` | `godot_runtime_physics_space_query` | the space-state query is queued for the next physics frame (#599) |
 | `output_pending` | `godot_runtime_get_game_output` (cold start) | the first probe pull is in flight; the ring is empty until it lands |
 | `scan_in_flight` | `godot_runtime_find_ui_elements` | the full-Control scan is dispatched and runs over the next frames |
 | `probe_pending` | `godot_profiling_get_performance_monitors` | the probe hasn't answered the first monitor pull |
@@ -1677,6 +1809,32 @@ failure it returns valid JSON carrying the structured error (`{ "error", "hint" 
 **Fallback:** `read_resource(uri)` is a `core` `read_only` tool that returns any of the
 above by URI — for clients without resource-protocol support. Unknown URIs return a
 structured `ToolError`.
+
+All resources declare `mimeType: application/json` (each returns a JSON string).
+
+### Resource updates (issue #880)
+
+Resources are snapshots; on the sessionless `2026-07-28` protocol a client can
+subscribe to change notifications instead of polling. The server serves
+`subscriptions/listen`; a client that includes `resource_subscriptions` receives
+`notifications/resources/updated` with the URI. Events are level-triggered and
+carry no payload: refetch the resource.
+
+| Source | URIs published |
+|--------|----------------|
+| a successful mutating/destructive tool call | `godot://scene/current`, `godot://scene/tree` |
+| addon scene switch | `godot://scene/current`, `godot://scene/tree` |
+| addon selection change | `godot://node/selected` |
+| addon undo-history change (2 s poll) | `godot://scene/current`, `godot://scene/tree` |
+
+The addon coalesces its scene/selection/history signals into one
+`cmd_resource_changed` control per 250 ms burst. Publishing is best-effort and
+there is no replay; a missed event is covered by the next poll. The five URIs are
+static, so this path emits no `resources/list_changed`.
+
+Client support is uneven — Claude Code does not consume resource updates yet
+(open feature request); `read_resource(uri)` and ordinary polling remain the
+fallback.
 
 Game-specific resources from the original issue (`godot://game/towers|enemies|waves|domain`)
 are **out of scope** here — they depend on a game's domain model and belong to the

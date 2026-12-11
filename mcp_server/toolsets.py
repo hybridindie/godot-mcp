@@ -27,7 +27,7 @@ from mcp_types import ToolListChangedNotification
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from mcp_server.subscriptions import ToolsetSubscriptionHub
+    from mcp_server.subscriptions import ServerSubscriptionHub
 
 from mcp_server.bridge import Bridge
 from mcp_server.categories import (
@@ -83,13 +83,10 @@ TOOLSETS: dict[str, str] = {
     "WorldEnvironment, and GridMap cells.",
     PARTICLES_TAG: "Create/configure GPU particle systems: process material, "
     "color gradients, and VFX presets.",
-    NAVIGATION_TAG: "Author navigation: regions, agents, navmesh baking, and "
-    "navigation layers.",
+    NAVIGATION_TAG: "Author navigation: regions, agents, navmesh baking, and navigation layers.",
     AUDIO_TAG: "Set up audio: stream players, audio bus layout, and bus effects.",
-    TILEMAP_TAG: "Edit TileMap/TileMapLayer cells: set, fill rect, get, clear, "
-    "list layers.",
-    THEME_UI_TAG: "Create themes and override colors, font sizes, and styleboxes "
-    "on Control nodes.",
+    TILEMAP_TAG: "Edit TileMap/TileMapLayer cells: set, fill rect, get, clear, list layers.",
+    THEME_UI_TAG: "Create themes and override colors, font sizes, and styleboxes on Control nodes.",
     SHADER_TAG: "Author shaders: create/read shader files, assign ShaderMaterial, "
     "set shader parameters.",
     INPUT_MAP_TAG: "Edit the project's Input Map actions and events (add/remove/clear).",
@@ -110,7 +107,8 @@ TOOLSETS: dict[str, str] = {
     ASSET_IMPORT_TAG: "Import external assets (local files or URLs) into the project and "
     "assemble PBR materials from textures.",
     VISUAL_SHADER_TAG: "Create and edit Visual Shader node graphs: create shaders, add "
-    "nodes, wire connections, and set node parameters.",
+    "nodes, wire connections, set node parameters, and author node groups/subgraphs "
+    "(Godot 4.8+).",
     PROJECT_SCAFFOLD_TAG: "Generate a project skeleton (directories, settings, autoloads, "
     "root scene) for common game types so agents start from a known structure.",
     COMPOSITE_TAG: "Macro tools that collapse multi-step scene edits into one atomic, "
@@ -144,6 +142,7 @@ TOOLSET_MIN_GODOT: dict[str, tuple[int, int]] = {
     # the addon will produce a structured error if an API is missing.
 }
 
+
 # Enabled at startup (plus `core`, which is always on). Everything else is gated
 # off until the agent enables it — keeping the default surface small and read-only.
 # Override with GODOT_MCP_DEFAULT_TOOLSETS: comma-separated categories, or "all"
@@ -159,8 +158,7 @@ def _default_enabled_from_env() -> frozenset[str]:
     ignored = wanted - valid
     if ignored:
         logger.warning(
-            "GODOT_MCP_DEFAULT_TOOLSETS: ignoring unknown toolset names: %s "
-            "(valid: %s)",
+            "GODOT_MCP_DEFAULT_TOOLSETS: ignoring unknown toolset names: %s (valid: %s)",
             ", ".join(sorted(ignored)),
             ", ".join(sorted(TOOLSETS)),
         )
@@ -487,7 +485,7 @@ def register_toolset_tools(
     mcp: FastMCP,
     manager: ToolsetManager,
     *,
-    hub: ToolsetSubscriptionHub | None = None,
+    hub: ServerSubscriptionHub | None = None,
 ) -> None:
     """Register the always-on toolset introspection/management tools.
 
@@ -530,7 +528,7 @@ def register_toolset_tools(
         return result
 
 
-async def _notify_tools_changed(ctx: Context, hub: ToolsetSubscriptionHub | None = None) -> None:
+async def _notify_tools_changed(ctx: Context, hub: ServerSubscriptionHub | None = None) -> None:
     """Emit ``notifications/tools/list_changed`` after the enabled set changes so
     clients refresh their cached tool registry (issue #485).
 

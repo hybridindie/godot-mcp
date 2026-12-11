@@ -83,6 +83,8 @@ NODE_PATH_PARAMS: frozenset[tuple[str, str]] = frozenset(
         ("add_raycast", "parent_path"),
         ("monitor_property", "node_path"),
         ("read_property", "node_path"),
+        ("get_velocity_at_point", "node_path"),
+        ("physics_space_query", "node_path"),
         ("add_mesh_instance", "parent_path"),
         ("setup_camera", "parent_path"),
         ("setup_lighting", "parent_path"),
@@ -150,9 +152,7 @@ def _tool_path_params() -> list[tuple[str, str, str]]:
 def test_every_file_path_param_uses_a_containment_type() -> None:
     def _contained(annotation: str) -> bool:
         base = annotation.split("|")[0].strip()
-        return base in _CONTAINMENT_TYPES or base in {
-            f"list[{t}]" for t in _CONTAINMENT_TYPES
-        }
+        return base in _CONTAINMENT_TYPES or base in {f"list[{t}]" for t in _CONTAINMENT_TYPES}
 
     offenders = [
         f"{func}.{param} ({annotation})"

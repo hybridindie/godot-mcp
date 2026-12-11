@@ -31,6 +31,12 @@ func register(handlers: Dictionary) -> void:
 func _build_node(
 	node_type: String, node_name: String, properties: Dictionary, script_path: String
 ) -> Dictionary:
+	# _cmd_compose_node already refuses every escaping script_path up front
+	# (before the editor is touched); re-asserted here at the load sink so the
+	# boundary holds for any future caller, not just today's two (#909).
+	var path_error := MCPHelpers.optional_res_path_error(script_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "script_path")
 	if not ClassDB.class_exists(node_type) or not ClassDB.can_instantiate(node_type):
 		return _router._fail(
 			"VALIDATION_ERROR", "Unknown or non-instantiable node type '%s'." % node_type
@@ -74,6 +80,15 @@ func _maybe_save(params: Dictionary) -> bool:
 # -- handlers ----------------------------------------------------------------
 
 func _cmd_compose_node(params: Dictionary) -> Dictionary:
+	# #909: every script_path (root and children) is checked up front, before
+	# the editor is touched, so the refusal does not depend on an open scene.
+	var script_paths: Array[String] = [str(params.get("script_path", ""))]
+	for child in params.get("children", []):
+		script_paths.append(str(child.get("script_path", "")))
+	for script_path: String in script_paths:
+		var path_error := MCPHelpers.optional_res_path_error(script_path)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error)
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")

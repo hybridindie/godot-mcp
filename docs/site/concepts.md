@@ -61,7 +61,7 @@ enabled set and announces the change (`notifications/tools/list_changed`, plus a
 ignore the notification, the enable result also carries the enabled tools' names
 and input schemas, so even a client that never refreshes can call them.
 
-Why gate at all? 201 tools in the context window degrade tool-selection and burn
+Why gate at all? 208 tools in the context window degrade tool-selection and burn
 tokens. The default surface (`core` + `inspection` — 29 tools) is enough to orient
 and inspect; the agent pulls in `scene_edit` only when it means to edit.
 `godot_list_toolsets()` is always authoritative.
@@ -140,7 +140,7 @@ parameters, result fields, value shapes, the envelope, errors, and safety semant
 `godot_get_server_info` carries `contract_version` (a breaking-change counter, currently
 **1**) and `min_compatible_contract`. A client is compatible when
 `min ≤ client ≤ contract`. Additive changes (new tools, optional fields) never bump it;
-removals and renames do. The CalVer build version (`2026.10.20.1`) moves every release and
+removals and renames do. The CalVer build version (`2026.12.12b1`) moves every release and
 is *not* the compatibility signal.
 
 Full explainer: **[The compatibility contract](reference-contract.md)**.
@@ -149,3 +149,5 @@ Full explainer: **[The compatibility contract](reference-contract.md)**.
 
 Deep dive next: **[Under the hood](architecture/index.md)** — the four-layer chain,
 the bridge, and the full contract.
+
+Lost in the vocabulary? **[Glossary](glossary.md)** covers every term used here.

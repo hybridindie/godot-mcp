@@ -90,21 +90,27 @@ node.position = Vector2(20, 50)    # GDScript
 
 ## Editing scenes: disk vs bridge
 
-### Via the bridge (live editor)
+### Via the MCP tools (live editor)
 
 Use when the editor is open and connected:
 
-```json
-{"command": "cmd_create_node", "params": {"parent_path": ".", "node_type": "CharacterBody2D", "name": "Player"}}
-{"command": "cmd_set_node_property", "params": {"node_path": "Player", "property": "collision_layer", "value": 1}}
-{"command": "cmd_attach_script", "params": {"node_path": "Player", "script_path": "res://scripts/player.gd"}}
-{"command": "cmd_save_scene"}
+```jsonc
+godot_enable_toolset(category="scene_edit")
+godot_scene_edit_create_node(parent_path=".", node_type="CharacterBody2D", node_name="Player")
+godot_scene_edit_set_node_property(node_path="Player", property="collision_layer", value=1)
+godot_scene_edit_attach_script(node_path="Player", script_path="res://scripts/player.gd")
+godot_scene_edit_save_scene()
 ```
 
 **Critical:** script writes **do** flush to disk immediately
 (`godot_scripts_write`), but **scene edits do not** — a node/property change
 lives in the editor's in-memory scene until you call `godot_scene_edit_save_scene()`
 (or `save_all_scenes`). Save the scene, not the script.
+
+Write new scripts and `class_name` changes with `godot_scripts_write`, and edits with
+`godot_scripts_patch`; both keep the editor in sync. A direct file-tool edit of an
+existing script triggers no editor rescan, so follow it with
+`godot_scene_edit_rescan_filesystem()` and then `godot_scripts_get_parse_errors()`.
 
 ### On disk (no editor needed)
 
@@ -150,9 +156,9 @@ As a child of the player, it automatically follows.
 [node name="Player" type="CharacterBody2D" parent="." groups=["player"]]
 ```
 
-Or via the bridge:
-```json
-{"command": "cmd_add_to_group", "params": {"node_path": "Player", "group": "player"}}
+Or via the MCP tools:
+```jsonc
+godot_scene_edit_add_to_group(node_path="Player", group="player")
 ```
 
 ### Node ordering for z-ordering
@@ -187,7 +193,9 @@ Moved from the `godot-expert` core (#788). Enable the matching toolset first
 | `godot_scene_edit_create_node()` | Add a node to the active scene |
 | `godot_scene_edit_set_node_property()` | Set a property (handles type coercion) |
 | `godot_scene_edit_attach_script()` | Attach a .gd script to a node |
-| `godot_scripts_write()` | Write/overwrite a .gd file (flushes to disk) |
+| `godot_scripts_write()` | Write/overwrite a .gd file (flushes to disk, editor stays in sync) |
+| `godot_scripts_patch()` | Find/replace inside a script (editor stays in sync) |
+| `godot_scene_edit_rescan_filesystem()` | Rescan after a direct file-tool edit of a script, then `godot_scripts_get_parse_errors()` |
 | `godot_scene_edit_add_to_group()` | Add a node to a group |
 | `godot_scene_edit_save_scene()` | Save the active scene to disk |
 | `godot_scene_edit_save_all_scenes()` | Save all open scenes |

@@ -5,7 +5,7 @@ Thanks for your interest in contributing! Godot Editor MCP (repo: `godot-mcp`) i
 ## Prerequisites
 
 - **Python 3.11+** managed with [uv](https://docs.astral.sh/uv/)
-- **Godot 4.4+** (validated on 4.7-stable)
+- **Godot 4.4+** (validated on 4.8-stable)
 - **FastMCP 4.1.6** on **mcp 2.3.0** (stable — MCP SDK v2, the 2026-07-28 sessionless protocol)
 
 ## Branches and release channels
@@ -14,9 +14,9 @@ Two long-lived branches carry the two support channels, side by side:
 
 - **`main`** — the **beta / preview** line. Carries the Godot 4.8-only surface
   (those tools return `UNSUPPORTED` on 4.4–4.7) and is versioned as a
-  prerelease (e.g. `2026.11.04b2`). Beta tags are cut here.
-- **`stable`** — the **stable** line. Godot 4.4–4.7, no 4.8-only tools, and the
-  branch stable tags are cut from (e.g. `2026.11.04`).
+  prerelease (e.g. `2026.12.12b1`). Beta tags are cut here.
+- **`stable`** — the **stable** line. Godot 4.4–4.8, including the 4.8 surface, and
+  the branch stable tags are cut from (e.g. `2026.12.11`).
 
 Rules:
 
@@ -55,11 +55,18 @@ uv run mypy                         # type check
 uv run godot-editor-mcp             # start the MCP server (stdio)
 ```
 
+## CI
+
+CI runs on self-hosted ARC runners: `ci.yml` on the `[self-hosted, linux]` pool
+and `e2e.yml` on the Godot pool. Both images bake the pinned uv, and the workflows'
+cache mounts (`/opt/uv-cache`, `/runner/_work/_cache`) keep dependencies warm
+between ephemeral runners — see [`infra/README.md`](infra/README.md) for the images
+and scale sets.
+
 ## Documentation site
 
 The docs site (https://hybridindie.github.io/godot-mcp/) is a VitePress site in
-`docs/site/` (same tooling and page conventions as the wiki-fabric project).
-It builds via `.github/workflows/deploy-docs.yml` on every push to `main`.
+`docs/site/`. It builds via `.github/workflows/deploy-docs.yml` on every push to `main`.
 
 ```bash
 cd docs/site
@@ -84,7 +91,7 @@ Follow the issue-driven pipeline (see `.claude/rules/workflow.md`):
 3. **Green code** — minimum change to pass
 4. **Preflight clean** — `pytest`, `mypy`, `ruff`, zero-skip scan all green
 5. **PR opened** — title `<type>(<scope>): <summary> (closes #N)`, body has acceptance criteria + test plan
-6. **Comments addressed** — the Qodo PR bot auto-runs `/describe` + `/review`; wait for it, then fix or reply to every finding
+6. **Comments addressed** — OpenCodeReview auto-reviews on open and re-runs on `/review`; wait for it, then fix or reply to every finding
 7. **Merge** — squash, delete branch
 
 ## Grounding rules

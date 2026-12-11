@@ -8,7 +8,7 @@ had the same problem and #611 fixed it there. This test pins them so a surface
 change that leaves the prose stale fails the suite.
 
 Scope: hand-written *current-state* prose under ``docs/site`` (plus the config
-and generator). Excluded:
+and generator) and the repo README. Excluded:
 
 - ``changelog.md`` — historical entries legitimately name old counts (e.g.
   "was 192") and must not be rewritten.
@@ -31,6 +31,14 @@ from tests.helpers import list_all_tools
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE = REPO_ROOT / "docs" / "site"
 
+# The published stable surface (the latest non-prerelease release). This branch
+# is the beta line, so the live registry is larger; the docs are allowed to
+# state both. Update alongside a stable release.
+STABLE_TOOLS = 208
+# Categories the stable release ships. Stated next to STABLE_TOOLS on the
+# version page; the beta line may add a toolset before stable does.
+STABLE_TOOLSETS = 29
+
 # Files whose counts are historical or generated, not current-state prose.
 _EXCLUDE_FILES = {"changelog.md", "reference-toolsets.md"}
 
@@ -39,10 +47,16 @@ _EXCLUDE_FILES = {"changelog.md", "reference-toolsets.md"}
 # DEFAULT surface (core + inspection only). "N tools" must be one of those; a
 # number that is neither is drift.
 _PATTERNS: list[tuple[re.Pattern[str], tuple[str, ...]]] = [
-    (re.compile(r"\b(\d+)\s+toolsets\b"), ("toolsets",)),
-    (re.compile(r"\b(\d+)\s+categor(?:y|ies)\b"), ("toolsets",)),
-    (re.compile(r"\b(\d+)-tool\b"), ("tools", "default_tools")),
-    (re.compile(r"\b(\d+)\s+tools\b"), ("tools", "default_tools")),
+    (re.compile(r"\b(\d+)\s+toolsets\b"), ("toolsets", "gated_toolsets")),
+    (re.compile(r"\b(\d+)\s+categor(?:y|ies)\b"), ("toolsets", "stable_toolsets")),
+    # "(**201** on stable)" and "28 toggleable / further toolsets": the
+    # stable count and the gated subset are stated without the exact
+    # "N tools" / "N toolsets" shape.
+    (re.compile(r"\(\*\*(\d+)\*\* on stable\)"), ("stable_tools",)),
+    (re.compile(r"\b(\d+)\s+toggleable\s+toolsets\b"), ("gated_toolsets",)),
+    (re.compile(r"\b(\d+)\s+further\s+toolsets\b"), ("gated_off_toolsets",)),
+    (re.compile(r"\b(\d+)-tool\b"), ("tools", "default_tools", "stable_tools")),
+    (re.compile(r"\b(\d+)\s+tools\b"), ("tools", "default_tools", "stable_tools")),
 ]
 
 # A generated per-section line, e.g. "9 tools." on its own line — a count of one
@@ -55,14 +69,19 @@ def _live_counts() -> dict[str, int]:
     server = create_server()
     asyncio.run(register_tool_transform(server))
     tools = asyncio.run(list_all_tools(server))
-    default = sum(
-        1 for t in tools if {"core", "inspection"} & set(t.tags or [])
-    )
+    default = sum(1 for t in tools if {"core", "inspection"} & set(t.tags or []))
     return {
         "tools": len(tools),
         "toolsets": len(TOOLSETS) + 1,  # +1: always-on core
         "default_tools": default,  # the core + inspection surface (24)
-        "gated_toolsets": len(TOOLSETS) - 1,  # all but core and inspection
+        "gated_toolsets": len(TOOLSETS),  # all but core (inspection is toggleable)
+        "gated_off_toolsets": len(TOOLSETS) - 1,  # disabled by default (not inspection)
+        # The published stable surface, stated in README + which-version.md.
+        # This branch is the beta line (``tools`` above); stable ships fewer
+        # tools. Bump this when a stable release changes the surface — the
+        # release notes state the number.
+        "stable_tools": STABLE_TOOLS,
+        "stable_toolsets": STABLE_TOOLSETS,
     }
 
 
@@ -77,6 +96,8 @@ def _scanned_files() -> list[Path]:
             continue
         if path.suffix in {".md", ".mjs", ".mts", ".ts"}:
             files.append(path)
+    # The GitHub front door states the same current-surface counts.
+    files.append(REPO_ROOT / "README.md")
     return files
 
 

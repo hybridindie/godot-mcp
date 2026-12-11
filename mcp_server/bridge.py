@@ -41,9 +41,7 @@ from mcp_server.models.envelope import CommandEnvelope, ErrorCode, ResponseEnvel
 
 # Injectable transport seams (tests pass fakes; production uses the defaults).
 Connector = Callable[[str], Awaitable[Connection]]
-Serve = Callable[
-    [Callable[[Connection], Awaitable[None]], str, int, int], Awaitable[Server]
-]
+Serve = Callable[[Callable[[Connection], Awaitable[None]], str, int, int], Awaitable[Server]]
 Sleep = Callable[[float], Awaitable[None]]
 
 # Re-exported for existing importers (fakes, type aliases); the helpers module
@@ -90,6 +88,9 @@ class Bridge:
         self._last_heartbeat: float | None = None
         self._pending_commands: dict[str, str] = {}
         self._pending_started: dict[str, float] = {}
+        # #905: each pending request's own deadline (start + effective timeout),
+        # so silence during a synchronous command reads busy until it expires.
+        self._pending_deadline: dict[str, float] = {}
         self._counter = 0
         # Serialises peer adoption so two near-simultaneous editor connections can't
         # race to swap _conn/_reader and leave two readers resolving futures (#276 review).
@@ -123,6 +124,14 @@ class Bridge:
         # needs — today the enabled toolset set. Injected by server.py; None in
         # unit tests that don't care.
         self.on_peer_ready: Callable[[], Awaitable[None]] | None = None
+        # #978: the dock's approval-mode control is an addon→server control
+        # message. Synchronous (it updates the policy and schedules the echo push),
+        # so the read loop never blocks. Injected by server.py; None in unit tests.
+        self.on_approval_mode_change: Callable[[dict[str, Any]], None] | None = None
+        # #880: the addon reports a scene/selection change; the server publishes
+        # resource updates to open listen streams. Synchronous (it schedules the
+        # async fan-out) so the read loop never blocks. Injected by server.py.
+        self.on_resource_changed: Callable[[list[str]], None] | None = None
         # #802: the addon sends a debounced control message when the project
         # filesystem changes; the server coalesces it into a project-tool rescan.
         # Synchronous on purpose (it only schedules a task) so the read loop never
@@ -147,6 +156,25 @@ class Bridge:
     def connected(self) -> bool:
         return self._conn is not None
 
+    def disconnected_hint(self) -> str:
+        """An actionable ``BRIDGE_DISCONNECTED`` hint (#883).
+
+        When the listener never bound, name the bind cause and the fix instead
+        of sending the agent to check an editor that cannot connect.
+        """
+        if self.bind_error:
+            return (
+                f"The bridge listener could not bind {self.url}: {self.bind_error}. "
+                "Another godot-mcp server or process may own that port. Run one "
+                "server per editor, or set GODOT_MCP_BRIDGE_URL to a free port on "
+                "both the server and the editor. godot_health_check reports "
+                "bridge_bind_error."
+            )
+        return (
+            "Godot is not connected to the bridge. Open the editor with the "
+            "godot_mcp addon enabled."
+        )
+
     @property
     def url(self) -> str:
         return self._config.url
@@ -155,10 +183,14 @@ class Bridge:
     def editor_status(self) -> str:
         """Readiness snapshot: ready/importing/modal/busy/stale/disconnected/unknown (#762).
 
-        ``busy`` means a *mutating* command (one in ``_mutating_commands``) is in
-        flight: the editor runs commands serially, so a second mutation is refused
-        rather than queued behind it. A pending read never makes the editor busy,
-        so parallel read + mutate tool calls keep working (#874).
+        While heartbeats arrive, ``busy`` means a *mutating* command (one in
+        ``_mutating_commands``) is in flight: the editor runs commands serially, so a
+        second mutation is refused rather than queued behind it, and a pending read
+        never makes the editor busy, so parallel read + mutate calls keep working
+        (#874). When heartbeats stop, the editor is executing a command
+        synchronously, so ``busy`` means *any* pending command (read or mutation)
+        that is still within its own timeout; past that, or with nothing pending,
+        it is ``stale`` (#905).
         """
         if not self.connected:
             return "disconnected"
@@ -167,7 +199,10 @@ class Bridge:
             # Heartbeats are the liveness signal: a slow in-flight command
             # (e.g. a 6s bake) is busy, not stale, while they keep arriving (#873).
             if now - self._last_heartbeat > _STALE_AFTER_SECONDS:
-                return "stale"
+                # The addon sends heartbeats from the same main-thread frame that
+                # runs commands, so silence while a command is in flight means the
+                # editor is executing it: busy until its own deadline passes (#905).
+                return "busy" if self._oldest_pending_within_deadline(now) else "stale"
             if self._mutation_pending():
                 return "busy"
             return self._editor_status or "unknown"
@@ -179,6 +214,14 @@ class Bridge:
                 return "stale"
             return "busy" if self._mutation_pending() else "unknown"
         return "unknown"
+
+    def _oldest_pending_within_deadline(self, now: float) -> bool:
+        """True when the oldest in-flight command has not outlived its own timeout (#905)."""
+        if not self._pending_started:
+            return False
+        oldest = min(self._pending_started, key=self._pending_started.__getitem__)
+        deadline = self._pending_deadline.get(oldest)
+        return deadline is not None and now <= deadline
 
     def _mutation_pending(self) -> bool:
         """True while any in-flight command is mutating/destructive (#874)."""
@@ -242,9 +285,7 @@ class Bridge:
                         # Best-effort push (issue #521): an old addon that lacks
                         # cmd_server_hello answers "Unknown command" — ignored
                         # here, the dock just keeps showing the Godot version.
-                        await self.send(
-                            "cmd_server_hello", {"version": __version__}, timeout=5.0
-                        )
+                        await self.send("cmd_server_hello", {"version": __version__}, timeout=5.0)
         return self._addon_info
 
     async def serve(self) -> None:
@@ -422,9 +463,7 @@ class Bridge:
         # A short handshake budget: the addon sends auth right after the
         # websocket opens (or never — that's the refusal case). A full request
         # timeout here would stall the listener on a silent peer.
-        deadline = asyncio.get_running_loop().time() + min(
-            2.0, self._config.request_timeout
-        )
+        deadline = asyncio.get_running_loop().time() + min(2.0, self._config.request_timeout)
         skipped: list[str | bytes] = []
         while True:
             try:
@@ -504,7 +543,7 @@ class Bridge:
         conn = self._conn
         if conn is None:
             return ResponseEnvelope.failure(
-                "-", ErrorCode.BRIDGE_DISCONNECTED, "Godot is not connected to the bridge."
+                "-", ErrorCode.BRIDGE_DISCONNECTED, self.disconnected_hint()
             )
 
         msg_id = self._next_id()
@@ -513,33 +552,41 @@ class Bridge:
         self._pending[msg_id] = future
         self._pending_commands[msg_id] = command
         self._pending_started[msg_id] = self._clock()
+        effective_timeout = timeout if timeout is not None else self._config.request_timeout
+        self._pending_deadline[msg_id] = self._pending_started[msg_id] + effective_timeout
 
         try:
-            await conn.send(envelope.model_dump_json())
-        except Exception:
-            # The transport dropped mid-send: don't leak the waiter or raise.
-            self._pending.pop(msg_id, None)
-            self._pending_commands.pop(msg_id, None)
-            self._pending_started.pop(msg_id, None)
-            if not future.done():
-                future.cancel()
-            # #635: fail the wider pending set only when THIS conn is still the
-            # active peer; a stale send (replaced mid-flight) must not fail the
-            # new peer's requests.
-            if self._conn is conn:
-                self._conn = None
-                self._fail_pending("BRIDGE_DISCONNECTED", "Editor connection lost.")
-            return ResponseEnvelope.failure(
-                msg_id, ErrorCode.BRIDGE_DISCONNECTED, "Lost connection to Godot while sending."
-            )
-        response = await self._await_response(msg_id, future, timeout)
-        self._pending_commands.pop(msg_id, None)
-        self._pending_started.pop(msg_id, None)
+            try:
+                await conn.send(envelope.model_dump_json())
+            except Exception:
+                # The transport dropped mid-send: don't leak the waiter or raise.
+                if not future.done():
+                    future.cancel()
+                # #635: fail the wider pending set only when THIS conn is still the
+                # active peer; a stale send (replaced mid-flight) must not fail the
+                # new peer's requests.
+                if self._conn is conn:
+                    self._conn = None
+                    self._fail_pending("BRIDGE_DISCONNECTED", "Editor connection lost.")
+                return ResponseEnvelope.failure(
+                    msg_id, ErrorCode.BRIDGE_DISCONNECTED, "Lost connection to Godot while sending."
+                )
+            response = await self._await_response(msg_id, future, timeout)
+        finally:
+            # Every exit, including a caller cancelled while suspended in
+            # conn.send or the await (CancelledError is a BaseException): a leaked
+            # entry would otherwise decide editor_status (#905).
+            self._forget_pending(msg_id)
         return self._flag_may_have_applied(command, response)
 
-    def _flag_may_have_applied(
-        self, command: str, response: ResponseEnvelope
-    ) -> ResponseEnvelope:
+    def _forget_pending(self, msg_id: str) -> None:
+        """Drop every trace of one request from the pending tables."""
+        self._pending.pop(msg_id, None)
+        self._pending_commands.pop(msg_id, None)
+        self._pending_started.pop(msg_id, None)
+        self._pending_deadline.pop(msg_id, None)
+
+    def _flag_may_have_applied(self, command: str, response: ResponseEnvelope) -> ResponseEnvelope:
         """#644: a TIMEOUT on a mutating command may still apply — say so.
 
         The addon drains commands serially on the editor main thread, so a command
@@ -670,6 +717,30 @@ class Bridge:
                 except Exception:
                     logger.warning("project-tools change handler failed", exc_info=True)
             return
+        # #978: the dock's approval-mode change (control message, no waiter).
+        if isinstance(payload, dict) and payload.get("command") == "cmd_set_approval_mode":
+            params = payload.get("params")
+            if isinstance(params, dict) and self.on_approval_mode_change is not None:
+                try:
+                    self.on_approval_mode_change(params)
+                except Exception:
+                    logger.warning("approval-mode change handler failed", exc_info=True)
+            return
+        # #880: scene/selection resource change from the addon (control message,
+        # no waiter). Only godot:// URIs are forwarded; bridge.py cannot import
+        # the resource registry to membership-check them (resources.context
+        # imports this module).
+        if isinstance(payload, dict) and payload.get("command") == "cmd_resource_changed":
+            params = payload.get("params")
+            uris = params.get("uris") if isinstance(params, dict) else None
+            if isinstance(uris, list) and self.on_resource_changed is not None:
+                known = [uri for uri in uris if isinstance(uri, str) and uri.startswith("godot://")]
+                if known:
+                    try:
+                        self.on_resource_changed(known)
+                    except Exception:
+                        logger.warning("resource-change handler failed", exc_info=True)
+            return
         try:
             response = ResponseEnvelope.model_validate(payload)
         except ValueError:
@@ -677,6 +748,7 @@ class Bridge:
             return
         self._pending_commands.pop(response.id, None)
         self._pending_started.pop(response.id, None)
+        self._pending_deadline.pop(response.id, None)
         future = self._pending.pop(response.id, None)
         if future is not None and not future.done():
             future.set_result(response)
@@ -709,6 +781,7 @@ class Bridge:
         self._pending.clear()
         self._pending_commands.clear()
         self._pending_started.clear()
+        self._pending_deadline.clear()
 
     def _next_id(self) -> str:
         self._counter += 1

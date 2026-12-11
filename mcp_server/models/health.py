@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel
 
 
@@ -13,6 +15,10 @@ class HealthStatus(BaseModel):
     transport: str
     bridge_url: str
     bridge_connected: bool
+    # The engine actually attached (from the peer hello), and how it relates to
+    # the support surface. None/"disconnected" when no editor is connected.
+    godot_version: str | None = None
+    godot_support: dict[str, Any] | None = None
     # The connected addon's version (from the handshake, #530) and a hint when it
     # differs from the server's (#629). Both None when no addon is connected or it
     # predates the handshake.

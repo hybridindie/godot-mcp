@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from mcp_server.approval_mode import ApprovalMode, parse_approval_mode
+
 DEFAULT_BRIDGE_URL = "ws://localhost:9080"
 DEFAULT_REQUEST_TIMEOUT = 10.0
 # #875: task-enabled tools (e.g. a navigation bake) can outlast the default
@@ -26,6 +28,7 @@ DEFAULT_MAX_INBOUND_MESSAGE_BYTES = 32 * 1024 * 1024
 # MCP HTTP transport defaults (distinct from Godot's bridge port 9080).
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 9090
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 
 # Environment overrides.
 BRIDGE_URL_ENV = "GODOT_MCP_BRIDGE_URL"
@@ -35,7 +38,16 @@ BRIDGE_TOKEN_ENV = "GODOT_MCP_BRIDGE_TOKEN"  # pragma: allowlist secret (env var
 # HTTP Host/Origin protection (issue #636). Unset = "auto" (protect loopback);
 # set "false" to opt out, or "true"/"strict" to validate every request.
 HOST_ORIGIN_PROTECTION_ENV = "GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION"
+# Remote HTTP transport encryption (#882). A non-loopback bind needs TLS, either
+# native (cert + key passed to uvicorn) or declared as terminated in front with
+# the explicit insecure opt-out.
+HTTP_TLS_CERT_ENV = "GODOT_MCP_HTTP_TLS_CERT"
+HTTP_TLS_KEY_ENV = "GODOT_MCP_HTTP_TLS_KEY"
+HTTP_ALLOW_INSECURE_ENV = "GODOT_MCP_HTTP_ALLOW_INSECURE"
 LONG_REQUEST_TIMEOUT_ENV = "GODOT_MCP_LONG_REQUEST_TIMEOUT"
+# Operator approval mode (ADR 0002, #976). One stated choice over the ADR 0001
+# approval stage; unset follows the pre-mode configuration.
+APPROVAL_MODE_ENV = "GODOT_MCP_APPROVAL_MODE"
 
 Transport = Literal["stdio", "http"]
 HostOriginProtection = bool | Literal["auto"]
@@ -117,9 +129,11 @@ class ServerConfig(BaseModel):
     ``http`` exposes the server over Streamable HTTP for clients that want a
     long-lived shared server.
 
-    There is no per-mode "permission" gate: safety is enforced by per-tool
-    ``safety_class`` + ``dry_run``/``confirm`` (issue #14), plus the optional
-    human-in-the-loop :class:`~mcp_server.safety.ApprovalGate` webhook below.
+    There is one operator-selected ``approval_mode`` (ADR 0002) over the
+    per-tool ``safety_class`` + ``dry_run``/``confirm`` rules (issue #14) and
+    the optional :class:`~mcp_server.safety.ApprovalGate` backends below. The
+    mode decides how much human friction an approval-gated call gets; every
+    other gate (toolset, readiness, containment, dry_run) still runs.
     """
 
     bridge: BridgeConfig = Field(default_factory=BridgeConfig)
@@ -144,14 +158,28 @@ class ServerConfig(BaseModel):
     # mutating/destructive tool returns an InputRequiredResult (an elicitation
     # the client fulfils and re-calls) instead of raising. Durable + stateless;
     # see .claude/rules/async-patterns.md. Ignored when a webhook is set
-    # (the webhook path keeps its existing raise-on-deny behavior).
+    # (the webhook path keeps its existing raise-on-deny behavior). Deprecated
+    # as policy by ADR 0002: unset approval_mode maps it to `ask`.
     approval_require: bool = False
+    # Operator approval mode (ADR 0002, #976): ask / default / auto / yolo.
+    # `default` keeps the pre-mode thresholds; one deliberate exception (ADR
+    # 0002): a self-minted consent secret no longer skips an enabled guard.
+    approval_mode: ApprovalMode = ApprovalMode.DEFAULT
+    # Where the mode came from, for the startup log: an explicit CLI flag, the
+    # env var, the deprecated APPROVAL_REQUIRE mapping, or the built-in default.
+    approval_mode_source: Literal["cli", "env", "legacy_require", "default"] = "default"
     # Consent-token HMAC key (#759). Unset → a random per-process key (tokens do
     # not survive a restart; fine for a short-lived local token).
     consent_secret: str | None = None
     # HTTP transport auth (issue #226). Opt-in: loopback HTTP is allowed without a
     # token; a non-loopback bind requires a token or the server refuses to start.
     auth_token: str | None = None
+    # Remote HTTP transport encryption (#882): native TLS via uvicorn, or an
+    # explicit opt-out when a trusted proxy terminates TLS. A non-loopback bind
+    # requires one of the two after the token check; loopback is unchanged.
+    http_tls_cert: str | None = None
+    http_tls_key: str | None = None
+    http_allow_insecure: bool = False
     # HTTP DNS-rebinding protection (issue #636). FastMCP's HostOriginGuardMiddleware
     # ships off; default "auto" validates the Host header (and a browser Origin) for
     # a loopback-bound server — a foreign Host yields 421, a foreign Origin 403,
@@ -165,6 +193,23 @@ class ServerConfig(BaseModel):
     @classmethod
     def from_env(cls) -> ServerConfig:
         """Build full server config from the environment."""
+        approval_require = os.environ.get("GODOT_MCP_APPROVAL_REQUIRE", "").lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        raw_mode = os.environ.get(APPROVAL_MODE_ENV)
+        if raw_mode:
+            approval_mode = parse_approval_mode(raw_mode)
+            approval_mode_source: Literal["env", "legacy_require", "default"] = "env"
+        elif approval_require:
+            # ADR 0002: the deprecated guard flag keeps its behaviour by
+            # mapping to `ask`; an explicit mode always wins.
+            approval_mode = ApprovalMode.ASK
+            approval_mode_source = "legacy_require"
+        else:
+            approval_mode = ApprovalMode.DEFAULT
+            approval_mode_source = "default"
         return cls(
             bridge=BridgeConfig.from_env(),
             transport=_parse_transport(os.environ.get("GODOT_MCP_TRANSPORT", "stdio")),
@@ -177,10 +222,15 @@ class ServerConfig(BaseModel):
             approval_timeout=float(os.environ.get("GODOT_MCP_APPROVAL_TIMEOUT", 30.0)),
             approval_fail_open=os.environ.get("GODOT_MCP_APPROVAL_FAIL_OPEN", "false").lower()
             in ("1", "true", "yes"),
-            approval_require=os.environ.get("GODOT_MCP_APPROVAL_REQUIRE", "").lower()
-            in ("1", "true", "yes"),
+            approval_require=approval_require,
+            approval_mode=approval_mode,
+            approval_mode_source=approval_mode_source,
             consent_secret=os.environ.get("GODOT_MCP_CONSENT_SECRET") or None,
             auth_token=os.environ.get("GODOT_MCP_AUTH_TOKEN"),
+            http_tls_cert=os.environ.get(HTTP_TLS_CERT_ENV) or None,
+            http_tls_key=os.environ.get(HTTP_TLS_KEY_ENV) or None,
+            http_allow_insecure=os.environ.get(HTTP_ALLOW_INSECURE_ENV, "").lower()
+            in ("1", "true", "yes"),
             http_host_origin_protection=_parse_host_origin_protection(
                 os.environ.get(HOST_ORIGIN_PROTECTION_ENV)
             ),
@@ -188,22 +238,47 @@ class ServerConfig(BaseModel):
             in ("1", "true", "yes"),
         )
 
-    def validate_http_auth(self) -> None:
-        """Refuse a non-loopback HTTP bind unless an auth token is configured.
+    @property
+    def http_tls_enabled(self) -> bool:
+        """True when native TLS has both a certificate and a key (#882)."""
+        return bool(self.http_tls_cert and self.http_tls_key)
 
-        Loopback (127.0.0.1 / localhost) is the default and safe without auth.
-        Binding off-loopback exposes unauthenticated code execution (write_script,
-        run_and_capture, export) — require a token or fail fast with a clear error.
-        stdio is never gated (local subprocess).
+    @property
+    def http_bind_is_loopback(self) -> bool:
+        """True for the loopback hosts that need neither a token nor TLS (#882)."""
+        return self.host in LOOPBACK_HOSTS
+
+    def validate_http_auth(self) -> None:
+        """Refuse an unsafe remote HTTP bind (#226/#882).
+
+        Loopback (127.0.0.1 / localhost / ::1) is the default and needs neither a
+        token nor TLS. A non-loopback bind exposes code execution (write_script,
+        run_and_capture, export), so it requires a bearer token **and** transport
+        encryption: native TLS (cert + key) or an explicit
+        ``GODOT_MCP_HTTP_ALLOW_INSECURE=true`` for a trusted TLS-terminating
+        proxy. stdio is never gated (local subprocess).
         """
         if self.transport != "http":
             return
-        if self.auth_token:
-            return
-        host = self.host
-        if host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        if bool(self.http_tls_cert) != bool(self.http_tls_key):
             raise ValueError(
-                f"HTTP transport bound to {host} (non-loopback) without GODOT_MCP_AUTH_TOKEN. "
-                "Binding off-loopback exposes unauthenticated code execution. "
-                "Set GODOT_MCP_AUTH_TOKEN to a bearer token, or bind 127.0.0.1."
+                "Set both GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY (or neither)."
+            )
+        if self.http_bind_is_loopback:
+            return
+        if not self.auth_token:
+            raise ValueError(
+                f"HTTP transport bound to {self.host} (non-loopback) without "
+                "GODOT_MCP_AUTH_TOKEN. Binding off-loopback exposes unauthenticated "
+                "code execution. Set GODOT_MCP_AUTH_TOKEN to a bearer token, then "
+                "configure TLS (GODOT_MCP_HTTP_TLS_CERT/KEY) or "
+                "GODOT_MCP_HTTP_ALLOW_INSECURE=true, or bind 127.0.0.1."
+            )
+        if not self.http_tls_enabled and not self.http_allow_insecure:
+            raise ValueError(
+                f"HTTP transport bound to {self.host} (non-loopback) without TLS. A "
+                "bearer token over plain HTTP is exposed on the network. Set "
+                "GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY for native TLS, "
+                "terminate TLS at a trusted proxy and set "
+                "GODOT_MCP_HTTP_ALLOW_INSECURE=true, or bind 127.0.0.1."
             )

@@ -1,16 +1,64 @@
 ---
 type: index
 title: "Toolsets & tools"
-description: "Every tool in the 201-tool surface, grouped by toolset, with safety classes."
+description: "Every tool in the 208-tool surface, grouped by toolset, with safety classes."
 created: 2026-09-19
-updated: 2026-10-24
+updated: 2026-12-11
 ---
 
 # Toolsets & tools
 
-201 tools across 29 categories. Only `core` + `inspection` are enabled by default; enable the rest with `godot_enable_toolset(category)`, which returns the enabled tools' names and input schemas so a client that never refreshes its registry can still call them. `category` also accepts a bundle (`author` / `playtest` / `ship`) or a comma-separated list, so a whole workflow is one call (#653). Class meanings: [safety classes](reference-safety-classes.md).
+208 tools across 29 categories. A toolset **is** a category — 28 toggleable plus the always-on `core` — and the tool argument is `category`. Only `core` + `inspection` are enabled by default; enable the rest with `godot_enable_toolset(category)`, which returns the enabled tools' names and input schemas so a client that never refreshes its registry can still call them. `category` also accepts a bundle (`author` / `playtest` / `ship`) or a comma-separated list, so a whole workflow is one call (#653). Class meanings: [safety classes](reference-safety-classes.md).
 
-## `analysis` — Static analysis: dependencies, signal flow, unused resources, circular deps, scene integrity.
+`godot_project_scan_tools` (issue #761) registers a project's own annotated
+functions as `godot_project_*` tools in this same toolset — see
+[Project-defined tools](guides-project-tools.md).
+
+## Jump to a toolset
+
+| Toolset | Tools | What it is for |
+|---------|------:|----------------|
+| [`analysis`](#analysis) | 10 | Static analysis: dependencies, signal flow, unused resources, circular deps, scene integrity. |
+| [`animation`](#animation) | 8 | AnimationPlayers and AnimationTrees: author animations, tracks, keyframes, state machines. |
+| [`asset_import`](#asset_import) | 3 | Import external assets (.png/.glb/.wav/…), create materials from textures, poll import status. |
+| [`audio`](#audio) | 6 | Audio players and AudioServer buses: add players, route buses, effects — with a verifiable layout read. |
+| [`batch`](#batch) | 4 | Bulk operations: find nodes by type, batch property sets, cross-scene edits, dependency analysis. |
+| [`composite`](#composite) | 4 | Macro round-trips: N editor commands in one bridge call, batch node creation, apply_node_edits. |
+| [`core`](#core) | 18 | Always-on: diagnostics, toolset management, undo, the debug_workflow recipe. |
+| [`debugger`](#debugger) | 11 | Breakpoints, force_break, stack frames/variables, expression evaluation, stepping. |
+| [`editor`](#editor) | 1 | Editor screenshots (base64 PNG) for vision-capable clients. |
+| [`export`](#export) | 3 | Export presets and headless export runs. |
+| [`input`](#input) | 7 | Input simulation and recording for a live play session. |
+| [`input_map`](#input_map) | 5 | Input Map actions in project settings: add/remove actions and events. |
+| [`inspection`](#inspection) | 11 | Read-only project/scene/node inspection. |
+| [`navigation`](#navigation) | 5 | NavigationRegion/Agent setup, navmesh baking, navigation layers. |
+| [`particles`](#particles) | 5 | GPUParticles2D/3D: create, configure materials, presets, color gradients. |
+| [`physics`](#physics) | 4 | Physics bodies, collision shapes, raycasts, layer/mask management. |
+| [`profiling`](#profiling) | 2 | Editor + running-game performance monitors (FPS, draw calls, memory). |
+| [`project`](#project) | 8 | Filesystem tree, file search, project settings, UID resolution. |
+| [`project_scaffold`](#project_scaffold) | 1 | Scaffold a new project skeleton (directories, base scenes). |
+| [`resources_edit`](#resources_edit) | 5 | Author .tres resource files, register/unregister autoloads. |
+| [`runtime`](#runtime) | 13 | Headless run + output capture; live play session lifecycle. |
+| [`scene_3d`](#scene_3d) | 8 | 3D scenes: meshes, cameras, lights, environments, GridMaps, MeshLibraries. |
+| [`scene_edit`](#scene_edit) | 24 | Create/modify/delete nodes, scripts, signals, scenes — the core authoring surface. |
+| [`scripts`](#scripts) | 6 | Read/write/patch GDScript; parse checks. |
+| [`shader`](#shader) | 6 | Author .gdshader files, assign materials, set/verify uniform params, compile-validate. |
+| [`testing`](#testing) | 5 | Assertions, test scenarios, stress fuzz, screenshot diffing. |
+| [`theme_ui`](#theme_ui) | 5 | Theme authoring: create themes, set colors/fonts/styleboxes, UI element styling. |
+| [`tilemap`](#tilemap) | 9 | TileMapLayers: create, set cells, fill rects, TileSet authoring. |
+| [`visual_shader`](#visual_shader) | 11 | VisualShader graphs: nodes, connections, constants, groups. |
+
+## Workflow bundles
+
+A bundle enables several toolsets in one call — `godot_enable_toolset("author")` — instead of one per category.
+
+| Bundle | Toolsets it enables |
+|--------|---------------------|
+| `author` | [`scene_edit`](#scene_edit) · [`scripts`](#scripts) · [`resources_edit`](#resources_edit) · [`project`](#project) · [`shader`](#shader) · [`visual_shader`](#visual_shader) · [`theme_ui`](#theme_ui) · [`tilemap`](#tilemap) · [`scene_3d`](#scene_3d) · [`particles`](#particles) · [`physics`](#physics) · [`animation`](#animation) · [`navigation`](#navigation) · [`audio`](#audio) |
+| `playtest` | [`runtime`](#runtime) · [`input`](#input) · [`input_map`](#input_map) · [`testing`](#testing) · [`debugger`](#debugger) · [`profiling`](#profiling) |
+| `ship` | [`export`](#export) · [`project_scaffold`](#project_scaffold) |
+
+## `analysis` — Static analysis: dependencies, signal flow, unused resources, circular deps, scene integrity. {#analysis}
 
 10 tools.
 
@@ -27,7 +75,7 @@ updated: 2026-10-24
 | `godot_analysis_validate_project` | read_only |
 | `godot_analysis_validate_scene_integrity` | read_only |
 
-## `animation` — AnimationPlayers and AnimationTrees: author animations, tracks, keyframes, state machines.
+## `animation` — AnimationPlayers and AnimationTrees: author animations, tracks, keyframes, state machines. {#animation}
 
 8 tools.
 
@@ -42,7 +90,7 @@ updated: 2026-10-24
 | `godot_animation_list_animations` | read_only |
 | `godot_animation_set_blend_tree_node` | mutating |
 
-## `asset_import` — Import external assets (.png/.glb/.wav/…), create materials from textures, poll import status.
+## `asset_import` — Import external assets (.png/.glb/.wav/…), create materials from textures, poll import status. {#asset_import}
 
 3 tools.
 
@@ -52,7 +100,7 @@ updated: 2026-10-24
 | `godot_asset_import_create_material_from_textures` | mutating |
 | `godot_asset_import_get_status` | read_only |
 
-## `audio` — Audio players and AudioServer buses: add players, route buses, effects — with a verifiable layout read.
+## `audio` — Audio players and AudioServer buses: add players, route buses, effects — with a verifiable layout read. {#audio}
 
 6 tools.
 
@@ -65,7 +113,7 @@ updated: 2026-10-24
 | `godot_audio_remove_bus` | destructive |
 | `godot_audio_remove_bus_effect` | destructive |
 
-## `batch` — Bulk operations: find nodes by type, batch property sets, cross-scene edits, dependency analysis.
+## `batch` — Bulk operations: find nodes by type, batch property sets, cross-scene edits, dependency analysis. {#batch}
 
 4 tools.
 
@@ -76,7 +124,7 @@ updated: 2026-10-24
 | `godot_batch_get_dependencies` | read_only |
 | `godot_batch_set_property` | mutating |
 
-## `composite` — Macro round-trips: N editor commands in one bridge call, batch node creation, apply_node_edits.
+## `composite` — Macro round-trips: N editor commands in one bridge call, batch node creation, apply_node_edits. {#composite}
 
 4 tools.
 
@@ -87,7 +135,7 @@ updated: 2026-10-24
 | `godot_composite_compose_node` | mutating |
 | `godot_composite_run_commands` | mutating |
 
-## `core` — Always-on: diagnostics, toolset management, undo, the debug_workflow recipe.
+## `core` — Always-on: diagnostics, toolset management, undo, the debug_workflow recipe. {#core}
 
 18 tools.
 
@@ -112,7 +160,7 @@ updated: 2026-10-24
 | `godot_vcs_restore` | destructive |
 | `godot_vcs_snapshot` | mutating |
 
-## `debugger` — Breakpoints, force_break, stack frames/variables, expression evaluation, stepping.
+## `debugger` — Breakpoints, force_break, stack frames/variables, expression evaluation, stepping. {#debugger}
 
 11 tools.
 
@@ -130,7 +178,7 @@ updated: 2026-10-24
 | `godot_debugger_step_out` | runtime |
 | `godot_debugger_step_over` | runtime |
 
-## `editor` — Editor screenshots (base64 PNG) for vision-capable clients.
+## `editor` — Editor screenshots (base64 PNG) for vision-capable clients. {#editor}
 
 1 tools.
 
@@ -138,7 +186,7 @@ updated: 2026-10-24
 |------|-------|
 | `godot_editor_capture_screenshot` | read_only |
 
-## `export` — Export presets and headless export runs.
+## `export` — Export presets and headless export runs. {#export}
 
 3 tools.
 
@@ -148,7 +196,7 @@ updated: 2026-10-24
 | `godot_export_list_presets` | read_only |
 | `godot_export_project` | runtime |
 
-## `input` — Input simulation and recording for a live play session.
+## `input` — Input simulation and recording for a live play session. {#input}
 
 7 tools.
 
@@ -162,7 +210,7 @@ updated: 2026-10-24
 | `godot_input_simulate_mouse` | runtime |
 | `godot_input_stop_recording` | runtime |
 
-## `input_map` — Input Map actions in project settings: add/remove actions and events.
+## `input_map` — Input Map actions in project settings: add/remove actions and events. {#input_map}
 
 5 tools.
 
@@ -174,7 +222,7 @@ updated: 2026-10-24
 | `godot_input_map_get_action_events` | read_only |
 | `godot_input_map_remove_action` | destructive |
 
-## `inspection` — Read-only project/scene/node inspection.
+## `inspection` — Read-only project/scene/node inspection. {#inspection}
 
 11 tools.
 
@@ -192,7 +240,7 @@ updated: 2026-10-24
 | `godot_inspection_list_scenes` | read_only |
 | `godot_inspection_snapshot_subtree` | read_only |
 
-## `navigation` — NavigationRegion/Agent setup, navmesh baking, navigation layers.
+## `navigation` — NavigationRegion/Agent setup, navmesh baking, navigation layers. {#navigation}
 
 5 tools.
 
@@ -204,7 +252,7 @@ updated: 2026-10-24
 | `godot_navigation_setup_agent` | mutating |
 | `godot_navigation_setup_region` | mutating |
 
-## `particles` — GPUParticles2D/3D: create, configure materials, presets, color gradients.
+## `particles` — GPUParticles2D/3D: create, configure materials, presets, color gradients. {#particles}
 
 5 tools.
 
@@ -216,7 +264,7 @@ updated: 2026-10-24
 | `godot_particles_set_color_gradient` | mutating |
 | `godot_particles_set_material` | mutating |
 
-## `physics` — Physics bodies, collision shapes, raycasts, layer/mask management.
+## `physics` — Physics bodies, collision shapes, raycasts, layer/mask management. {#physics}
 
 4 tools.
 
@@ -227,7 +275,7 @@ updated: 2026-10-24
 | `godot_physics_setup_body` | mutating |
 | `godot_physics_setup_collision` | mutating |
 
-## `profiling` — Editor + running-game performance monitors (FPS, draw calls, memory).
+## `profiling` — Editor + running-game performance monitors (FPS, draw calls, memory). {#profiling}
 
 2 tools.
 
@@ -236,7 +284,7 @@ updated: 2026-10-24
 | `godot_profiling_get_editor_performance` | read_only |
 | `godot_profiling_get_performance_monitors` | read_only |
 
-## `project` — Filesystem tree, file search, project settings, UID resolution.
+## `project` — Filesystem tree, file search, project settings, UID resolution. {#project}
 
 8 tools.
 
@@ -251,11 +299,7 @@ updated: 2026-10-24
 | `godot_project_search_files` | read_only |
 | `godot_project_set_setting` | destructive |
 
-`godot_project_scan_tools` (issue #761) registers a project's own annotated
-functions as `godot_project_*` tools in this same toolset — see
-[Project-defined tools](guides-project-tools.md).
-
-## `project_scaffold` — Scaffold a new project skeleton (directories, base scenes).
+## `project_scaffold` — Scaffold a new project skeleton (directories, base scenes). {#project_scaffold}
 
 1 tools.
 
@@ -263,7 +307,7 @@ functions as `godot_project_*` tools in this same toolset — see
 |------|-------|
 | `godot_project_scaffold` | destructive |
 
-## `resources_edit` — Author .tres resource files, register/unregister autoloads.
+## `resources_edit` — Author .tres resource files, register/unregister autoloads. {#resources_edit}
 
 5 tools.
 
@@ -275,9 +319,9 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_resources_edit_set_resource_property` | mutating |
 | `godot_resources_edit_unregister_autoload` | destructive |
 
-## `runtime` — Headless run + output capture; live play session lifecycle.
+## `runtime` — Headless run + output capture; live play session lifecycle. {#runtime}
 
-11 tools.
+13 tools.
 
 | Tool | Class |
 |------|-------|
@@ -286,14 +330,16 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_runtime_get_game_output` | read_only |
 | `godot_runtime_get_game_scene_tree` | read_only |
 | `godot_runtime_get_property_samples` | read_only |
+| `godot_runtime_get_velocity_at_point` | read_only |
 | `godot_runtime_is_playing` | read_only |
 | `godot_runtime_monitor_property` | runtime |
+| `godot_runtime_physics_space_query` | read_only |
 | `godot_runtime_play_scene` | runtime |
 | `godot_runtime_read_property` | read_only |
 | `godot_runtime_run_and_capture` | runtime |
 | `godot_runtime_stop_scene` | runtime |
 
-## `scene_3d` — 3D scenes: meshes, cameras, lights, environments, GridMaps, MeshLibraries.
+## `scene_3d` — 3D scenes: meshes, cameras, lights, environments, GridMaps, MeshLibraries. {#scene_3d}
 
 8 tools.
 
@@ -308,7 +354,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_scene_3d_setup_environment` | mutating |
 | `godot_scene_3d_setup_lighting` | mutating |
 
-## `scene_edit` — Create/modify/delete nodes, scripts, signals, scenes — the core authoring surface.
+## `scene_edit` — Create/modify/delete nodes, scripts, signals, scenes — the core authoring surface. {#scene_edit}
 
 24 tools.
 
@@ -339,7 +385,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_scene_edit_set_editable_children` | mutating |
 | `godot_scene_edit_set_node_property` | mutating |
 
-## `scripts` — Read/write/patch GDScript; parse checks.
+## `scripts` — Read/write/patch GDScript; parse checks. {#scripts}
 
 6 tools.
 
@@ -352,7 +398,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_scripts_read` | read_only |
 | `godot_scripts_write` | mutating |
 
-## `shader` — Author .gdshader files, assign materials, set/verify uniform params, compile-validate.
+## `shader` — Author .gdshader files, assign materials, set/verify uniform params, compile-validate. {#shader}
 
 6 tools.
 
@@ -365,7 +411,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_shader_set_param` | mutating |
 | `godot_shader_validate` | read_only |
 
-## `testing` — Assertions, test scenarios, stress fuzz, screenshot diffing.
+## `testing` — Assertions, test scenarios, stress fuzz, screenshot diffing. {#testing}
 
 5 tools.
 
@@ -377,7 +423,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_testing_run_test_scenario` | runtime |
 | `godot_testing_run_tests` | runtime |
 
-## `theme_ui` — Theme authoring: create themes, set colors/fonts/styleboxes, UI element styling.
+## `theme_ui` — Theme authoring: create themes, set colors/fonts/styleboxes, UI element styling. {#theme_ui}
 
 5 tools.
 
@@ -389,7 +435,7 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_theme_ui_set_font_size` | mutating |
 | `godot_theme_ui_set_stylebox` | mutating |
 
-## `tilemap` — TileMapLayers: create, set cells, fill rects, TileSet authoring.
+## `tilemap` — TileMapLayers: create, set cells, fill rects, TileSet authoring. {#tilemap}
 
 9 tools.
 
@@ -405,15 +451,20 @@ functions as `godot_project_*` tools in this same toolset — see
 | `godot_tilemap_layers` | read_only |
 | `godot_tilemap_set_cell` | mutating |
 
-## `visual_shader` — VisualShader graphs: nodes, connections, constants.
+## `visual_shader` — VisualShader graphs: nodes, connections, constants, groups. {#visual_shader}
 
-6 tools.
+11 tools.
 
 | Tool | Class |
 |------|-------|
+| `godot_visual_shader_add_group_node` | mutating |
 | `godot_visual_shader_add_node` | mutating |
 | `godot_visual_shader_connect_nodes` | mutating |
 | `godot_visual_shader_create` | mutating |
+| `godot_visual_shader_create_group` | mutating |
 | `godot_visual_shader_list_node_types` | read_only |
 | `godot_visual_shader_read` | read_only |
+| `godot_visual_shader_remove_group` | destructive |
+| `godot_visual_shader_remove_group_node` | destructive |
+| `godot_visual_shader_rename_group` | mutating |
 | `godot_visual_shader_set_node_param` | mutating |

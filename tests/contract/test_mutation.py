@@ -367,17 +367,13 @@ async def test_delete_without_confirm_is_blocked() -> None:
 
 
 async def test_delete_with_confirm_proceeds() -> None:
+    """No approval is configured here, so ``confirm`` is the guard (#968)."""
     server, conn = _build()
     async with Client(server) as client:
         await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
-        described = await client.call_tool(
-            "godot_describe_tool",
-            {"tool": "godot_scene_edit_delete_node", "args": {"node_path": "Player"}},
-        )
-        token = described.structured_content["token"]
         result = await client.call_tool(
             "godot_scene_edit_delete_node",
-            {"node_path": "Player", "consent": token},
+            {"node_path": "Player", "confirm": True},
         )
     assert result.structured_content["deleted"] is True
     assert "cmd_delete_node" in _commands(conn)

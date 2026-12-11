@@ -9,7 +9,7 @@ building Godot games through the MCP tools. Two categories:
   prevention (rendering, physics, autoloads, GDScript gotchas, scene
   authoring).
 
-The skills document the surface as of **2026.11.04**. `godot-getting-started`
+The skills document the surface as of **2026.12.12b1**. `godot-getting-started`
 teaches how to check the live server version (`godot_health_check`) — if the
 server you're driving is older or newer, trust `godot_get_server_info()`'s
 inventory over anything the skills state, and read the live counts from
@@ -26,7 +26,11 @@ Install them once and your agent has the right guidance at the right time.
 The companion **documentation site** is at https://hybridindie.github.io/godot-mcp/ — for
 LLM agents, [`llms.txt`](https://hybridindie.github.io/godot-mcp/llms.txt) and
 [`llms-full.txt`](https://hybridindie.github.io/godot-mcp/llms-full.txt) serve the same
-docs in agent-friendly markdown.
+docs in agent-friendly markdown. The
+[Cookbook](https://hybridindie.github.io/godot-mcp/guides-cookbook.html) has
+copy-ready call/response recipes for every toolset, and the
+[walkthrough](https://hybridindie.github.io/godot-mcp/guides-walkthrough.html)
+is one continuous build.
 
 ---
 
@@ -48,7 +52,9 @@ cp -r godot-getting-started godot-playtest-and-debug godot-expert \
 
 Copy **all three** folders — `godot-getting-started/`, `godot-playtest-and-debug/`,
 and `godot-expert/` — and keep `godot-expert/references/` intact: its 12 guides load
-on demand. Then reload your skills.
+on demand. `godot-getting-started/references/` (the gated-toolset map and the
+result-field catalogue) loads the same way — keep it with the skill. Then reload
+your skills.
 
 ### Verify
 
@@ -99,16 +105,17 @@ unconfirmed destructive edits.
 
 **Triggers on:** the start of any Godot task when the MCP tools are available:
 "create a script", "add a node", "edit the scene", "set a property", "attach a
-script". Also on "Godot Editor MCP tools aren't showing up" and "unknown tool from
-godot".
+script". Also on "Godot Editor MCP tools aren't showing up" and "PRECONDITION_FAILED
+from godot".
 
 **What it teaches:**
 - Checking the server version + bridge connection (`godot_health_check`, `godot_get_server_info`)
 - The toolset-gating model (enable a toolset before its tools exist; `godot_list_toolsets()` lists them all)
 - The safety convention (read-only / mutating with `dry_run` / destructive
-  with `confirm`)
+  with the approval the mode requires: a `consent` token, the guard elicitation,
+  or `confirm` under `default`; read `godot_get_server_info().approval`)
 - Using built-in workflow prompts (`/build_scene`, `/play_test`, `/author_resource`, `/export_build`, `/batch_refactor`, etc.)
-- Error recovery (`unknown tool`, `PRECONDITION_FAILED`, `BRIDGE_DISCONNECTED`)
+- Error recovery (`PRECONDITION_FAILED` + `next_call`, `BRIDGE_DISCONNECTED`)
 
 **When to use:** First thing in any session that involves Godot Editor MCP.
 

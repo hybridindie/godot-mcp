@@ -29,6 +29,19 @@ const UNDO_THRESHOLD := 20
 
 # -- file system helpers (shared by scripts, shaders, resources) --------------
 
+## "" when `path` is a res:// path contained in the project root, else a
+## specific hint for a VALIDATION_ERROR (issue #909). The contract-C1 name the
+## handlers call; the normaliser itself lives in the dependency-free leaf
+## mcp_paths.gd (MCPPaths), so type_coerce.gd can use it without a cycle.
+static func res_path_error(path: String) -> String:
+	return MCPPaths.res_path_error(path)
+
+
+## res_path_error, but "" for an empty ("not specified") or uid:// value.
+static func optional_res_path_error(path: String) -> String:
+	return MCPPaths.optional_res_path_error(path)
+
+
 ## Write text to a file (creating parent dirs) and tell the editor to re-import it.
 ## Used as the UndoRedo do/undo callback for script writes.
 func write_file_text(path: String, text: String) -> void:
@@ -240,6 +253,48 @@ func resolve_node(raw_path: Variant, fail: Callable) -> Dictionary:
 	if node == null:
 		return fail.call("RESOURCE_NOT_FOUND", "No node at '%s'." % str(raw_path))
 	return {"ok": true, "node": node}
+
+
+# -- scene tabs (#958) --------------------------------------------------------
+
+## Generation of the newest open request; an older retry chain stops as soon as
+## a new open supersedes it.
+var _reassert_token := 0
+
+## Open `scene_path` and keep re-asserting the switch for a few seconds.
+## `open_scene_from_path` returns before a just-written scene's tab is current
+## (the editor's filesystem scan is asynchronous), which leaves the previous tab
+## active even though the new scene is open. Re-opening an already-open tab
+## activates it, so retry until it is the edited root (or give up).
+func open_scene_activated(scene_path: String) -> void:
+	# A newer open supersedes any running chain: otherwise two opens less than
+	# 5 s apart alternate the active scene on their 0.2 s ticks.
+	_reassert_token += 1
+	EditorInterface.open_scene_from_path(scene_path)
+	_reassert_scene_active.call_deferred(scene_path, 0, _reassert_token)
+
+
+func _reassert_scene_active(scene_path: String, attempt: int, token: int) -> void:
+	if token != _reassert_token:
+		return  # superseded by a newer open
+	var root := EditorInterface.get_edited_scene_root()
+	if root != null and root.scene_file_path == scene_path:
+		return
+	if attempt >= 25:
+		push_warning(
+			"MCPHelpers: scene '%s' did not become active after %d attempts; the editor may be busy"
+				% [scene_path, attempt]
+		)
+		return
+	# Re-open each tick: an already-open tab is activated, and a tab that never
+	# appeared (async scan) gets another open attempt.
+	EditorInterface.open_scene_from_path(scene_path)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	tree.create_timer(0.2, true, false, true).timeout.connect(
+		_reassert_scene_active.bind(scene_path, attempt + 1, token)
+	)
 
 
 # -- persistence truth (#458) -------------------------------------------------

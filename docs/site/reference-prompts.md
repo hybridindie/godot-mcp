@@ -8,7 +8,7 @@ updated: 2026-10-18
 
 # Prompts & resources
 
-Beyond the 201 tools, the server exposes two more MCP surfaces: **prompts**
+Beyond the 208 tools, the server exposes two more MCP surfaces: **prompts**
 (step-numbered workflow templates the agent renders for guidance) and
 **resources** (read-only `godot://` snapshots the host can fetch).
 
@@ -16,7 +16,7 @@ Beyond the 201 tools, the server exposes two more MCP surfaces: **prompts**
 
 Prompts are recipes, not actions: each one is a step-numbered template naming
 *which tools to call in what order*. Clients that surface prompts show them as
-slash commands (e.g. `/mcp__godot-mcp__build_scene`). Render with
+slash commands (e.g. `/mcp__godot__build_scene`, the prefix being `/mcp__<the name you registered the server under>__`). Render with
 `list_prompts()` / `render_prompt(name, arguments)`.
 
 | Prompt | Purpose | Key tools it orchestrates |

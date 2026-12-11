@@ -13,11 +13,16 @@ from pathlib import Path
 
 from fastmcp import Client
 
-from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT
+from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
 from mcp_server.server import create_server
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE = REPO_ROOT / "docs" / "site"
+
+# The latest non-prerelease release. The docs state it in the README badge and
+# the setup pages; this branch is the beta line, so it is not ``__version__``.
+# Bump alongside a stable release.
+STABLE_VERSION = "2026.12.11"
 
 
 def _docs_sources() -> list[Path]:
@@ -39,7 +44,7 @@ def _docs_sources() -> list[Path]:
 
 
 def test_docs_do_not_link_the_missing_top_level_tutorial() -> None:
-    """The tutorial lives at ``docs/tutorial.md``; ``TUTORIAL.md`` 404s."""
+    """The walkthrough lives under ``docs/site/``; ``TUTORIAL.md`` 404s."""
     stale = [
         str(path.relative_to(REPO_ROOT))
         for path in _docs_sources()
@@ -120,8 +125,7 @@ def test_examples_claim_matches_the_survivors_project() -> None:
 
     files = list((REPO_ROOT / "examples" / "survivors" / "tests").rglob("test_*.gd"))
     tests = sum(
-        len(re.findall(r"^func test_", path.read_text(encoding="utf-8"), re.M))
-        for path in files
+        len(re.findall(r"^func test_", path.read_text(encoding="utf-8"), re.M)) for path in files
     )
     assert int(claim.group(1)) == tests
     assert int(claim.group(2)) == len(files)
@@ -161,14 +165,6 @@ def test_canonical_contract_wording_is_not_reversed() -> None:
     assert "Below the floor, the client is too new" not in contracts
 
 
-def test_agents_has_one_canonical_wiki_fabric_block() -> None:
-    """AGENTS.md is shared by every harness; keep one wiki-fabric block."""
-    text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert text.count("## wiki-fabric") == 1
-    assert "## wiki-fabric (opencode)" not in text
-    assert text.count("This project is connected to a knowledge fabric") == 1
-
-
 def test_agents_names_the_pinned_fastmcp_version() -> None:
     """AGENTS.md states the FastMCP release; keep it locked to pyproject.toml."""
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -183,3 +179,91 @@ def test_agents_names_the_pinned_fastmcp_version() -> None:
         f"AGENTS.md names FastMCP {', '.join(sorted(claims)) or '(none)'} "
         f"but pyproject.toml pins {pin.group(1)}"
     )
+
+
+def test_version_and_channel_claims_match_the_releases() -> None:
+    """Stable and beta are stated in several places; pin every one of them.
+
+    The docs are built from ``main`` (the beta line), so the beta claim must be
+    ``__version__``. The stable claim is the latest non-prerelease tag; it is a
+    constant here because the suite runs offline.
+    """
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"stable-{STABLE_VERSION}-blue.svg" in readme, (
+        f"README stable badge must name {STABLE_VERSION}"
+    )
+    assert f"releases/tag/{STABLE_VERSION}" in readme, (
+        f"README stable badge must link the {STABLE_VERSION} tag"
+    )
+    assert f"badge/version-{__version__}-" in readme, (
+        f"README version badge must name the beta {__version__}"
+    )
+
+    install = (SITE / "getting-started-install.md").read_text(encoding="utf-8")
+    assert f"stable** channel (`{STABLE_VERSION}`" in install, (
+        f"getting-started-install.md must name stable {STABLE_VERSION}"
+    )
+
+    version_page = (SITE / "which-version.md").read_text(encoding="utf-8")
+    assert f"`{STABLE_VERSION}`" in version_page
+    assert f"`{__version__}`" in version_page
+
+    # The addon download must follow the beta tag, or a beta bump ships the
+    # previous addon next to the new server (the mismatch this page prevents).
+    beta_addon = f"releases/download/{__version__}/godot_mcp_addon.zip"
+    assert beta_addon in readme, "README beta addon URL must follow __version__"
+    assert beta_addon in version_page, "which-version.md beta addon URL must follow __version__"
+
+
+def test_llms_index_mirrors_the_nav_groups() -> None:
+    """``llms.txt`` sections must list the same pages, in the same order, as the
+    nav/sidebar groups they mirror. ``loadBody`` silently drops a missing source,
+    so a page added to nav but not here would vanish from the agent index.
+    """
+    config = (SITE / ".vitepress" / "config.mts").read_text(encoding="utf-8")
+    llms = (SITE / "llms-gen.mjs").read_text(encoding="utf-8")
+
+    def to_source(link: str) -> str:
+        # The sidebar links the architecture directory; llms.txt lists its index.
+        return "architecture/index.md" if link == "/architecture/" else link.strip("/") + ".md"
+
+    def nav_links(const: str) -> list[str]:
+        block = re.search(rf"const {const} = \[(.*?)\n\]", config, re.S)
+        assert block, f"{const} array not found in config.mts"
+        return [to_source(link) for link in re.findall(r"link: '([^']+)'", block.group(1))]
+
+    def sidebar_links(group: str) -> list[str]:
+        block = re.search(rf"text: '{re.escape(group)}',\n\s*items: \[(.*?)\n\s*\]", config, re.S)
+        assert block, f"{group!r} sidebar group not found in config.mts"
+        return [to_source(link) for link in re.findall(r"link: '([^']+)'", block.group(1))]
+
+    def section_sources(name: str) -> list[str]:
+        block = re.search(rf"name: '{re.escape(name)}',\s*sources: \[(.*?)\]", llms, re.S)
+        assert block, f"{name!r} section not found in llms-gen.mjs"
+        return re.findall(r"'([^']+\.md)'", block.group(1))
+
+    assert section_sources("Start here") == nav_links("startHereItems")
+    assert section_sources("Set up") == nav_links("setUpItems")
+    assert section_sources("Reference") == sidebar_links("Reference")
+    assert section_sources("Under the hood") == sidebar_links("Under the hood")
+
+
+def test_reference_index_state_counts_match_the_registry() -> None:
+    """reference.md states the prompt and skill totals; pin them to the live set."""
+    text = (SITE / "reference.md").read_text(encoding="utf-8")
+    prompt_claim = re.search(r"the (\d+) workflow prompts", text)
+    skill_claim = re.search(r"the (\d+) installable AI skills", text)
+    assert prompt_claim, "reference.md prompt count not found"
+    assert skill_claim, "reference.md skill count not found"
+
+    async def _prompts() -> int:
+        async with Client(create_server()) as client:
+            return len(await client.list_prompts())
+
+    skills = [
+        path
+        for path in (REPO_ROOT / "skills").iterdir()
+        if path.is_dir() and (path / "SKILL.md").is_file()
+    ]
+    assert int(prompt_claim.group(1)) == asyncio.run(_prompts())
+    assert int(skill_claim.group(1)) == len(skills)

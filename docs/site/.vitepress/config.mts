@@ -3,11 +3,32 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 
 const BASE = '/godot-mcp/'
 
+// Shared between the nav dropdowns and the sidebar groups so the two cannot
+// drift apart when a page is added.
+const startHereItems = [
+  { text: 'Overview', link: '/getting-started' },
+  { text: 'For creators', link: '/for-creators' },
+  { text: 'For developers', link: '/for-developers' },
+  { text: 'Concepts', link: '/concepts' },
+  { text: 'Glossary', link: '/glossary' },
+  { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
+  { text: 'Your first session', link: '/getting-started-first-session' },
+  { text: 'Troubleshooting', link: '/troubleshooting' }
+]
+
+const setUpItems = [
+  { text: 'Install the MCP server', link: '/getting-started-install' },
+  { text: 'Install the Godot addon', link: '/getting-started-addon' },
+  { text: 'Configure your MCP client', link: '/getting-started-clients' },
+  { text: 'Remote & multi-client', link: '/getting-started-openwebui' },
+  { text: 'Which version?', link: '/which-version' }
+]
+
 export default withMermaid(defineConfig({
   lang: 'en-US',
   title: 'Godot Editor MCP',
   description:
-    'Godot Editor MCP bridges an AI agent and a live Godot editor over MCP — inspect, mutate, run, verify. 201 tools across 29 categories (28 toggleable toolsets plus always-on core); the server owns safety, the addon owns Godot.',
+    'Godot Editor MCP bridges an AI agent and a live Godot editor over MCP — inspect, mutate, run, verify. 208 tools across 29 categories (28 toggleable toolsets plus always-on core); the server owns safety, the addon owns Godot.',
   base: BASE,
   outDir: 'dist',
   ignoreDeadLinks: false,
@@ -46,16 +67,17 @@ export default withMermaid(defineConfig({
   themeConfig: {
     siteTitle: 'Godot Editor MCP',
     nav: [
-      { text: 'Start here', link: '/getting-started' },
-      { text: 'For creators', link: '/for-creators' },
-      { text: 'For developers', link: '/for-developers' },
+      { text: 'Start here', items: startHereItems },
+      { text: 'Set up', items: setUpItems },
+      { text: 'Guides', link: '/guides' },
       { text: 'Reference', link: '/reference' },
       { text: 'Under the hood', link: '/architecture/' },
       {
-        text: 'LLM',
+        text: 'For agents',
         items: [
-          { text: 'llms.txt (index)', link: BASE + 'llms.txt' },
-          { text: 'llms-full.txt (one doc)', link: BASE + 'llms-full.txt' },
+          { text: 'llms.txt (page index)', link: BASE + 'llms.txt' },
+          { text: 'llms-full.txt (the site as one doc)', link: BASE + 'llms-full.txt' },
+          { text: 'Skills', link: '/reference-skills' },
         ],
       },
       {
@@ -64,20 +86,14 @@ export default withMermaid(defineConfig({
       }
     ],
     sidebar: [
+      { text: 'Start here', items: startHereItems },
+      { text: 'Set up', items: setUpItems },
       {
-        text: 'Start here',
+        text: 'Guides',
         items: [
-          { text: 'Overview', link: '/getting-started' },
-          { text: 'For creators', link: '/for-creators' },
-          { text: 'For developers', link: '/for-developers' }
-        ]
-      },
-      {
-        text: 'For creators',
-        items: [
-          { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
-          { text: 'Your first session', link: '/getting-started-first-session' },
           { text: 'Guides overview', link: '/guides' },
+          { text: 'Cookbook: agent → Godot', link: '/guides-cookbook' },
+          { text: 'Full walkthrough', link: '/guides-walkthrough' },
           { text: 'Build a scene', link: '/guides-build-scene' },
           { text: 'Play-test & debug', link: '/guides-playtest-debug' },
           { text: 'Verify your work', link: '/guides-verify' },
@@ -87,15 +103,10 @@ export default withMermaid(defineConfig({
         ]
       },
       {
-        text: 'For developers',
+        text: 'Reference',
         items: [
-          { text: 'Install the MCP server', link: '/getting-started-install' },
-          { text: 'Install the Godot addon', link: '/getting-started-addon' },
-          { text: 'Configure your MCP client', link: '/getting-started-clients' },
-          { text: 'Remote & multi-client', link: '/getting-started-openwebui' },
-          { text: 'Concepts', link: '/concepts' },
-          { text: 'The compatibility contract', link: '/reference-contract' },
           { text: 'Reference overview', link: '/reference' },
+          { text: 'The compatibility contract', link: '/reference-contract' },
           { text: 'Toolsets & tools', link: '/reference-toolsets' },
           { text: 'Safety classes', link: '/reference-safety-classes' },
           { text: 'Value shapes', link: '/reference-value-shapes' },
@@ -103,8 +114,14 @@ export default withMermaid(defineConfig({
           { text: 'Prompts & resources', link: '/reference-prompts' },
           { text: 'Skills', link: '/reference-skills' },
           { text: 'Consumer integration', link: '/reference-consumers' },
-          { text: 'Environment variables', link: '/reference-env-vars' },
-          { text: 'Under the hood', link: '/architecture/' },
+          { text: 'Comparison with other tools', link: '/reference-compare' },
+          { text: 'Environment variables', link: '/reference-env-vars' }
+        ]
+      },
+      {
+        text: 'Under the hood',
+        items: [
+          { text: 'Architecture', link: '/architecture/' },
           { text: 'The Godot addon', link: '/architecture/addon' },
           { text: 'Bridge & transport', link: '/architecture/bridge' },
           { text: 'The JSON envelope', link: '/architecture/envelope' },
@@ -140,7 +157,7 @@ export default withMermaid(defineConfig({
       text: 'Edit this page on GitHub'
     },
     footer: {
-      message: '201 tools · 29 categories · contract version 1',
+      message: '208 tools · 29 categories · contract version 1',
       copyright: 'MIT Licensed. Copyright © 2026 hybridindie'
     }
   },

@@ -110,10 +110,12 @@ def _build() -> tuple[FastMCP, FakeAddonConnection]:
     return create_server(ServerConfig(), bridge=bridge), conn
 
 
-# Server→addon control pushes sent once when the peer is adopted (#521/#592).
+# Server→addon control pushes sent once when the peer is adopted (#521/#592/#978).
 # They are bootstrap, not tool traffic — exclude them from "which commands did
 # this tool send" assertions.
-_BOOTSTRAP_COMMANDS = frozenset({"cmd_server_hello", "cmd_toolsets_update"})
+_BOOTSTRAP_COMMANDS = frozenset(
+    {"cmd_server_hello", "cmd_toolsets_update", "cmd_approval_mode_update"}
+)
 
 
 def _commands(conn: FakeAddonConnection) -> list[str]:
@@ -506,6 +508,7 @@ async def test_import_status_reports_rescan_in_flight() -> None:
 async def test_import_wav_loop_mode_applied() -> None:
     """#418: a .wav import with loop settings patches the .import sidecar and
     reimports — the result reports loop_applied."""
+
     def wav_responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
         if cmd.command == "cmd_import_asset":
             settings = cmd.params.get("import_settings", {})

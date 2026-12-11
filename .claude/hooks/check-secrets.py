@@ -76,6 +76,7 @@ PATTERNS = [
     )),
 ]
 
+
 def is_text(path: Path) -> bool:
     try:
         if path.stat().st_size > MAX_BYTES:
@@ -85,6 +86,7 @@ def is_text(path: Path) -> bool:
         return False
     return b"\x00" not in chunk
 
+
 def should_skip(path: Path) -> bool:
     if any(part in SKIP_DIRS for part in path.parts):
         return True
@@ -92,12 +94,30 @@ def should_skip(path: Path) -> bool:
         return True
     return False
 
+
 def redact(value: str) -> str:
     if len(value) <= 8:
         return "***"
     return f"{value[:4]}...{value[-4:]}"
 
+
+# Source files: assignments there are code (`TOKEN_RE = re.compile(...)`), not
+# dotenv lines, so only the quoted "generic secret" pattern applies to them.
+CODE_SUFFIXES = {".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".gd",
+                 ".rs", ".go", ".java", ".kt", ".rb", ".cs", ".swift"}
+
+
+def looks_like_code(value: str) -> bool:
+    """True when the right-hand side is an expression, not a bare literal.
+
+    A code file can hold a dotenv-style line inside a string or docstring; that
+    one is real. `TOKEN = os.environ[...]` or `re.compile(...)` is not.
+    """
+    return bool(re.search(r"[(){}[\];,<>]|[\"']|\b(?:os|getenv|environ)\b", value))
+
+
 def scan_text(text: str, label: str, findings: list[str]) -> None:
+    is_code = Path(label).suffix in CODE_SUFFIXES
     for lineno, line in enumerate(text.splitlines(), 1):
         if ALLOW.search(line):
             continue
@@ -105,11 +125,14 @@ def scan_text(text: str, label: str, findings: list[str]) -> None:
             match = pattern.search(line)
             if not match:
                 continue
+            if is_code and name == "dotenv secret" and looks_like_code(match.group(0)):
+                continue
             value = match.group(0)
             if name in {"generic secret", "dotenv secret"} and ALLOW_VALUES.search(value):
                 continue
             findings.append(f"SECRET: {label}:{lineno} ({name}) {redact(value)}")
             break
+
 
 def git_files(staged: bool) -> list[str]:
     args = ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"]
@@ -120,6 +143,7 @@ def git_files(staged: bool) -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         return []
     return [line for line in out.splitlines() if line.strip()]
+
 
 def read_staged(path: str) -> str | None:
     try:
@@ -134,6 +158,7 @@ def read_staged(path: str) -> str | None:
         return out.decode("utf-8")
     except UnicodeDecodeError:
         return None
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Scan for credentials")
@@ -178,6 +203,7 @@ def main() -> int:
     if not args.quiet:
         print(f"PASS: no secrets in {scanned} file(s)")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

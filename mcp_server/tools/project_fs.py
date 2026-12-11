@@ -123,10 +123,11 @@ def register_project_fs(mcp: FastMCP, bridge: Bridge) -> None:
         of the file-creating tools (create_scene, create_resource, create_tileset,
         import_asset, …) — use it to roll back a file you just generated.
 
-        DESTRUCTIVE: requires ``confirm=True`` to actually delete; ``dry_run=True``
-        previews without confirming or deleting. ``res://`` containment is enforced (a
-        traversal or non-``res://`` path is rejected). Undoable in the editor (the file
-        bytes are restored on undo). Errors RESOURCE_NOT_FOUND if no file is at ``path``.
+        DESTRUCTIVE: ``confirm=True`` is required to delete; ``dry_run=True`` previews.
+        ``res://`` containment is enforced. Undoable in the editor (bytes restored on
+        undo) unless the file exceeds the undo byte cap (``GODOT_MCP_UNDO_MAX_BYTES``,
+        16 MiB): it is deleted without holding its bytes and returns ``undoable: false``
+        with a VCS hint. Errors RESOURCE_NOT_FOUND if no file is at ``path``.
         """
         require_bridge_connected(bridge)
         params = {"path": path}
@@ -136,9 +137,7 @@ def register_project_fs(mcp: FastMCP, bridge: Bridge) -> None:
             await validate_or_raise(bridge, "cmd_delete_resource_file", params)
             return DeleteResourceFileResult(path=path, deleted=False, dry_run=True)
         require_confirmation(confirm, "delete_resource_file")
-        return DeleteResourceFileResult(
-            **await route(bridge, "cmd_delete_resource_file", params)
-        )
+        return DeleteResourceFileResult(**await route(bridge, "cmd_delete_resource_file", params))
 
     @mcp.tool(meta=MUTATING, tags=PROJECT)
     async def move_resource_file(

@@ -90,6 +90,22 @@ async def test_undeclared_parameter_is_rejected_with_a_corrected_call() -> None:
     assert payload["next_call"]["args"] == {"node_path": "Player"}
 
 
+async def test_multiple_undeclared_parameters_get_no_rename_hint() -> None:
+    """Renaming one of several unknowns would leave the other ones in the
+    suggested call, so no ``next_call`` is offered (the hint lists all)."""
+    async with Client(_server(), mode="legacy") as client:
+        result = await client.call_tool(
+            "godot_inspection_get_node_properties",
+            {"node_path": ".", "nodepath": "Player", "nodename": "X"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    payload = result.structured_content
+    assert payload["error"] == "UNDECLARED_PARAMETER"
+    assert "nodepath" in payload["hint"] and "nodename" in payload["hint"]
+    assert payload.get("next_call") is None
+
+
 async def test_addon_next_call_passes_through_the_bridge_envelope() -> None:
     def responder(command: Any) -> ResponseEnvelope | None:
         base = make_addon_responder(godot_version="4.7.2-stable")

@@ -20,14 +20,8 @@ import json
 import secrets
 import time
 from collections.abc import Callable
-from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
-
-# Set by ConsentMiddleware after a webhook-minted token is verified, so the
-# inner ApprovalMiddleware does not ask the same human twice for one call.
-APPROVAL_PRECLEARED: ContextVar[bool] = ContextVar(
-    "godot_mcp_approval_precleared", default=False
-)
 
 # Args that are not part of the *effect* being consented to: ``consent`` is the
 # token itself and ``confirm`` is the accident guard injected on success.
@@ -42,6 +36,20 @@ class ConsentError(Exception):
         self.reason = reason
         self.hint = hint
         super().__init__(hint)
+
+
+@dataclass(frozen=True)
+class ConsentGrant:
+    """A verified token that has not been spent yet (#977).
+
+    ``verify(..., consume=False)`` returns one when the call still has a guard
+    round to survive: the client replays the call after the elicitation, and a
+    token spent on the first round would be rejected as a replay on the second.
+    ``consume`` spends it immediately before the tool runs.
+    """
+
+    nonce: str
+    expires_at: float
 
 
 def canonical_args(args: dict[str, Any]) -> str:
@@ -87,21 +95,29 @@ class ConsentManager:
             "exp": expires_at,
             "nonce": secrets.token_urlsafe(12),
         }
-        body = _b64(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        )
+        body = _b64(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         signature = _b64(hmac.new(self._secret, body.encode("ascii"), hashlib.sha256).digest())
         return f"{body}.{signature}", expires_at
 
-    def verify(self, tool: str, args: dict[str, Any], token: str) -> None:
-        """Raise :class:`ConsentError` unless ``token`` matches exactly."""
+    def verify(
+        self,
+        tool: str,
+        args: dict[str, Any],
+        token: str,
+        *,
+        consume: bool = True,
+    ) -> ConsentGrant:
+        """Raise :class:`ConsentError` unless ``token`` matches exactly.
+
+        ``consume=False`` returns an unspent :class:`ConsentGrant` so a call
+        that still has a guard round to survive can re-verify the same token on
+        the continuation; the pipeline spends it in ``invoke``.
+        """
         try:
             body, signature = token.rsplit(".", 1)
         except ValueError as exc:
             raise ConsentError("malformed", _MALFORMED) from exc
-        expected = _b64(
-            hmac.new(self._secret, body.encode("ascii"), hashlib.sha256).digest()
-        )
+        expected = _b64(hmac.new(self._secret, body.encode("ascii"), hashlib.sha256).digest())
         if not hmac.compare_digest(signature, expected):
             raise ConsentError(
                 "signature",
@@ -122,13 +138,29 @@ class ConsentManager:
                 "args",
                 "Consent token does not match these arguments — the call changed after approval.",
             )
-        if float(payload.get("exp", 0)) < now:
+        expires_at = float(payload.get("exp", 0))
+        if expires_at < now:
             raise ConsentError("expired", "Consent token expired; call describe_tool again.")
         nonce = str(payload.get("nonce", ""))
         if nonce in self._used:
             raise ConsentError("replayed", "Consent token was already used.")
-        self._used[nonce] = float(payload["exp"])
-        self._prune(now)
+        grant = ConsentGrant(nonce=nonce, expires_at=expires_at)
+        if consume:
+            self._spend(grant)
+        return grant
+
+    def consume(self, grant: ConsentGrant) -> None:
+        """Spend a grant immediately before the tool runs (#977)."""
+        now = self._clock()
+        if grant.expires_at < now:
+            raise ConsentError("expired", "Consent token expired; call describe_tool again.")
+        if grant.nonce in self._used:
+            raise ConsentError("replayed", "Consent token was already used.")
+        self._spend(grant)
+
+    def _spend(self, grant: ConsentGrant) -> None:
+        self._used[grant.nonce] = grant.expires_at
+        self._prune(self._clock())
         while len(self._used) > self._MAX_USED:
             # Remove the oldest-inserted entry; it expires soonest/oldest.
             self._used.pop(next(iter(self._used)))

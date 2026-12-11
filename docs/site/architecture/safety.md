@@ -3,7 +3,7 @@ type: index
 title: "The safety model"
 description: "Safety classes, preconditions, dry_run/confirm, and why safety lives in the server."
 created: 2026-09-19
-updated: 2026-09-23
+updated: 2026-12-09
 ---
 
 # The safety model
@@ -11,6 +11,26 @@ updated: 2026-09-23
 Every tool carries a **safety class** that determines its risk and required
 parameters. The class is metadata on the tool (`meta.safety_class`), and every
 class change is pinned by contract tests.
+
+## Approvals in one minute
+
+The class says *what* a call can do; a separate **operator** setting says *who
+must say yes first*. The agent can never change this setting.
+
+| Mode | `mutating` calls | `destructive` calls |
+|------|------------------|---------------------|
+| `ask` | ask | ask |
+| `default` (default) | run | token if configured, else `confirm=True` |
+| `auto` | run | ask |
+| `yolo` | run | run — audited (`auto_approved: true`) |
+
+Set it once with `GODOT_MCP_APPROVAL_MODE` or `--approval-mode`; the dock can
+change it for the current session. Gating, preconditions, `dry_run`, and path
+containment stay on in every mode.
+
+**Which mode?** `ask` to see every edit; `default` for normal work; `auto` for
+long autonomous sessions that still stop at destruction; `yolo` only with
+version control as the backstop.
 
 ## The classes
 
@@ -38,6 +58,63 @@ The class follows the effect, not the verb (issue #638):
 A contract test (`tests/contract/test_safety_classification.py`) pins the class
 of every tool the audit touched, so a misclassification fails CI.
 
+## Approval modes (ADR 0002)
+
+The operator chooses one mode with `GODOT_MCP_APPROVAL_MODE` (or
+`--approval-mode`; CLI beats env) — never with a tool call. The mode decides
+which calls reach a human; the approval stage below implements it.
+
+| Mode | `read_only` | `mutating` | `destructive`, and `runtime` flagged `writes_disk`/`executes_code` |
+|---|---|---|---|
+| `ask` | runs | **asks** | **asks**; consent token when token approval is configured |
+| `default` | runs | pre-mode behavior (runs, or asks when a backend is configured) | token when configured, else `confirm=True` |
+| `auto` | runs | runs | **asks**; never satisfied by bare `confirm` |
+| `yolo` | runs | runs | runs; the server injects `confirm=True` and audits the bypass |
+
+`ask` and `auto` force the elicitation guard even when
+`GODOT_MCP_APPROVAL_REQUIRE` is unset. An unreachable webhook denies
+(`APPROVAL_DENIED`, fail closed).
+
+**The mode changes approval only.** Toolset gating, undeclared arguments,
+editor readiness, path containment, preconditions and `dry_run` still run in
+every mode. A `yolo` session is not a validation bypass.
+
+### Tokens and the human
+
+- A consent token binds the exact tool and canonical args, expires (120s), and
+  is spent only when the tool actually runs.
+- A webhook-minted token carries human approval and pre-clears the guard.
+- A **consent secret alone is not a human**: it binds the args but never
+  pre-clears an enabled guard. Under `ask`/`auto` the guard still asks; under
+  `default`, the old shortcut for this case was an approval bypass and is fixed
+  (ADR 0002).
+
+### `yolo`
+
+`yolo` turns approval off and records the decision. The server injects
+`confirm=True`, logs one audit line per gated call (`tool`, class, args digest)
+and stamps `auto_approved: true` on the receipt. **Git is the only backstop for
+non-undoable writes** — the VCS snapshot proposed in #760 is not shipped — so do
+not use `yolo` on a project without version control.
+
+### The dock
+
+The dock shows the active mode (`YOLO` prominently) and lets the operator change
+it. A loosening (`default` → `auto` → `yolo`) needs the editor focused; that is
+a stray-click guard, not a security boundary (the server re-checks the flag). A
+dock change is session-only: a restart returns to the env/CLI mode. An older
+server/addon shows `(unknown)` rather than guessing.
+
+### The client's own permissions
+
+MCP clients already prompt per call and read `destructiveHint`. Annotations stay
+truthful in every mode, so `yolo` does not silence the client's own permission
+prompt; the operator must relax that separately. `ask`/`auto` can prompt twice
+when the client also prompts — resolve that with the client's allowlist.
+
+`GODOT_MCP_APPROVAL_REQUIRE` is deprecated: `true` maps to `ask` for one release;
+an explicit mode wins.
+
 Two knobs do the work:
 
 - **`dry_run=True`** runs preconditions and returns what *would* happen. For
@@ -45,7 +122,9 @@ Two knobs do the work:
   will stamp — the tool sends the read-only `cmd_node_persistence` probe, and
   the addon answers with the same rule the real handler applies (preview and
   real run always agree).
-- **`confirm=True`** is required for destructive tools. Without it:
+- **`confirm=True`** is the no-approval accident guard: it is required for a
+  destructive tool only under `default` with no token approval configured.
+  Without it:
   `PRECONDITION_FAILED: This call discards unsaved changes. Set confirm=True
   to proceed. [required=confirm]`. The server enforces this; the addon honors
   the flag defensively too.
@@ -53,10 +132,13 @@ Two knobs do the work:
 **What `confirm` does and does not protect against.** `confirm` is an *accident
 guard*: the agent sets it itself, so it stops a tool being called by reflex
 without deliberation — it is **not** human oversight. Real human-in-the-loop
-oversight is the opt-in **approval gate** (`GODOT_MCP_APPROVAL_WEBHOOK`, or the
-elicitation guard with `GODOT_MCP_APPROVAL_REQUIRE`): `mutating`/`destructive`
-calls — and `runtime` tools flagged `writes_disk`/`executes_code`
-(`export_project`, `evaluate_expression`) — are routed to it. With a webhook
+oversight is the **approval stage**, whose friction the mode sets (see
+[Approval modes](#approval-modes-adr-0002)): token approval
+(`GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBHOOK`) or the elicitation
+guard (`GODOT_MCP_APPROVAL_REQUIRE`, or the `ask`/`auto` modes).
+`mutating`/`destructive` calls — and
+`runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
+`evaluate_expression`) — are routed to it. With a webhook
 configured, an **unreachable** webhook now fails **closed** (denies) by default
 (issue #638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true` to opt into fail-open.
 
@@ -70,9 +152,17 @@ never a Python exception:
 | `require_bridge_connected` | `bridge_connected` | open Godot + enable the addon |
 | `require_active_scene` | `active_scene` | `open_scene` / `create_scene` |
 | `require_node_exists(path)` | — (`RESOURCE_NOT_FOUND`) | `get_scene_tree` to find real paths |
-| `require_godot_binary` | `godot_binary` | install Godot / set `GODOT_BIN` |
+| `require_godot_binary` | `godot_bin` | install Godot / set `GODOT_MCP_GODOT_BIN` |
 | toolset version gate | `godot_version` | upgrade the editor |
+| toolset gate | `toolset` | `godot_enable_toolset(category=…)` |
+| project dir required | `project_dir` | set `GODOT_MCP_PROJECT_DIR` or open a project |
+| runtime play session | `play_session` | `godot_runtime_play_scene(scene_path=…)` |
+| runtime probe | `runtime_probe` | register `MCPRuntimeProbe` as an autoload |
 | game-not-break gate (input sim) | `game_not_breaked` | `godot_debugger_continue_execution` |
+| human approval gate | `human_approval` | use `ask`/`auto`, or configure a webhook/guard, then approve |
+| consent token (token approval) | `consent` | `godot_describe_tool(tool, args)` → pass `token` as `consent`; not required under `yolo` |
+| editor readiness | `editor_ready` | wait for import/modal to finish; check `editor_status` |
+| destructive confirm (`default`, no approval configured) | `confirm` | preview with `dry_run`, then retry with `confirm=True` |
 
 ## Where safety lives, and why
 
@@ -90,9 +180,12 @@ Reasoning:
 - The split makes the surface reviewable: `safety.py` (one file) is where an
   auditor reads the whole permission model.
 
-The classes apply **in every transport mode**; transport-level auth (the
-`GODOT_MCP_AUTH_TOKEN` gate on non-loopback HTTP binds) is a second, separate
-layer that gates *who can connect at all*. Listener hardening (#636) is the
+The classes apply **in every transport mode**; transport-level auth is a second,
+separate layer that gates *who can connect at all*: a non-loopback HTTP bind
+requires `GODOT_MCP_AUTH_TOKEN` **and** TLS — native cert/key or an explicit
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy (#882) — while
+loopback needs neither. The static token is compared in constant time; it is a
+single shared secret, not multi-user auth. Listener hardening (#636) is the
 third: the bridge refuses browser-`Origin` WebSocket handshakes and the HTTP
 transport's Host/Origin guard is on by default, so a visited web page (WebSocket
 same-origin exemption, DNS rebinding) can't reach the code-executing tools —
@@ -107,7 +200,8 @@ tool's policy per entry (#634): a sub-command from a disabled toolset is
 refused, a destructive entry needs `confirm=True`, params go through the path
 preflight, and an unknown `cmd_*` is refused — a batch containing a delete is
 presented to the approval gate as `destructive`, not as the outer tool's
-`mutating` class.
+`mutating` class. Under `yolo` the batch is auto-approved with `confirm`
+injected, exactly like any other gated call.
 
 ### Path containment
 

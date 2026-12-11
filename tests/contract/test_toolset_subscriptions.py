@@ -18,7 +18,7 @@ import mcp_types
 import pytest
 from fastmcp import Client, FastMCP
 from mcp.client.subscriptions import listen
-from mcp.shared.subscriptions import ToolsListChanged
+from mcp.shared.subscriptions import ResourceUpdated, ToolsListChanged
 
 from mcp_server.bridge import Bridge
 from mcp_server.config import ServerConfig
@@ -71,3 +71,54 @@ async def test_listen_stream_receives_tools_list_changed_on_toggle() -> None:
 
             event = await asyncio.wait_for(_first_tools_event(), timeout=5.0)
             assert event is not None
+
+
+async def test_modern_handshake_advertises_resource_subscribe() -> None:
+    """Serving ``subscriptions/listen`` also advertises ``resources.subscribe``."""
+    server = _build()
+    async with Client(server, mode="2026-07-28") as client:
+        raw = await client.session.send_discover("2026-07-28")
+        capabilities = mcp_types.ServerCapabilities.model_validate(raw["capabilities"])
+        assert capabilities.resources is not None
+        assert capabilities.resources.subscribe is True
+
+
+async def test_listen_stream_receives_resource_updated_from_the_addon() -> None:
+    """An addon scene/selection notice reaches a resource subscriber (#880)."""
+    conn = FakeAddonConnection()
+    bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn))
+    server = create_server(ServerConfig(), bridge=bridge)
+    async with Client(server, mode="2026-07-28") as client:
+        async with listen(
+            client.session, resource_subscriptions=["godot://scene/tree"]
+        ) as subscription:
+            await conn.push(
+                {
+                    "command": "cmd_resource_changed",
+                    "params": {"uris": ["godot://scene/tree"]},
+                }
+            )
+
+            async def _first_resource_event() -> ResourceUpdated | None:
+                async for event in subscription:
+                    if isinstance(event, ResourceUpdated):
+                        return event
+                return None
+
+            event = await asyncio.wait_for(_first_resource_event(), timeout=5.0)
+            assert event is not None
+            assert event.uri == "godot://scene/tree"
+
+
+async def test_resources_declare_json_mime_type() -> None:
+    """The godot:// resources return JSON; advertise that on the wire (#880)."""
+    server = _build()
+    async with Client(server, mode="2026-07-28") as client:
+        resources = {str(resource.uri): resource for resource in await client.list_resources()}
+    for uri in (
+        "godot://project/info",
+        "godot://scene/current",
+        "godot://scene/tree",
+        "godot://node/selected",
+    ):
+        assert resources[uri].mime_type == "application/json"

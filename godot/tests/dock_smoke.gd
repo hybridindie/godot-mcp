@@ -225,6 +225,27 @@ func _initialize() -> void:
 	if dock.displayed_auto_refresh() != false:
 		failures.append("auto_refresh_unset: expected false, got %s" % dock.displayed_auto_refresh())
 
+	# === #978: approval mode badge + control ===
+	_expect(failures, "approval_initial", dock.displayed_approval_mode(), "(unknown)")
+	for mode in ["ask", "default", "auto"]:
+		dock.set_approval_mode(mode, true)
+		_expect(failures, "approval_%s" % mode, dock.displayed_approval_mode(), mode)
+	dock.set_approval_mode("yolo", true)
+	_expect(failures, "approval_yolo", dock.displayed_approval_mode(), "YOLO")
+	dock.set_approval_mode("", false)
+	_expect(failures, "approval_unknown", dock.displayed_approval_mode(), "(unknown)")
+	# The control emits a request; the programmatic sync must not.
+	var requested: Array[String] = []
+	dock.approval_mode_change_requested.connect(
+		func(mode: String) -> void: requested.append(mode)
+	)
+	dock.set_approval_mode("auto", true)
+	if not requested.is_empty():
+		failures.append("approval_set_emitted: set_approval_mode must not emit")
+	dock._approval_option.item_selected.emit(2)  # ask=0, default=1, auto=2
+	if requested.size() != 1 or requested[0] != "auto":
+		failures.append("approval_request: expected ['auto'], got %s" % str(requested))
+
 	dock.free()
 
 	if failures.is_empty():

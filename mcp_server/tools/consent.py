@@ -1,4 +1,11 @@
-"""``describe_tool`` — mint a consent token bound to exact destructive args (#759)."""
+"""``describe_tool`` — mint a consent token bound to exact destructive args (#759).
+
+ADR 0001/#968 makes this the single approval flow: when token-based approval is
+configured (a consent secret or a webhook), ``describe_tool`` mints the token the
+destructive call must present as ``consent``. With no such approval configured
+the tool returns ``consent_required=False`` and a hint naming what applies
+instead (the elicitation guard, or ``confirm=True``).
+"""
 
 from __future__ import annotations
 
@@ -18,20 +25,32 @@ from mcp_server.safety import READ_ONLY, ApprovalGate, PreconditionError
 # The public name after the godot_ tool transform (core tools use godot_<action>).
 DESCRIBE_TOOL = "godot_describe_tool"
 
+_NO_APPROVAL_HINT = (
+    "No approval is configured. Pass confirm=True on the destructive call; "
+    "confirm is the accident guard in this mode."
+)
+_GUARD_HINT = (
+    "Approval is handled by the elicitation guard at call time; no consent "
+    "token is needed. Approve the call when the client asks."
+)
+
 
 def register_consent_tool(
-    mcp: FastMCP, consent: ConsentManager, approval: ApprovalGate
+    mcp: FastMCP,
+    consent: ConsentManager,
+    approval: ApprovalGate,
+    *,
+    token_approval_configured: bool,
 ) -> None:
     """Register the read-only ``describe_tool`` consent minter."""
 
     @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
-    async def describe_tool(
-        tool: str, args: dict[str, Any] | None = None
-    ) -> ConsentToken:
+    async def describe_tool(tool: str, args: dict[str, Any] | None = None) -> ConsentToken:
         """Mint a short-lived consent token for a **destructive** tool, bound to
         the exact ``(tool, args)``. Send it as ``consent=<token>`` on the call;
         changed args, expiry, and replay are refused with ``CONSENT_MISMATCH``.
-        Other safety classes need no consent."""
+        When no token-based approval is configured, the hint says whether the
+        elicitation guard applies or to pass ``confirm=True``."""
         target = await mcp.get_tool(tool)
         if target is None:
             raise AgentToolError(
@@ -62,6 +81,12 @@ def register_consent_tool(
                 f"Invalid args for '{tool}' at {location}: {exc.message}",
                 required="args",
             ) from exc
+
+        if not token_approval_configured:
+            # The guard asks at call time; otherwise confirm is the guard.
+            hint = _GUARD_HINT if approval.require_approval else _NO_APPROVAL_HINT
+            return ConsentToken(tool=tool, consent_required=False, hint=hint)
+
         # With a webhook configured, approval happens *here*; the token then
         # carries the human's approval for these exact args.
         if approval.webhook_url:

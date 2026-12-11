@@ -230,16 +230,12 @@ def register_inspection(mcp: FastMCP, bridge: Bridge) -> None:
         properties: list[str] | None = None,
         max_depth: MaxDepth = -1,
     ) -> SnapshotResult:
-        """Snapshot a subtree as a stable dict (issue #535): node paths, types, script
-        paths, and per-node property values. Captured by default: script vars,
-        transforms (position/rotation/scale where the class exposes them), and group
-        memberships — so transform/group changes show in a diff without naming them.
-        ``properties`` adds further built-ins by name. Returns a ``snapshot_id`` that
-        references the server-side store — pass it to ``diff_snapshots`` to verify a
-        batch mutation in one round-trip (mutate → diff → assert) instead of N
-        re-reads. ``max_depth`` caps depth (-1 = unlimited), like ``get_scene_tree``.
-        Errors with RESOURCE_NOT_FOUND if the path doesn't resolve, or
-        PRECONDITION_FAILED if no scene is open.
+        """Snapshot a subtree as a stable dict of node paths, types, script paths and
+        property values (script vars, transforms and groups by default; ``properties``
+        adds more). Returns a ``snapshot_id`` for ``diff_snapshots``, so a batch
+        mutation is mutate → diff → assert in one round-trip. ``max_depth`` caps depth
+        (-1 = unlimited). RESOURCE_NOT_FOUND if the path misses; PRECONDITION_FAILED
+        if no scene is open.
         """
         params = {
             "node_path": node_path,

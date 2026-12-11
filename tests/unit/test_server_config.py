@@ -32,9 +32,7 @@ def test_bridge_message_limit_admits_full_screenshot_frames() -> None:
     assert config.max_inbound_message_bytes == DEFAULT_MAX_INBOUND_MESSAGE_BYTES
     assert config.max_inbound_message_bytes >= 16 * 1024 * 1024
     # The real listener must actually apply it (no dead config field).
-    src = inspect.getsource(
-        __import__("mcp_server.bridge_helpers", fromlist=["default_serve"])
-    )
+    src = inspect.getsource(__import__("mcp_server.bridge_helpers", fromlist=["default_serve"]))
     listener = src.split("async def default_serve", 1)[1].split("\nasync def ", 1)[0]
     assert "max_size" in listener, "default_serve must pass max_size to websockets.serve"
 
@@ -89,3 +87,15 @@ def test_from_env_ignores_permission_mode_env(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("GODOT_MCP_PERMISSION_MODE", "deny")
     config = ServerConfig.from_env()
     assert not hasattr(config, "permission_mode")
+
+
+def test_from_env_reads_http_tls_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#882: native TLS and the explicit insecure opt-out are configurable."""
+    monkeypatch.setenv("GODOT_MCP_HTTP_TLS_CERT", "/tmp/cert.pem")
+    monkeypatch.setenv("GODOT_MCP_HTTP_TLS_KEY", "/tmp/key.pem")
+    monkeypatch.setenv("GODOT_MCP_HTTP_ALLOW_INSECURE", "true")
+    config = ServerConfig.from_env()
+    assert config.http_tls_cert == "/tmp/cert.pem"
+    assert config.http_tls_key == "/tmp/key.pem"
+    assert config.http_allow_insecure is True
+    assert config.http_tls_enabled is True

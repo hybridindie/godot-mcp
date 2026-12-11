@@ -98,8 +98,9 @@ func register(handlers: Dictionary) -> void:
 
 func _cmd_get_filesystem_tree(params: Dictionary) -> Dictionary:
 	var directory := str(params.get("directory", "res://"))
-	if not directory.begins_with("res://"):
-		return _router._fail("VALIDATION_ERROR", "directory must be inside the project (res://…).")
+	var path_error := MCPHelpers.res_path_error(directory)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	if not DirAccess.dir_exists_absolute(directory):
 		return _router._fail("RESOURCE_NOT_FOUND", "No directory '%s'." % directory)
 	var max_depth := int(params.get("max_depth", -1))
@@ -109,8 +110,9 @@ func _cmd_get_filesystem_tree(params: Dictionary) -> Dictionary:
 
 func _cmd_search_files(params: Dictionary) -> Dictionary:
 	var directory := str(params.get("directory", "res://"))
-	if not directory.begins_with("res://"):
-		return _router._fail("VALIDATION_ERROR", "directory must be inside the project (res://…).")
+	var path_error := MCPHelpers.res_path_error(directory)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	if not DirAccess.dir_exists_absolute(directory):
 		return _router._fail("RESOURCE_NOT_FOUND", "No directory '%s'." % directory)
 	var name_glob := str(params.get("name_glob", ""))
@@ -242,6 +244,9 @@ func _closest_known_key(setting: String, known: Array) -> String:
 
 func _cmd_path_to_uid(params: Dictionary) -> Dictionary:
 	var path := str(params.get("path", ""))
+	var path_error := MCPHelpers.res_path_error(path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	var id := ResourceLoader.get_resource_uid(path)
 	if id == -1:
 		return _router._fail("RESOURCE_NOT_FOUND", "No UID for '%s'." % path)
@@ -260,43 +265,34 @@ func _cmd_uid_to_path(params: Dictionary) -> Dictionary:
 ## Delete a res:// file and its .uid sidecar — the inverse of the file-creating
 ## handlers (issue #217). res:// containment is enforced server-side; the check here
 ## is defense-in-depth. Undoable: the file (and uid) bytes are captured first and
-## restored on undo, so binary resources round-trip exactly.
+## restored on undo, so binary resources round-trip exactly — up to the undo byte
+## cap (#910): a file (plus .uid) over undo_max_bytes() is deleted WITHOUT a byte
+## snapshot, so one delete can't pin a huge asset in the undo history for the
+## session; that result reports undoable=false / reversible_by="vcs" + a hint.
 ## A deleted *scene* that is open in the editor also gets its tab closed (issue
 ## #422): the stale in-memory copy would otherwise linger and a later
 ## create_scene at the same path resurrects mangled duplicate nodes.
 func _cmd_delete_resource_file(params: Dictionary) -> Dictionary:
 	var path := str(params.get("path", ""))
-	if not path.begins_with("res://"):
-		return _router._fail("VALIDATION_ERROR", "path must be a res:// file.")
+	var path_error := MCPHelpers.res_path_error(path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error)
 	if not FileAccess.file_exists(path):
 		return _router._fail("RESOURCE_NOT_FOUND", "No file at '%s'." % path)
-	var before_state := MCPReceipt.file_state(path)
-	var bytes := FileAccess.get_file_as_bytes(path)
 	var uid_path := path + ".uid"
 	var had_uid := FileAccess.file_exists(uid_path)
+	# Size first (no read) so an over-cap file never has its bytes loaded (#910).
+	var file_size := _file_length(path)
+	var size := file_size + (_file_length(uid_path) if had_uid else 0)
+	var cap := undo_max_bytes()
+	if size > cap:
+		return _delete_without_undo(path, had_uid, file_size, size, cap)
+	var before_state := MCPReceipt.file_state(path)
+	var bytes := FileAccess.get_file_as_bytes(path)
 	var uid_bytes := FileAccess.get_file_as_bytes(uid_path) if had_uid else PackedByteArray()
 	# Close the scene tab BEFORE the undoable delete so the editor forgets the
 	# in-memory scene; open tabs of .tscn/.scn files are the resurrection trap.
-	# close_scene() only closes the ACTIVE tab (Godot 4.7 EditorInterface has no
-	# close-by-path), so when the target is open but not active we must activate
-	# it first (open_scene_from_path re-activates an already-open tab) and verify
-	# the switch landed before closing — otherwise we'd close the wrong tab and
-	# discard unsaved work in an unrelated scene.
-	var tab_closed := false
-	if path.ends_with(".tscn") or path.ends_with(".scn"):
-		for open_path in EditorInterface.get_open_scenes():
-			if open_path != path:
-				continue
-			var active_root := EditorInterface.get_edited_scene_root()
-			if active_root == null or active_root.scene_file_path != path:
-				EditorInterface.open_scene_from_path(path)
-				active_root = EditorInterface.get_edited_scene_root()
-				if active_root == null or active_root.scene_file_path != path:
-					break  # activation failed — refuse to guess which tab is active
-			# #738: close_scene() is 4.5+; dynamic so the addon parses on 4.4.
-			if EditorInterface.has_method("close_scene"):
-				tab_closed = int(EditorInterface.call("close_scene")) == OK
-			break
+	var tab_closed := _close_scene_tab(path)
 	var ur := EditorInterface.get_editor_undo_redo()
 	ur.create_action("Delete file %s" % path, UndoRedo.MERGE_DISABLE, _router.asset_action_context())
 	ur.add_do_method(_router, "_remove_file_with_uid", path)
@@ -315,6 +311,97 @@ func _cmd_delete_resource_file(params: Dictionary) -> Dictionary:
 		"path": path, "deleted": true, "had_uid": had_uid, "tab_closed": tab_closed,
 		"receipt": MCPReceipt.make("updated", [
 			MCPReceipt.change(path, "remove", before_state, MCPReceipt.file_state(path)),
+		]),
+	})
+
+
+## Default undo byte cap for cmd_delete_resource_file (#910): 16 MiB.
+const UNDO_MAX_BYTES_DEFAULT := 16 * 1024 * 1024
+const UNDO_MAX_BYTES_ENV := "GODOT_MCP_UNDO_MAX_BYTES"
+
+
+## The undo byte cap, read from GODOT_MCP_UNDO_MAX_BYTES at call time; an unset,
+## non-integer or negative value falls back to the 16 MiB default.
+static func undo_max_bytes() -> int:
+	var raw := OS.get_environment(UNDO_MAX_BYTES_ENV).strip_edges()
+	if raw.is_valid_int() and raw.to_int() >= 0:
+		return raw.to_int()
+	return UNDO_MAX_BYTES_DEFAULT
+
+
+func _file_length(path: String) -> int:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return 0
+	var length := file.get_length()
+	file.close()
+	return length
+
+
+## Close the editor tab of the scene at `path`, if it is open (#422). Returns
+## true when a tab was closed.
+## close_scene() only closes the ACTIVE tab (Godot 4.7 EditorInterface has no
+## close-by-path), so when the target is open but not active we must activate
+## it first (open_scene_from_path re-activates an already-open tab) and verify
+## the switch landed before closing — otherwise we'd close the wrong tab and
+## discard unsaved work in an unrelated scene.
+func _close_scene_tab(path: String) -> bool:
+	if not (path.ends_with(".tscn") or path.ends_with(".scn")):
+		return false
+	for open_path in EditorInterface.get_open_scenes():
+		if open_path != path:
+			continue
+		var active_root := EditorInterface.get_edited_scene_root()
+		if active_root == null or active_root.scene_file_path != path:
+			EditorInterface.open_scene_from_path(path)
+			active_root = EditorInterface.get_edited_scene_root()
+			if active_root == null or active_root.scene_file_path != path:
+				return false  # activation failed — refuse to guess which tab is active
+		# #738: close_scene() is 4.5+; dynamic so the addon parses on 4.4.
+		if EditorInterface.has_method("close_scene"):
+			return int(EditorInterface.call("close_scene")) == OK
+		return false
+	return false
+
+
+## Over-cap delete (#910): no UndoRedo action, so no bytes are held, and the
+## receipt's before-state comes from the length rather than a full read.
+## Engine.is_editor_hint() guards the editor-only calls so the headless smoke can
+## drive this path.
+func _delete_without_undo(path: String, had_uid: bool, file_size: int, size: int, cap: int) -> Dictionary:
+	var tab_closed := _close_scene_tab(path) if Engine.is_editor_hint() else false
+	# Removed here rather than via _router._remove_file_with_uid, whose filesystem
+	# refresh is unguarded and errors outside the editor.
+	var removed: Array[String] = [path]
+	if had_uid:
+		removed.append(path + ".uid")
+	var errors: Array[String] = []
+	for p: String in removed:
+		var err := DirAccess.remove_absolute(p)
+		if Engine.is_editor_hint():
+			EditorInterface.get_resource_filesystem().update_file(p)
+		if err != OK:
+			errors.append("could not remove '%s' (error %d)" % [p, err])
+	if not errors.is_empty():
+		return _router._fail("INTERNAL_ERROR", "; ".join(errors))
+	if FileAccess.file_exists(path):
+		return _router._ok({
+			"path": path, "deleted": false, "had_uid": had_uid, "tab_closed": tab_closed,
+			"undoable": false, "reversible_by": "none",
+			"hint": "The file still exists after the delete.",
+			"receipt": MCPReceipt.make("noop", []),
+		})
+	var hint := ("The file (%d bytes, .uid included) is over the undo byte cap (%d bytes, %s), "
+		+ "so it was deleted without an undo snapshot. Restore it from version control: "
+		+ "the vcs snapshot backstop (godot_vcs_restore, if a godot_vcs_snapshot was taken) "
+		+ "or git. Raise %s to keep larger files undoable.") \
+		% [size, cap, UNDO_MAX_BYTES_ENV, UNDO_MAX_BYTES_ENV]
+	return _router._ok({
+		"path": path, "deleted": true, "had_uid": had_uid, "tab_closed": tab_closed,
+		"undoable": false, "reversible_by": "vcs", "hint": hint,
+		"receipt": MCPReceipt.make("updated", [
+			MCPReceipt.change(path, "remove", {"exists": true, "bytes": file_size},
+				MCPReceipt.file_state(path)),
 		]),
 	})
 
@@ -342,15 +429,14 @@ func _cmd_move_resource_file(params: Dictionary) -> Dictionary:
 	if path.is_empty() or new_path.is_empty():
 		return _router._fail("VALIDATION_ERROR", "'path' and 'new_path' are required.")
 	# Defense-in-depth containment (server validates first, #205/#217).
-	for candidate: String in [path, new_path]:
-		if Remap.escapes_res_root(candidate) and not candidate.begins_with("res://"):
-			return _router._fail("VALIDATION_ERROR", "%s must be a res:// path." % candidate, "path")
-		if Remap.escapes_res_root(candidate):
-			return _router._fail(
-				"VALIDATION_ERROR",
-				"Path escapes the project root (res://). Got: '%s'" % candidate,
-				"new_path" if candidate == new_path else "path",
-			)
+	# `required` names the failing parameter, so iterate keys, not values.
+	# One check per candidate: the helper's hint already distinguishes a missing
+	# scheme from an escape, so it is forwarded as-is.
+	for key: String in ["path", "new_path"]:
+		var candidate := path if key == "path" else new_path
+		var path_error := Remap.res_root_error(candidate)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error, key)
 	if path == new_path:
 		return _router._fail("VALIDATION_ERROR", "'new_path' must differ from 'path'.")
 	if not FileAccess.file_exists(path):

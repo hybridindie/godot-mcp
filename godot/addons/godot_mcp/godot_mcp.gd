@@ -4,7 +4,8 @@ extends EditorPlugin
 ##
 ## This is the ONLY layer that touches the Godot Editor API. It owns the
 ## read-only status dock (issue #2) and the WebSocket bridge (issue #3): a
-## localhost WebSocket server that routes command envelopes to cmd_* handlers and
+## WebSocket client that dials the MCP server's localhost bridge listener and
+## reconnects with backoff (#276), routes command envelopes to cmd_* handlers, and
 ## reflects connection state + recent commands in the dock. All safety/preconditions
 ## live in the MCP server, not here.
 ##
@@ -18,11 +19,17 @@ const PLUGIN_NAME := "godot_mcp"
 const MIN_GODOT_MAJOR := 4
 const MIN_GODOT_MINOR := 4
 const REFRESH_INTERVAL := 2.0  # seconds between connection-status polls
+# #880: the resource URIs this plugin announces; keep in lockstep with
+# mcp_server/resources/context.py.
+const RESOURCE_SCENE_CURRENT := "godot://scene/current"
+const RESOURCE_SCENE_TREE := "godot://scene/tree"
+const RESOURCE_SELECTED_NODE := "godot://node/selected"
 
 # #539: the cached status-icon textures (one per connection status, built
 # lazily by the helper this module consumes).
 const StatusIcons := preload("./mcp_status_icons.gd")
 const AutoRefreshHelper: GDScript = preload("./mcp_auto_refresh.gd")
+const ApprovalModes := preload("./mcp_approval.gd")
 
 var _dock: MCPStatusDock
 var _dock_button: Button
@@ -37,6 +44,8 @@ var _refresh_timer: Timer
 var _server_version := ""
 # The last update notice reflected into the dock (#629); mirrors router.latest_available.
 var _latest_available := ""
+# #978: the last approval mode reflected into the dock (the server's push).
+var _approval_mode := ""
 # Opt-in filesystem auto-refresh (issue #561): the timer fires AutoRefreshHelper.tick
 # so external edits (agent/git/other tools) are picked up without editor focus.
 # Off by default (env var or dock toggle); the env value seeds the checkbox.
@@ -44,6 +53,10 @@ var _auto_refresh_timer: Timer
 # #802: debounced notice that the project filesystem changed, so the server can
 # re-scan project-registered tools without an explicit call.
 var _project_tools_timer: Timer
+# #880: coalesced resource updates for open subscriptions/listen streams.
+var _resource_timer: Timer
+var _pending_resource_uris: Dictionary = {}
+var _last_history_snapshot: Dictionary = {}
 var _auto_refresh_enabled := false
 # #539: the lazily-built, cached status-icon textures (a RefCounted helper, so
 # the textures live exactly as long as the plugin).
@@ -58,6 +71,8 @@ func _enter_tree() -> void:
 	# Feed static info the dock can show immediately.
 	_dock.set_server_version(_server_version_label())
 	_dock.set_bridge_url(_bridge_url())
+	# #978: the dock requests a mode change; the plugin owns focus + the send.
+	_dock.approval_mode_change_requested.connect(_on_approval_mode_change_requested)
 
 	_debugger = MCPDebugger.new()
 	add_debugger_plugin(_debugger)
@@ -66,6 +81,9 @@ func _enter_tree() -> void:
 	# #700: autoload handlers use the editor API (undo + Autoload panel refresh).
 	router.set_plugin(self)
 	_router = router  # kept for the cmd_server_hello version label (#521)
+	# #978: the server's approval-mode + yolo-bypass pushes feed the dock.
+	router.approval_mode_updated.connect(_on_approval_mode_updated)
+	router.policy_event.connect(_on_policy_event)
 
 	# Start the WebSocket bridge and reflect its state in the dock.
 	_bridge = MCPBridge.new(router)
@@ -124,6 +142,12 @@ func _enter_tree() -> void:
 	_project_tools_timer.wait_time = 0.75
 	_project_tools_timer.timeout.connect(_notify_project_tools_changed)
 	add_child(_project_tools_timer)
+	# #880: coalesce scene/selection/history changes into one resource event.
+	_resource_timer = Timer.new()
+	_resource_timer.one_shot = true
+	_resource_timer.wait_time = 0.25
+	_resource_timer.timeout.connect(_flush_resource_changes)
+	add_child(_resource_timer)
 	var filesystem := EditorInterface.get_resource_filesystem()
 	if filesystem != null:
 		filesystem.filesystem_changed.connect(_on_filesystem_changed)
@@ -176,6 +200,10 @@ func _exit_tree() -> void:
 		_project_tools_timer.stop()
 		_project_tools_timer.queue_free()
 		_project_tools_timer = null
+	if _resource_timer != null:
+		_resource_timer.stop()
+		_resource_timer.queue_free()
+		_resource_timer = null
 	var filesystem := EditorInterface.get_resource_filesystem()
 	if filesystem != null and filesystem.filesystem_changed.is_connected(_on_filesystem_changed):
 		filesystem.filesystem_changed.disconnect(_on_filesystem_changed)
@@ -186,6 +214,11 @@ func _exit_tree() -> void:
 		_auto_refresh_timer = null
 	if _dock != null and _dock.auto_refresh_toggled.is_connected(_on_auto_refresh_toggled):
 		_dock.auto_refresh_toggled.disconnect(_on_auto_refresh_toggled)
+	if (
+		_dock != null
+		and _dock.approval_mode_change_requested.is_connected(_on_approval_mode_change_requested)
+	):
+		_dock.approval_mode_change_requested.disconnect(_on_approval_mode_change_requested)
 
 	if _selection != null and _selection.selection_changed.is_connected(_on_selection_changed):
 		_selection.selection_changed.disconnect(_on_selection_changed)
@@ -193,13 +226,19 @@ func _exit_tree() -> void:
 		scene_changed.disconnect(_on_scene_changed)
 	_selection = null
 
+	if _router != null:
+		if _router.approval_mode_updated.is_connected(_on_approval_mode_updated):
+			_router.approval_mode_updated.disconnect(_on_approval_mode_updated)
+		if _router.policy_event.is_connected(_on_policy_event):
+			_router.policy_event.disconnect(_on_policy_event)
 	if _bridge != null:
 		# dispose() drops the router/handler references before the node goes away.
 		_bridge.dispose()
-		# Drop the router's test-only history seam with the plugin's dispose path.
-		_router.set_history_seam(null)
 		_bridge.queue_free()
 		_bridge = null
+	if _router != null:
+		# Drop the test-only history seam after the bridge released its handlers.
+		_router.set_history_seam(null)
 	_router = null
 
 	if _debugger != null:
@@ -253,6 +292,20 @@ func _on_connection_changed(status: MCPBridge.Status) -> void:
 	# MCPBridge.Status and MCPStatusDock.ConnectionStatus share ordering by design.
 	_dock.set_connection_status(status as MCPStatusDock.ConnectionStatus)
 	_update_button_icon(status)
+	# #978: a reconnect may land on an older server that never pushes the mode;
+	# forget the previous peer's badge (a modern server's connect push restores it).
+	if status == MCPBridge.Status.CONNECTED:
+		# #880: replay queued resource changes once the peer is back.
+		if not _pending_resource_uris.is_empty() and _resource_timer != null:
+			_resource_timer.start()
+	else:
+		if _router != null:
+			_router.clear_approval_mode()
+		_approval_mode = ""
+		_dock.set_approval_mode("", false)
+		# #880: keep the queue; retry when a peer returns.
+		if _resource_timer != null:
+			_resource_timer.stop()
 
 
 ## #593: a bridge lifecycle notice (reconnect, server refusal/replacement) —
@@ -262,10 +315,50 @@ func _on_bridge_event(message: String) -> void:
 	_dock.log_event(message)
 
 
+## #978: the server pushed the applied mode; reflect it (never optimistic).
+func _on_approval_mode_updated(mode: String) -> void:
+	_approval_mode = mode
+	if _dock != null:
+		_dock.set_approval_mode(mode, true)
+
+
+## #978: the dock requested a change. The server validates, applies and echoes;
+## the badge stays the server's value until then. Loosening needs a focused
+## editor — a stray-click guard, not a security boundary (the server re-checks).
+func _on_approval_mode_change_requested(mode: String) -> void:
+	if _router == null or not _router.approval_mode_known or _bridge == null:
+		return
+	var current := _router.approval_mode
+	var focused := DisplayServer.window_is_focused()
+	_dock.set_approval_mode(current, true)
+	if not ApprovalModes.can_request(current, mode, focused):
+		_dock.log_event(
+			"approval: focus the editor to change from %s to %s" % [current, mode]
+		)
+		return
+	if _bridge.get_status() != MCPBridge.Status.CONNECTED:
+		_dock.log_event("approval: change not sent — the bridge is not connected")
+		return
+	_bridge.send_control(
+		"cmd_set_approval_mode",
+		{"mode": mode, "source": "dock", "window_focused": focused},
+	)
+
+
+## #978: a yolo bypass pushed by the server; one line in the human's log.
+func _on_policy_event(tool: String, safety_class: String) -> void:
+	_dock.log_event("policy: yolo auto-approved %s (%s)" % [tool, safety_class])
+
+
 func _on_scene_changed(scene_root: Node) -> void:
 	_dock.set_active_scene(_scene_label(scene_root))
 	# #591: re-apply the dirty marker immediately (set_active_scene clears it).
 	_update_editor_state_rows()
+	# #880: scene/tree subscribers should refetch after a scene switch.
+	_queue_resource_changed([RESOURCE_SCENE_CURRENT, RESOURCE_SCENE_TREE])
+	# The history baseline belonged to the previous scene's UndoRedo; reset it
+	# so the next poll re-baselines (and still publishes) in this scene.
+	_last_history_snapshot = {}
 
 
 ## #802: restart the one-shot debounce; an import burst collapses to one notice.
@@ -281,9 +374,32 @@ func _notify_project_tools_changed() -> void:
 		_bridge.send_control("cmd_project_tools_changed", {})
 
 
+## #880: queue a coalesced resource update for open listen streams.
+func _queue_resource_changed(uris: Array[String]) -> void:
+	for uri in uris:
+		_pending_resource_uris[uri] = true
+	# Leading-edge debounce: only the first event starts the window, so a
+	# continuous selection/edit burst flushes every 250ms instead of starving.
+	if _resource_timer != null and _resource_timer.is_stopped():
+		_resource_timer.start()
+
+
+## #880: one control message per burst; the server publishes ResourceUpdated.
+## Keep the queue until `send_control` actually accepts the envelope, so a
+## mid-reconnect flush is retried when the peer returns.
+func _flush_resource_changes() -> void:
+	if _pending_resource_uris.is_empty() or _bridge == null:
+		return
+	var uris := PackedStringArray(_pending_resource_uris.keys())
+	if _bridge.send_control("cmd_resource_changed", {"uris": uris}):
+		_pending_resource_uris.clear()
+
+
 func _on_selection_changed() -> void:
 	var nodes := _selection.get_selected_nodes()
 	_dock.set_selected_node(nodes[0].name if not nodes.is_empty() else "")
+	# #880: the selected-node resource changed.
+	_queue_resource_changed([RESOURCE_SELECTED_NODE])
 
 
 func _on_refresh_timer() -> void:
@@ -307,6 +423,11 @@ func _on_refresh_timer() -> void:
 	# honestly rather than the old permanent "(none)".
 	if _router != null and _router.toolsets_known:
 		_dock.set_enabled_toolsets(_router.enabled_toolsets)
+	# #978: reflect the server-pushed approval mode. The signal updates the dock
+	# immediately; this poll is the fallback after a reconnect.
+	if _router != null and _router.approval_mode_known and _router.approval_mode != _approval_mode:
+		_approval_mode = _router.approval_mode
+		_dock.set_approval_mode(_approval_mode, true)
 	# #629: reflect the server's update notice in the dock (set by
 	# godot_check_for_updates when it finds a newer release).
 	if _router != null and _router.latest_available != _latest_available:
@@ -322,7 +443,12 @@ func _on_refresh_timer() -> void:
 			_router.pending_rescan = false
 	# #590: keep the "Last action" row in step with the undo history (a redo,
 	# a manual Ctrl+Z, or an action from another source all move it).
-	_update_last_action()
+	var snapshot := _update_last_action()
+	# #880: human edits and undo/redo move the history without a tool command;
+	# publish a debounced scene/tree update when it changes.
+	if not snapshot.is_empty() and snapshot != _last_history_snapshot:
+		_last_history_snapshot = snapshot
+		_queue_resource_changed([RESOURCE_SCENE_CURRENT, RESOURCE_SCENE_TREE])
 	# #591: dirty-scene + play/probe state — one poll, no new timer cost.
 	_update_editor_state_rows()
 
@@ -351,11 +477,12 @@ func _update_editor_state_rows() -> void:
 ## #590: reflect the most recent undoable action in the dock — so the human sees
 ## what the agent changed and how to revert it (Ctrl+Z), not just that a command
 ## ran. Read-only (the dock is fed), refreshed on the poll tick and after each
-## successful mutation.
-func _update_last_action() -> void:
+## successful mutation. Returns the snapshot so the #880 history check can reuse it.
+func _update_last_action() -> Dictionary:
 	var snapshot: Dictionary = _router.history_snapshot() if _router != null else {}
 	var action := str(snapshot.get("action", "")) if bool(snapshot.get("has_undo", false)) else ""
 	_dock.set_last_action(action)
+	return snapshot
 
 
 ## The auto-refresh timer tick (issue #561): the decision lives in MCPAutoRefresh
@@ -432,7 +559,9 @@ func _on_command_completed(command: String, exec_ms: float, ok: bool, error_code
 	_dock.set_command_stats(_dock.get_command_count(), exec_ms)
 	# #590: a mutating command has committed its UndoRedo action by the time its
 	# response arrives — surface it as "Last action" immediately, without waiting
-	# for the next poll tick.
+	# for the next poll tick. (The poll's duplicate scene/tree publish is harmless;
+	# adopting the snapshot here could swallow a human edit made just before the
+	# command completed.)
 	_update_last_action()
 	if command == "cmd_write_script" or command == "cmd_patch_script":
 		# #417: a script write may introduce a new ``class_name`` global. The

@@ -3,7 +3,7 @@ type: index
 title: "Skills"
 description: "The three installable AI skills — what each teaches, how they auto-trigger, and the godot-expert reference guides."
 created: 2026-09-30
-updated: 2026-10-18
+updated: 2026-12-09
 ---
 
 # Skills
@@ -13,9 +13,14 @@ skills** under [`skills/`](https://github.com/hybridindie/godot-mcp/tree/main/sk
 A skill is client-side knowledge — not an action — that the agent **auto-triggers**
 when it recognises a matching task, then routes to the right prompts and tools.
 
+Shipping skills alongside tools is deliberate: tools tell the model what it *can* do;
+skills tell it how to do it *well*. A client that installs them inherits the gating
+rules, the honesty-field discipline, and the Godot 4.x pitfalls without the user
+writing a prompt for each.
+
 ## Skills vs prompts — different jobs
 
-| | Prompts (`/mcp__godot-mcp__build_scene`) | Skills (`godot-getting-started`) |
+| | Prompts (`/mcp__godot__build_scene`) | Skills (`godot-getting-started`) |
 |---|---|---|
 | Who invokes | The user picks a slash command | The **agent** auto-loads on a matching task |
 | Shape | A step-numbered recipe naming tools in order | Prose knowledge + rules + a map |
@@ -79,18 +84,32 @@ The expert skill loads detail on demand from `references/` — 12 guides, each
 
 ## Install
 
+The three skills live in `skills/` in the repo. Copy them into the **skills directory of
+the assistant you use**:
+
+| Client | Skills directory |
+|--------|------------------|
+| OpenCode | `~/.config/opencode/skills/` |
+| Claude Code | `~/.claude/skills/` |
+| Another client | its skills directory — check its docs; a client without skills can still use the [always-on rules](#always-on-rules) |
+
 ```bash
 # Clone (or download) the repo, then copy the three skill folders:
 git clone --depth 1 https://github.com/hybridindie/godot-mcp /tmp/godot-mcp
-cd /tmp/godot-mcp/skills
-cp -r godot-getting-started godot-playtest-and-debug godot-expert \
-  ~/.config/opencode/skills/   # Claude: ~/.claude/skills/
+cp -r /tmp/godot-mcp/skills/{godot-getting-started,godot-playtest-and-debug,godot-expert} \
+  ~/.config/opencode/skills/   # Claude Code: ~/.claude/skills/
 ```
 
-Copy all three folders, keeping `godot-expert/references/` (its guides load on demand).
-Copy rather than symlink: some clients don't list files under a symlinked skill
-directory, which hides the references. Restart the client after installing; skills
-activate automatically on their triggers.
+- **Copy, don't symlink.** Some clients don't list files under a symlinked skill
+  directory, which hides `godot-expert/references/`.
+- **Keep the whole folder**, including `godot-expert/references/`; its guides load on
+  demand.
+- **Verify:** `ls ~/.config/opencode/skills/` shows the three folders (Claude Code:
+  `ls ~/.claude/skills/`). Then ask the assistant to list its skills and to open
+  `godot-getting-started` — it names the version it documents, and `godot_health_check`
+  names the server you actually run (see [Which version?](which-version.md)).
+
+Restart the client after installing; skills activate on their triggers.
 
 ## Always-on rules
 

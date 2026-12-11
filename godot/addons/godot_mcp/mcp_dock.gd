@@ -10,9 +10,11 @@ extends HBoxContainer
 ##
 ## Layout: two columns for the wide bottom panel.
 ##   Left:  connection status (color dot + text), server/Godot version, bridge URL,
-##          project, scene, selected node, enabled toolsets.
+##          project, scene, selected node, enabled toolsets, approval mode.
 ##   Right: command statistics (total, last handler-exec time), recent
 ##          command log (last N entries with timestamps).
+
+const ApprovalModes := preload("./mcp_approval.gd")
 
 ## REPLACED (#593) is appended last so the 0/1/2 ordering shared with
 ## MCPBridge.Status is unchanged: this editor's link was taken over by another
@@ -26,6 +28,14 @@ enum ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, REPLACED }
 const MAX_LOG_ENTRIES := 50
 const PLACEHOLDER := "(none)"
 const _UNKNOWN := "(unknown)"
+
+# #978: distinct badge colours; YOLO is the loud one (uppercase + red).
+const _APPROVAL_COLOR := {
+	"ask": Color(0.95, 0.65, 0.2),
+	"default": Color(0.78, 0.8, 0.82),
+	"auto": Color(0.95, 0.85, 0.25),
+	"yolo": Color(0.95, 0.2, 0.2),
+}
 
 const _CONNECTION_TEXT := {
 	ConnectionStatus.DISCONNECTED: "Disconnected",
@@ -50,6 +60,9 @@ var _project_value: Label
 var _scene_value: Label
 var _selected_value: Label
 var _toolsets_value: Label
+# #978: the operator approval mode badge + its dock-side request control.
+var _approval_value: Label
+var _approval_option: OptionButton
 # #590: the human's view of the UndoRedo guarantee — the most recent undoable
 # action, with how to revert it. Read-only: the plugin feeds it.
 var _undo_value: Label
@@ -69,6 +82,10 @@ var _copy_button: Button
 # --- Auto-refresh toggle (issue #561): opt-in timer-based filesystem scan ---
 signal auto_refresh_toggled(enabled: bool)
 var _auto_refresh_check: CheckBox
+
+# --- Approval mode (#978): the operator's dock-side change request. The plugin
+# checks focus and forwards it to the server; the dock never sets the mode itself.
+signal approval_mode_change_requested(mode: String)
 
 # --- State ---
 var _recent: PackedStringArray = PackedStringArray()
@@ -111,6 +128,23 @@ func _init() -> void:
 	_scene_value = _add_field(left_col, "Scene:")
 	_selected_value = _add_field(left_col, "Selected:")
 	_toolsets_value = _add_field(left_col, "Toolsets:")
+	# #978: approval mode badge + control. The badge is fed by the server push;
+	# the OptionButton only emits a request (the plugin owns focus + the send).
+	var approval_row := HBoxContainer.new()
+	approval_row.add_theme_constant_override("separation", 6)
+	var approval_caption := Label.new()
+	approval_caption.text = "Approval:"
+	approval_row.add_child(approval_caption)
+	_approval_value = Label.new()
+	_approval_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	approval_row.add_child(_approval_value)
+	_approval_option = OptionButton.new()
+	for mode in ApprovalModes.MODES:
+		_approval_option.add_item(mode)
+	_approval_option.tooltip_text = "Operator-only session approval mode; the server confirms the change"
+	_approval_option.item_selected.connect(_on_approval_selected)
+	approval_row.add_child(_approval_option)
+	left_col.add_child(approval_row)
 	_undo_value = _add_field(left_col, "Last action:")
 	_play_value = _add_field(left_col, "Playing:")
 	_update_value = _add_field(left_col, "Update:")
@@ -168,6 +202,7 @@ func _init() -> void:
 	set_active_scene("")
 	set_selected_node("")
 	set_toolsets_unknown()  # #592: not "(none)" — the server hasn't pushed yet
+	set_approval_mode("", false)  # #978: unknown until the server push
 	set_update_available("", "")  # #629: no known update until the server says so
 	set_last_action("")
 	set_scene_dirty("", false)
@@ -281,6 +316,45 @@ func set_enabled_toolsets(toolsets: PackedStringArray) -> void:
 ## "(none)" here was the stale-lie bug #592 fixes (the server may have several on).
 func set_toolsets_unknown() -> void:
 	_toolsets_value.text = _UNKNOWN
+
+
+## Reflect the server-pushed approval mode (#978). `known` is false until the
+## first push (an older server) or for a value this addon does not know; both
+## show "(unknown)" rather than a false "default". The badge is the server's
+## value, not the local click — the plugin reverts the control while it waits.
+func set_approval_mode(mode: String, known: bool) -> void:
+	if not known or not ApprovalModes.is_known(mode):
+		_approval_option.disabled = true
+		_approval_value.text = _UNKNOWN
+		_approval_value.remove_theme_color_override("font_color")
+		_approval_value.remove_theme_font_size_override("font_size")
+		return
+	_approval_option.disabled = false
+	_approval_value.text = mode.to_upper() if mode == "yolo" else mode
+	_approval_value.add_theme_color_override(
+		"font_color", _APPROVAL_COLOR.get(mode, Color(0.78, 0.8, 0.82))
+	)
+	if mode == "yolo":
+		_approval_value.add_theme_font_size_override("font_size", 16)
+	else:
+		_approval_value.remove_theme_font_size_override("font_size")
+	var index := ApprovalModes.MODES.find(mode)
+	if index >= 0:
+		# Programmatic sync is not an operator click.
+		_approval_option.set_block_signals(true)
+		_approval_option.select(index)
+		_approval_option.set_block_signals(false)
+
+
+## The rendered Approval row (for tests).
+func displayed_approval_mode() -> String:
+	return _approval_value.text
+
+
+func _on_approval_selected(index: int) -> void:
+	if index < 0 or index >= ApprovalModes.MODES.size():
+		return
+	approval_mode_change_requested.emit(ApprovalModes.MODES[index])
 
 
 ## Show an available godot-mcp update (#629): "update available: <latest> (you

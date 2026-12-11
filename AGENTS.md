@@ -17,10 +17,10 @@ It has **no dependency on any specific consumer.** Other projects depend on Godo
 
 Two long-lived branches coexist:
 
-- **`main`** — beta/preview line (Godot 4.8-only surface; prerelease versions,
-  beta tags cut here).
-- **`stable`** — stable line (Godot 4.4–4.7, no 4.8-only tools; stable tags cut
-  here).
+- **`main`** — beta/preview line (the 4.8 surface plus work landed after the
+  last stable; prerelease versions, beta tags cut here).
+- **`stable`** — stable line (Godot 4.4–4.8, including the 4.8-only tools;
+  stable tags cut here).
 
 Fixes land on `main` first, then cherry-pick to `stable` for a stable patch.
 Never merge `stable` into `main` (it would revert preview work); merge `main`
@@ -60,6 +60,7 @@ The rules in `.claude/rules/` are the source of truth for *how* to build here. C
 | `.claude/rules/security.md` | Secrets, input validation at the boundary, subprocess calls, untrusted (model) input |
 | `.claude/rules/documentation-standards.md` | Writing the README, docs site, tool reference, or agent-facing docs (AGENTS.md included) |
 | `.claude/rules/graphify.md` | Running graphify (always via `scripts/graphify.sh`, local ollama only) or refreshing the graph before a PR |
+| `.claude/rules/working-style.md` | Before any change: how to scope, size, and check the work |
 
 ## Architecture
 
@@ -106,7 +107,7 @@ Godot Editor MCP deliberately ships **no** game vocabulary — no Tower/Enemy/Wa
 
 The scaffold (issue #1) is in place: `uv`-managed Python package, the addon under `godot/`, docs, and CI.
 
-- Godot **4.4+** (floor), **validated on 4.7-stable** (the `godot/` project declares `config/features=PackedStringArray("4.7")`); Python **3.11+**; **FastMCP 4.1.6** (PrefectHQ/fastmcp, stable) on **mcp 2.3.0** — MCP SDK v2, the 2026-07-28 sessionless protocol — managed with **uv**. Always verify Godot APIs against the current docs for the pinned version (via `context7` or `docs.godotengine.org`) rather than from memory — see [[addon]].
+- Godot **4.4+** (floor), **validated on 4.8-stable** (the `godot/` project declares `config/features=PackedStringArray("4.8")`); Python **3.11+**; **FastMCP 4.1.6** (PrefectHQ/fastmcp, stable) on **mcp 2.3.0** — MCP SDK v2, the 2026-07-28 sessionless protocol — managed with **uv**. Always verify Godot APIs against the current docs for the pinned version (via `context7` or `docs.godotengine.org`) rather than from memory — see [[addon]].
 - **Dev commands** (run from repo root, mirrored by `.github/workflows/ci.yml`):
   - `uv sync` — create the venv and install runtime + dev deps.
   - `uv run pytest -q` — full suite; single file `uv run pytest tests/unit/test_smoke.py`; single test `uv run pytest tests/unit/test_smoke.py::test_version_is_calver`.
@@ -144,19 +145,20 @@ Rules:
 
 ## Harness map
 
-The agent harness (rendered from genesis; `.claude/harness.json` records the stacks `python`, `mcp`, `godot`, `godot-addon`). Commands, skills and agents are mirrored in `.claude/` and `.opencode/` with the same body.
+The agent harness (rendered from genesis; `.claude/harness.json` records the stacks `python`, `mcp`, `godot`, `godot-addon`). Commands and agents are mirrored in `.claude/` and `.opencode/` with the same body; skills live once in `.agents/skills/` (OpenCode reads it) with a generated pointer per skill in `.claude/skills/`.
 
 ### Commands
 
 - `/preflight` — the CI-equivalent gate before a PR
 - `/harness-eval` — check the rules still fit the code
-- `/ship-pr` — open or update a PR, watch CI and the PR-Agent review
+- `/ship-pr` — open or update a PR, watch CI and the automated review
 
 ### Skills
 
-- `ship-pr` — PR loop; merges (squash) only when asked
+- `ship-pr` — PR loop; the merge policy in .claude/harness.json is when-green + squash: it merges once every gate passes, and irreversible paths wait for a person
 - `customize-harness` — tailor the harness after a re-render
 - `test-hygiene-scanner` — triage flaky or misleading tests
+- `epic-composer`, `epic-interview`, `epic-acceptance-linter`, `story-decomposer`, `task-decomposer`, `plan-reviewer`, `wave-dispatcher`, `factory` — the plan-and-dispatch pipeline (scripts and doctrine under `.agents/`)
 
 ### Agents
 
@@ -164,7 +166,7 @@ The agent harness (rendered from genesis; `.claude/harness.json` records the sta
 
 ## OpenCode tooling (opt-in)
 
-Project config (`.opencode/opencode.json`) loads this file and `my-workflows.md`, exposes `.opencode/skills`, wires the repo's own `godot` MCP server (dogfooding), and sets a `watcher.ignore` that keeps the regenerable `graphify-out/`, `.venv`, `godot/.godot/`, and `uv.lock` off the file watcher. `context7` and the `graphify` MCP are wired **globally** (`~/.config/opencode/opencode.jsonc`), as is the graphify reminder plugin (`~/.config/opencode/plugins/graphify.js`) — the graphify MCP resolves `graphify-out/graph.json` relative to the cwd via `~/.config/opencode/bin/graphify-mcp-launcher.sh`.
+Project config (`.opencode/opencode.json`) loads this file, picks up skills from `.agents/skills/`, wires the repo's own `godot` MCP server (dogfooding), and sets a `watcher.ignore` that keeps the regenerable `graphify-out/`, `.venv`, `godot/.godot/`, and `uv.lock` off the file watcher. `context7` and the `graphify` MCP are wired **globally** (`~/.config/opencode/opencode.jsonc`), as is the graphify reminder plugin (`~/.config/opencode/plugins/graphify.js`) — the graphify MCP resolves `graphify-out/graph.json` relative to the cwd via `~/.config/opencode/bin/graphify-mcp-launcher.sh`.
 
 > **MLflow is intentionally absent here.** The `mlflow` Python package is not installable alongside the FastMCP 4.x pin, and eval-observability is a consumer concern: all eval→MLflow logging (tracker, GenAI dataset sync, the `mlflow` MCP server) lives in **godot-agents**, which also owns the eval agents. Godot Editor MCP evals stop at console output.
 
@@ -177,20 +179,3 @@ Two built-in tools are **off by default** and need an env var to activate — un
 - For implementation tasks: output code blocks only, no prose
 - For process tasks (branching, PRs, test results, summaries): use bullet points, no prose paragraphs.
 - For mandatory reports (e.g. missing tooling, deferred phase scope): append a bullet list after any code output.
-
-## wiki-fabric
-
-This project is connected to a knowledge fabric (`.wiki-overlay.md` declares the namespace; the fabric lives at `~/.local/share/wiki-fabric/` by default — `WIKI_FABRIC_DIR` overrides). This is the canonical block for every harness — do not duplicate it per client.
-
-Rules:
-- Before starting a task, run `wf context --task "<task>" --write-receipt` (0 tokens) — it compiles a scoped manifest of relevant claims, patterns, and decisions (project > domain > global precedence) with exclusion reasons. The `--write-receipt` flag persists a delivery record (the manifest + provenance, still on stdout) so outcomes can later be reviewed against what was known: receipts are the default delivery record, zero extra cost.
-- For codebase/architecture questions, run `wf query "<question>"` (0 tokens) before grepping — evidence-backed answers with locators.
-- Health before commit: `wf lint` (0-error gate). Status: `wf status`. Before mutating the repo, confirm it is clean: `git status --porcelain` should be empty — if it lists many uncommitted changes (a dirty restructure), surface that to the user rather than branching/committing over it. If `wf status` reports a STALE installed CLI, run the harness script directly (`bash scripts/wiki-fabric.sh ...`) or `wf update` before relying on `wf` subcommands.
-- After solving a non-trivial problem, log it: `wf log --project <slug> --receipt <receipt-id>` (the receipt id is in the `wf context --write-receipt` stderr output) — receipt ↔ outcome linkage is the delivery/outcome evidence plane mining uses.
-- Never re-ingest a source whose sha256 is already recorded — the CLI skips it and tells you.
-- Promotion is human-gated: `wf` proposes dossiers, only you promote.
-- At session start, run `wf gate` — it aggregates every pending human decision (overdue/stale claims, promotion dossiers awaiting review, newly-proposed domains, open questions awaiting triage) into one report; `wf gate --deliveries` surfaces recent context receipts for delivery-vs-outcome review. Surface whichever are actionable to the user before proceeding. Resolve with: `wf review --auto-reverify`, `wf promote --promote <dossier>`, `wf promote-domains --apply <dossier>`, `wf promote-questions --apply <id>`. If the git hook ran, it already persisted these to `registry/pending-gate.md` — read that instead of running commands (0 tokens).
-- **Procedures on demand:** run `wf skill <name>` before these workflows — `ingest`, `promote`, `refresh`. `wf skill --list` summarizes them. Read the procedure before running the workflow the first time in a session.
-
-CLI: `wf help` | When graphify is also installed: graphify owns code-symbol/call-graph questions; wiki-fabric owns evidence-backed knowledge (`wf query` — claims with doc locators). Prefer `wf context` for task scoping. They complement — neither replaces the other.
-<!-- /wiki-fabric:opencode -->

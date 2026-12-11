@@ -149,12 +149,35 @@ async def _prompt_names() -> set[str]:
 
 def test_getting_started_map_covers_every_toolset() -> None:
     """The quick-map names every gated toolset — a stale map teaches the agent
-    to hunt for tools that were renamed or added since the skill was written."""
-    body = _body("godot-getting-started")
+    to hunt for tools that were renamed or added since the skill was written.
+
+    The map lives in ``references/toolsets.md`` (loaded on demand, #916) so the
+    always-on SKILL.md pays less context per session."""
+    reference = SKILLS_DIR / "godot-getting-started" / "references" / "toolsets.md"
+    text = reference.read_text(encoding="utf-8")
     for toolset in sorted(asyncio.run(_toolsets())):
-        assert toolset in body, (
-            f"getting-started quick-map is missing the '{toolset}' toolset"
-        )
+        assert f"`{toolset}`" in text, f"references/toolsets.md is missing the '{toolset}' toolset"
+
+
+# Always-on text is paid on every model call; keep it a page, not a manual.
+# Lines alone don't bound that cost (a reflowed catalogue beats a line cap), so
+# pin both, mirroring RULES_MAX_CHARS / EXPERT_MAX_CHARS.
+GETTING_STARTED_MAX_CHARS = 7_000
+
+
+def test_getting_started_stays_small() -> None:
+    """The always-on skill is at most 75 lines and fits the char budget:
+    catalogues belong in references."""
+    path = SKILLS_DIR / "godot-getting-started" / "SKILL.md"
+    text = path.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 75, (
+        f"getting-started/SKILL.md is {len(text.splitlines())} lines; move "
+        "catalogues into references/ (the budget is 75 lines)"
+    )
+    assert len(text) <= GETTING_STARTED_MAX_CHARS, (
+        f"getting-started/SKILL.md is {len(text)} chars; move catalogues into "
+        "references/ (mirror the RULES_MAX_CHARS / EXPERT_MAX_CHARS budgets)"
+    )
 
 
 def test_skill_prompt_lists_cover_registered_prompts() -> None:
@@ -180,9 +203,7 @@ def test_getting_started_states_current_version_and_check() -> None:
         "getting-started must show the version check via godot_health_check()"
     )
     readme = (SKILLS_DIR / "README.md").read_text(encoding="utf-8")
-    assert __version__ in readme, (
-        f"skills/README.md must name the current version {__version__}"
-    )
+    assert __version__ in readme, f"skills/README.md must name the current version {__version__}"
 
 
 def test_skills_do_not_hardcode_stale_tool_counts() -> None:
@@ -264,10 +285,20 @@ def test_expert_skill_covers_4_8_gdscript_changes() -> None:
 
 def test_expert_skill_has_no_raw_bridge_workflow() -> None:
     """§8 predates the MCP server: the /tmp/bridge_cmd.py raw-bridge workflow is
-    obsolete — agents call godot_* tools, never the bridge files."""
+    obsolete — agents call godot_* tools, never the bridge files or raw
+    ``{"command": "cmd_…"}`` envelopes."""
     body = _body("godot-expert")
     assert "bridge_cmd.py" not in body, (
         "godot-expert still teaches the obsolete raw-bridge bridge_cmd.py workflow"
+    )
+    raw_envelopes = [
+        str(md.relative_to(SKILLS_DIR))
+        for skill in _skill_dirs()
+        for md in sorted(skill.rglob("*.md"))
+        if '"command": "cmd_' in md.read_text(encoding="utf-8")
+    ]
+    assert not raw_envelopes, (
+        "skills teach raw bridge envelopes instead of godot_* tools: " + ", ".join(raw_envelopes)
     )
 
 
@@ -371,3 +402,22 @@ def test_every_reference_has_a_read_before_pointer() -> None:
     refs = sorted(p.name for p in (SKILLS_DIR / "godot-expert" / "references").glob("*.md"))
     unpointed = [r for r in refs if not any(r in line for line in pointer_lines)]
     assert not unpointed, f"no 'Before …' pointer for: {unpointed}"
+
+
+# -- Short path for one-node edits (issue #832) --
+# The lean core was 3-8x slower on one-node scene tasks: agents guessed the
+# enable_toolset keyword, then read a 141-line .tscn diff (Godot re-serializes the
+# file on save) as damage and spent ~40 calls investigating it.
+
+
+def test_godot_expert_teaches_the_short_path_for_small_edits() -> None:
+    text = (SKILLS_DIR / "godot-expert" / "SKILL.md").read_text(encoding="utf-8")
+    assert "## Small edits" in text, "godot-expert needs a short path for one-node edits"
+    assert 'godot_enable_toolset(category="scene_edit")' in text, (
+        "show the enable_toolset keyword; agents guess `toolset=` otherwise"
+    )
+    assert "godot_inspection_get_scene_tree(" in text, "verify from the editor's scene tree"
+    assert re.search(r"[Ss]aving rewrites the whole `\.tscn`", text), (
+        "say that save re-serializes the .tscn, so a large diff is expected"
+    )
+    assert "then stop" in text, "the short path ends once the editor confirms the change"

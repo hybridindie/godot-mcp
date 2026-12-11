@@ -1,16 +1,16 @@
 ---
 type: index
 title: "Toolset gating"
-description: "Why 201 tools are gated, how the enabled set works, and what list_changed does."
+description: "Why 208 tools are gated, how the enabled set works, and what list_changed does."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-09
 ---
 
 # Toolset gating
 
 A large flat tool surface degrades agent tool-selection and burns context. So
 the *live* surface stays small: `core` + `inspection` are exposed by default
-(29 tools), and 28 further toolsets are **gated off** until the agent enables
+(29 tools), and 27 further toolsets are **gated off** until the agent enables
 them.
 
 ## The enabled set
@@ -61,7 +61,7 @@ toolset is disabled fails with a structured gating error, and
 
 ## Why the gate is worth its friction
 
-1. **Tool selection sharpness.** With 201 tools exposed, models confuse
+1. **Tool selection sharpness.** With 208 tools exposed, models confuse
    similar tools and waste calls. The default 29-tool surface fits in context
    with room to reason.
 2. **Safety surface minimization.** Destructive tools (`delete_node`,
@@ -92,8 +92,10 @@ is [`docs/tool-contracts.md`](https://github.com/hybridindie/godot-mcp/blob/main
 - **New categories register gated off** — added to `TOOLSETS`, never to
   `DEFAULT_ENABLED`. Growth of the catalog does not grow the default surface.
 - **Fewer, richer tools over many micro-tools.** Create-with-config
-  (`create_node(…, properties?, script?)`) and batch setters replace
-  one-tool-per-field. One tool per noun with a few clear verbs.
+  (`godot_composite_compose_node(parent_path=…, node_type=…, node_name=…,
+  properties=…, script_path=…, children=…)`) and batch setters replace
+  one-tool-per-field. One tool per noun with a few clear verbs. The primitive
+  `godot_scene_edit_create_node` stays narrow: parent, type, name.
 - **Never merge across safety classes.** Folding `delete` into a fat `node`
   tool would bury the `confirm` gate; the class split is deliberate.
 - **Never a single `do(action, params)` dispatcher** — that discards the

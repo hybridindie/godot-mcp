@@ -15,34 +15,30 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import fastmcp
 import fastmcp_tasks  # noqa: F401  — importing enables Client-side task support (issue #315)
 from fastmcp import FastMCP
 from fastmcp_tasks import TasksExtension
 
-from mcp_server.agent_error_middleware import (
-    AgentErrorMiddleware,
-    UndeclaredArgumentMiddleware,
-)
-from mcp_server.approval_middleware import ApprovalMiddleware
+from mcp_server.approval_middleware import GuardApprover
+from mcp_server.approval_mode import ApprovalPolicy, is_loosening, parse_approval_mode
 from mcp_server.bridge import Bridge
+from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
-from mcp_server.coercion_middleware import ArgumentCoercionMiddleware
 from mcp_server.config import ServerConfig
 from mcp_server.consent import ConsentManager
-from mcp_server.consent_middleware import ConsentMiddleware, apply_consent_schema
 from mcp_server.diagnostics import register_diagnostics
+from mcp_server.http_auth import ConstantTimeStaticTokenVerifier
 from mcp_server.logging_setup import install_proactor_reset_demotion
 from mcp_server.prompts import register_prompts
-from mcp_server.readiness_middleware import ReadinessMiddleware
-from mcp_server.receipt_middleware import ReceiptMiddleware, apply_receipt_schema
 from mcp_server.resources.context import register_resources
-from mcp_server.result_validation_middleware import ResultValidationMiddleware
 from mcp_server.runtime import GodotRunner, Runner
-from mcp_server.safety import ApprovalGate, apply_safety_annotations, register_safety_tools
+from mcp_server.safety import ApprovalGate, register_safety_tools
 from mcp_server.subcommand_policy import mutating_commands
-from mcp_server.subscriptions import install_toolset_subscriptions
+from mcp_server.subscriptions import ServerSubscriptionHub, install_subscriptions
+from mcp_server.tool_surface import ToolSurfaceTransform
 from mcp_server.tools.analysis import register_analysis
 from mcp_server.tools.animation import register_animation
 from mcp_server.tools.audio import register_audio
@@ -132,12 +128,94 @@ def create_server(
     bridge = bridge or Bridge(config.bridge)
     runner = runner or GodotRunner(config)
     # Human-in-the-loop approval gate (issue #153); no-op unless a webhook is set.
-    # Centralized at the tools/call boundary via ApprovalMiddleware (issue #330) so
-    # the ``approval`` parameter no longer threads through register modules.
+    # Centralized in the call-policy pipeline (ADR 0001) so the ``approval``
+    # parameter never threads through register modules.
     approval = approval or ApprovalGate.from_config(config)
     consent = ConsentManager(
         secret=config.consent_secret.encode() if config.consent_secret else None
     )
+    # One derivation for the pipeline, describe_tool and diagnostics keeps the
+    # single-approval flow consistent (ADR 0001/0002). The policy is mutable so
+    # the dock can change the mode at runtime (#978) and every reader sees it.
+    policy = ApprovalPolicy.from_config(config, approval)
+    # #880: one bus serves toolset changes (#620) and resource updates.
+    subscription_hub = ServerSubscriptionHub()
+
+    async def push_approval_mode() -> None:
+        """Echo the live mode to the dock (#978); best-effort like #592."""
+        if not bridge.connected:
+            return
+        try:
+            await bridge.notify(
+                "cmd_approval_mode_update",
+                {
+                    "mode": policy.mode.value,
+                    "confirm_required": policy.confirm_required,
+                    "token_required": policy.requires_token,
+                },
+            )
+        except Exception:
+            logger.warning("approval-mode push to addon failed", exc_info=True)
+
+    # Retain the fire-and-forget push task (asyncio keeps only a weak reference);
+    # the done-callback releases it once delivered.
+    approval_push_tasks: set[asyncio.Task[None]] = set()
+
+    def schedule_approval_push() -> None:
+        task = asyncio.create_task(push_approval_mode())
+        approval_push_tasks.add(task)
+        task.add_done_callback(approval_push_tasks.discard)
+
+    def on_approval_mode_change(params: dict[str, Any]) -> None:
+        """Apply a dock request. The mode is never tool-settable (ADR 0002 §6)."""
+        try:
+            requested = parse_approval_mode(str(params.get("mode", "")))
+        except ValueError:
+            logger.warning(
+                "ignoring an invalid approval mode from the dock",
+                extra={"mode": str(params.get("mode", ""))},
+            )
+            return
+        focused = bool(params.get("window_focused", False))
+        if is_loosening(policy.mode, requested) and not focused:
+            # A stray-click guard, not a security boundary: the server cannot
+            # verify focus, but it refuses an unchecked loosening anyway.
+            logger.warning(
+                "refusing an approval-mode loosening while the editor is unfocused",
+                extra={"from_mode": policy.mode.value, "to_mode": requested.value},
+            )
+            return
+        previous = policy.mode
+        if previous is requested:
+            return
+        policy.mode = requested
+        logger.info(
+            "approval_mode_changed",
+            extra={
+                "from_mode": previous.value,
+                "to_mode": requested.value,
+                "source": str(params.get("source", "dock")),
+            },
+        )
+        # Echo the applied value so the dock reflects the server, not the click.
+        schedule_approval_push()
+
+    bridge.on_approval_mode_change = on_approval_mode_change
+
+    resource_tasks: set[asyncio.Task[None]] = set()
+
+    def on_resource_changed(uris: list[str]) -> None:
+        """Publish addon scene/selection changes to resource subscribers (#880)."""
+
+        async def publish() -> None:
+            for uri in uris:
+                await subscription_hub.publish_resource_updated(uri)
+
+        task = asyncio.create_task(publish())
+        resource_tasks.add(task)
+        task.add_done_callback(resource_tasks.discard)
+
+    bridge.on_resource_changed = on_resource_changed
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[None]:
@@ -168,18 +246,6 @@ def create_server(
                 )
                 if attempt < 3:
                     await asyncio.sleep(float(attempt))
-        try:
-            await apply_safety_annotations(mcp)
-        except Exception:
-            logger.warning("failed to apply safety annotations", exc_info=True)
-        try:
-            await apply_receipt_schema(mcp)
-        except Exception:
-            logger.warning("failed to apply receipt schema", exc_info=True)
-        try:
-            await apply_consent_schema(mcp)
-        except Exception:
-            logger.warning("failed to apply consent schema", exc_info=True)
         # #644: tell the bridge which addon commands are mutating, so a timeout on
         # one is flagged may_have_applied (the editor runs commands serially).
         try:
@@ -200,9 +266,7 @@ def create_server(
     # in main.py); non-loopback requires a token or main.py refuses to start.
     auth = None
     if config.auth_token:
-        from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
-
-        auth = StaticTokenVerifier(
+        auth = ConstantTimeStaticTokenVerifier(
             tokens={config.auth_token: {"client_id": "godot-mcp-client"}},
         )
 
@@ -216,42 +280,31 @@ def create_server(
         # from the live registry after registration; see capabilities.apply_capability.
         experimental_capabilities={"godot_mcp": dict(STATIC_CAPABILITY)},
     )
-    # Structured recovery data on tool errors (#757): AgentToolError and
-    # undeclared-argument failures become an is_error result with
-    # ``structuredContent`` (error/hint/required/next_call). Outermost so it
-    # sees errors raised by every inner middleware and the tool body.
-    mcp.add_middleware(AgentErrorMiddleware())
-    # Repair stringified JSON arguments (object/array/scalar params sent as JSON
-    # strings by some client harnesses) before any gate reads them (#872): the
-    # readiness, consent and approval gates read ``dry_run`` raw, so a string
-    # "false" would otherwise be truthy there and skip the gate.
-    mcp.add_middleware(ArgumentCoercionMiddleware())
-    # #877: refuse calls that can never run before any gate that may ask a
-    # human. Toolset gating is server-global (issues #227/#364): a single
-    # process-wide enabled set, not per-session, because Godot Editor MCP is a
-    # single-user local server and the sessionless 2026-07-28 protocol made
-    # per-session isolation dead code (see ToolsetMiddleware's docstring).
-    # Every client, and the addon dock's push (#592), reads the same set.
+    # One call-policy pipeline (ADR 0001, #967): the only FastMCP middleware on
+    # the tools/call path. It resolves the tool once, then runs the explicit
+    # ordered stages in ``call_policy.STAGES`` — coerce → toolset → undeclared →
+    # readiness → consent → approval → invoke → receipt — and shapes any error
+    # into the structured recovery envelope (#757).
+    #
+    # Toolset gating is server-global (issues #227/#364): a single process-wide
+    # enabled set, not per-session, because Godot Editor MCP is a single-user
+    # local server and the sessionless 2026-07-28 protocol made per-session
+    # isolation dead code. Every client, and the addon dock's push (#592), reads
+    # the same set.
     toolset_mw = ToolsetMiddleware()
-    mcp.add_middleware(toolset_mw)
-    # Unknown argument names get UNDECLARED_PARAMETER here rather than after
-    # approval, inside the tool's own validation.
-    mcp.add_middleware(UndeclaredArgumentMiddleware())
-    # #759: verify consent tokens and strip the synthetic `consent` arg before
-    # argument validation. Requires a token when approval is configured.
-    mcp.add_middleware(ReadinessMiddleware(bridge))
-    mcp.add_middleware(ConsentMiddleware(consent, approval))
-    # #756: every successful mutating/destructive result carries a receipt. Precise
-    # handler receipts win; this fills a coarse fallback for the domains still
-    # rolling out.
-    mcp.add_middleware(ReceiptMiddleware())
-    # Centralize the webhook ApprovalGate at the tools/call boundary (issue #330).
-    # No-op unless a webhook is configured; dry_run short-circuits in the middleware.
-    mcp.add_middleware(ApprovalMiddleware(approval))
-    # Result-model ValidationError → structured INTERNAL_ERROR ToolError
-    # (issue #567): a tool whose typed result doesn't match the addon payload
-    # must surface pydantic's field detail, not an opaque -32602.
-    mcp.add_middleware(ResultValidationMiddleware())
+    mcp.add_middleware(
+        CallPolicyMiddleware(
+            CallServices(
+                toolset=toolset_mw,
+                bridge=bridge,
+                consent=consent,
+                approval=approval,
+                guard=GuardApprover(approval),
+                policy=policy,
+                resources=subscription_hub,
+            )
+        )
+    )
     # Background tasks (issue #315): register the in-process TasksExtension so
     # tools marked ``task=True`` can return a handle immediately instead of
     # holding the MCP request open for the whole bridge op. Three long-running
@@ -303,36 +356,52 @@ def create_server(
     register_debug_workflow(mcp, bridge, config, runner)
     register_project_scaffold(mcp, bridge)
     register_safety_tools(mcp)
-    register_consent_tool(mcp, consent, approval)
+    register_consent_tool(
+        mcp,
+        consent,
+        approval,
+        token_approval_configured=policy.token_approval,
+    )
 
-    # Gate the tool surface by category (server-global via the middleware above).
+    # #879: derive annotations / consent / receipt on every list/get, so
+    # dynamically registered project tools (#761) and the no-lifespan test
+    # surface match clients. The naming ToolTransform still needs the lifespan
+    # (it builds its reverse map from the async registry).
+    mcp.add_transform(ToolSurfaceTransform())
+
+    # Gate the tool surface by category (server-global via the pipeline above).
     manager = ToolsetManager(mcp, bridge=bridge, middleware=toolset_mw)
     # #620: serve subscriptions/listen on the modern protocol and fan toolset
     # toggles out to subscribers, so the advertised tools.listChanged is true and
     # capable clients (Claude Code CLI) actually refresh.
-    hub = install_toolset_subscriptions(mcp)
+    hub = install_subscriptions(mcp, subscription_hub)
     # #761: the scanner registers project tools at call time, so it needs the hub
     # to announce the changed surface.
     register_project_tools(mcp, bridge, hub)
     register_toolset_tools(mcp, manager, hub=hub)
+
     # #592: on every (re)connect push the enabled set so the addon dock's
     # "Toolsets:" row reflects reality instead of a permanent "(none)".
-    bridge.on_peer_ready = manager.push_enabled
+    # #978: push the current approval mode too, so the dock badge is right.
+    async def on_peer_ready() -> None:
+        await manager.push_enabled()
+        await push_approval_mode()
+
+    bridge.on_peer_ready = on_peer_ready
 
     # Comprehensive diagnostics: toolset counts, bridge state, troubleshooting.
     # Opt-in update check (#629): off unless GODOT_MCP_CHECK_UPDATES is set (or a
     # checker is injected for tests).
     update_checker = update_checker or UpdateChecker(enabled=config.check_updates)
     register_updates(mcp, bridge, update_checker)
-    register_diagnostics(mcp, bridge, config, manager, checker=update_checker)
+    register_diagnostics(mcp, bridge, config, manager, checker=update_checker, policy=policy)
 
     # Register workflow prompts (instruction templates for the agent).
     prompt_names = register_prompts(mcp, bridge)
 
-    # Derive standard MCP annotations (readOnlyHint/destructiveHint/...) from each
-    # tool's safety_class, for every tool incl. gated-off ones (issue #220).
-    # Applied inside the async lifespan (see above) since FastMCP 4.0's
-    # local_provider.list_tools() is async.
+    # #879: annotations, destructive `consent` and the fallback receipt are
+    # derived by ToolSurfaceTransform on every list/get (installed above), so
+    # dynamically registered tools and the no-lifespan surface are covered.
 
     # Expose every tool as godot_<toolset>_<action> (issue #312). FastMCP 4.0's
     # ToolTransform renames tools as they flow to clients and reverse-maps public

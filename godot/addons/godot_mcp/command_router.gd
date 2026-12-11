@@ -19,6 +19,9 @@ const Coerce := preload("./type_coerce.gd")
 ## The domain handler table (#522): adding a domain = one entry here, nothing
 ## else. Each script extends RefCounted, takes the router in _init, and exposes
 ## register(handlers) — the same contract every handler already satisfies.
+## A handler that connects to a router signal must also expose
+## drop_router_connections() and disconnect them there: dispose() calls it before
+## clearing _instances, or the connection keeps the router/handler cycle alive.
 ## Order is irrelevant (registration is name-keyed); entries are alphabetical
 ## by file for readability.
 const HANDLERS: Array = [
@@ -77,6 +80,10 @@ var toolsets_known := false
 var latest_available := ""
 ## The server version the update check ran against (#629), for the "you have X" label.
 var update_current := ""
+## #978: the server's approval mode, pushed by cmd_approval_mode_update. Empty
+## until the first push (an older server → the dock shows "(unknown)").
+var approval_mode := ""
+var approval_mode_known := false
 ## Set when an import had to defer its filesystem scan because one was already in
 ## flight (#628); the plugin re-issues a scan once the in-flight one finishes so the
 ## copied file is imported instead of silently missed.
@@ -92,9 +99,52 @@ var _plugin: EditorPlugin = null
 ## through `_router._helpers` — no per-domain back-references, no cycle.
 const MCPHelpers := preload("./mcp_helpers.gd")
 var _helpers: MCPHelpers = null
+## #978: mode ordering for validation + the dock's loosening guard.
+const ApprovalModes := preload("./mcp_approval.gd")
 ## The consolidated runtime guards (#527).
 const MCPGuards := preload("./mcp_guards.gd")
 var _guards: MCPGuards = null
+
+## Deferred responses (#906): a handler that cannot answer inside the frame
+## returns defer()'s marker instead of a body, then calls complete(id, body)
+## when its work finishes. The bridge sends the response on this signal, so the
+## server still gets exactly one {id, ok, ...} envelope per request.
+signal deferred_completed(command: String, response: Dictionary, exec_ms: float)
+## #978: the server pushed a new approval mode; the plugin reflects it in the dock.
+signal approval_mode_updated(mode: String)
+## #978: a yolo bypass event; the plugin appends it to the dock log.
+signal policy_event(tool: String, safety_class: String)
+## The marker key. Single-producer invariant: only defer() (and handle(), which
+## re-stamps an already-answered marker) mints a body carrying it. The bridge
+## swallows any top-level body with this key and sends nothing, so a handler
+## that echoed it (e.g. request params at the top level of its result) or
+## hand-built a marker without registering would hang its request until the
+## server's own timeout. Handlers return defer()'s marker verbatim, never build one.
+const DEFERRED_KEY := "__godot_mcp_deferred"
+## A little under the server's long-request timeout (#875, 120s) so the addon's
+## TIMEOUT reaches the server before the server gives up on the id.
+const DEFAULT_DEFERRED_TIMEOUT_SEC := 115.0
+const _LONG_REQUEST_TIMEOUT_ENV := "GODOT_MCP_LONG_REQUEST_TIMEOUT"
+## Seconds before a deferred request that never completes is failed with TIMEOUT.
+var deferred_timeout_sec: float = _resolve_deferred_timeout()
+# id -> {command, start_usec, token, timer}. The token tells a stale timer (from an
+# earlier request that reused the id) apart from the live one.
+var _pending_deferred: Dictionary = {}
+var _deferred_token := 0
+## Ids completed recently, bounded. A dispatch may be re-entered (a handler may
+## call handle()), which resets _deferred_this_call; this set lets the outer
+## dispatch still recognise a marker it already answered as legitimate (#938).
+var _recently_completed: Dictionary = {}
+const _RECENTLY_COMPLETED_MAX := 64
+# The envelope being dispatched, so defer() knows which id it answers.
+var _current_id := ""
+var _current_command := ""
+var _current_start_usec := 0
+var _deferred_this_call := false
+# True while cmd_run_commands dispatches a sub-command: the batch answers now,
+# so defer() refuses before the handler starts any work.
+var _in_batch := false
+var _current_sub_command := ""
 
 
 ## Inject the MCPDebugger so runtime-inspection handlers can read cached live state.
@@ -133,6 +183,8 @@ func remove_autoload_singleton(name: String) -> void:
 ## on the plugin's exit path; commands arriving afterwards return the usual
 ## "Unknown command" error instead of dispatching.
 func dispose() -> void:
+	# #906: nothing pending may leak — answer it now, while the bridge can send.
+	fail_pending_deferred("BRIDGE_DISCONNECTED", "The Godot MCP plugin shut down before this command finished. Re-enable the plugin and retry.")
 	# #522: data-driven registration means there are no per-domain members to
 	# clear — dropping the handler table + the helpers/guards references
 	# frees the whole cluster (the handlers' only remaining back-reference
@@ -140,6 +192,12 @@ func dispose() -> void:
 	_handlers.clear()
 	_debugger = null
 	_plugin = null
+	# Let each handler drop the router signal connections it holds (see the
+	# HANDLERS contract): a connection keeps its RefCounted target alive, so the
+	# cycle dispose() exists to break would survive _instances.clear() (#939).
+	for handler in _instances:
+		if handler.has_method("drop_router_connections"):
+			handler.drop_router_connections()
 	_instances.clear()
 	_helpers = null
 	_guards = null
@@ -166,6 +224,10 @@ func _init() -> void:
 	# release (opt-in, server-side). Fire-and-forget; the plugin reflects
 	# `latest_available` into the dock's "Update:" row.
 	_handlers["cmd_update_available"] = _cmd_update_available
+	# #978: the server's approval mode, and yolo bypass events. Fire-and-forget
+	# pushes from the server; the plugin reflects them into the dock.
+	_handlers["cmd_approval_mode_update"] = _cmd_approval_mode_update
+	_handlers["cmd_policy_event"] = _cmd_policy_event
 	# Core: pop the current scene's undo history N steps (S4). Lives on the router
 	# (not a domain handler) because it drives EditorUndoRedoManager directly.
 	_handlers["cmd_undo"] = _cmd_undo
@@ -194,14 +256,185 @@ func _init() -> void:
 
 
 ## Dispatch one envelope ({ id, command, params }) and return a response envelope.
+##
+## A deferred handler's marker comes back as-is (with the id stamped): the caller
+## sends nothing now and waits for deferred_completed.
 func handle(envelope: Dictionary) -> Dictionary:
+	var request_id := str(envelope.get("id", ""))
+	if not request_id.is_empty() and _pending_deferred.has(request_id):
+		# The id still maps to a live deferred request: routing this one would put
+		# two responses on one id (the server correlates by id), so refuse it once
+		# without dispatching and leave the original as the id's only registration.
+		var refused := _fail("VALIDATION_ERROR", "Request id '%s' is still waiting for a deferred response; send this command with a fresh id." % request_id)
+		refused["id"] = request_id
+		return refused
+	# Dispatch state is reset here, not only where it is set: GDScript has no
+	# finally, so an aborted dispatch (or batch) must not wedge the next one.
+	_in_batch = false
+	_current_sub_command = ""
+	_current_id = request_id
+	_current_command = str(envelope.get("command", ""))
+	_current_start_usec = Time.get_ticks_usec()
+	_deferred_this_call = false
 	var body := _route(envelope)
+	var deferred_here := _deferred_this_call
+	_current_id = ""
+	_current_command = ""
+	_current_start_usec = 0
+	_deferred_this_call = false
+	_in_batch = false
+	_current_sub_command = ""
+	if is_deferred(body):
+		var marker_id := str(envelope.get("id", ""))
+		var this_dispatch := str(body.get("id", "")) == marker_id
+		if this_dispatch and (
+			deferred_here or _pending_deferred.has(marker_id) or _recently_completed.has(marker_id)
+		):
+			body["id"] = marker_id
+			return body
+		# A hand-built marker that never registered would be swallowed by the
+		# bridge, and the request would hang until the server's timeout (#938).
+		body = _fail(
+			"INTERNAL_ERROR",
+			"'%s' returned a deferred marker it never registered; the request would hang. Call defer() and return its result." % str(envelope.get("command", "")),
+		)
+	if deferred_here:
+		var id := str(envelope.get("id", ""))
+		if not _pending_deferred.has(id):
+			# complete() already answered this id: returning the body too would
+			# send a second response, so hand back the (already answered) marker.
+			return {DEFERRED_KEY: true, "id": id}
+		# The handler deferred, then answered now anyway: this reply is the one
+		# response, so drop the pending entry before its timer sends a second.
+		_release_pending(id)
 	if not body.has("ok"):
 		# A handler that died on a GDScript error returns nothing. Answer now instead of
 		# sending an ok-less body the server can only drop and time out on (#466).
 		body = _fail("INTERNAL_ERROR", "'%s' failed inside the addon without producing a response (a GDScript error — see the editor Output panel)." % str(envelope.get("command", "")))
 	body["id"] = str(envelope.get("id", ""))
 	return body
+
+
+## Mark the request being dispatched as answered later (#906). A handler calls
+## this before starting its async work and returns the result: the marker when
+## the request is now pending, or a structured failure (no request id, the id
+## already pending, no SceneTree for the timeout) that it returns as its body
+## without starting anything. Check with is_deferred().
+##
+## The marker carries the request id (`marker["id"]`): keep it and pass it to
+## complete() — it is the public way to learn which id to answer. A second
+## defer() in the same dispatch is idempotent: it returns the marker again and
+## never registers the id twice — even after this dispatch's own complete()
+## answered it, when a fresh registration would arm a timer that later sends a
+## second (TIMEOUT) response for the same id.
+func defer() -> Dictionary:
+	if _deferred_this_call:
+		return {DEFERRED_KEY: true, "id": _current_id}
+	if _in_batch:
+		return _fail("VALIDATION_ERROR", "'%s' answers asynchronously and cannot run inside run_commands; call it on its own." % _current_sub_command)
+	if _current_id.is_empty():
+		return _fail("VALIDATION_ERROR", "A deferred command needs a request 'id' to answer later; send the envelope with an id.")
+	if _pending_deferred.has(_current_id):
+		return _fail("VALIDATION_ERROR", "Request id '%s' is already waiting for a deferred response; use a fresh id." % _current_id)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return _fail("INTERNAL_ERROR", "No SceneTree to time out a deferred response; this command cannot run here.")
+	_deferred_token += 1
+	# godot-async rule: a signal that may never fire gets a timeout. The timer
+	# keeps running while the editor is paused and ignores time scale.
+	var timer := tree.create_timer(deferred_timeout_sec, true, false, true)
+	timer.timeout.connect(_on_deferred_timeout.bind(_current_id, _deferred_token))
+	_pending_deferred[_current_id] = {
+		"command": _current_command,
+		"start_usec": _current_start_usec,
+		"token": _deferred_token,
+		"timer": timer,
+		# The budget this deadline was armed with: the hint must name it even if
+		# deferred_timeout_sec changes before the timer fires (#938).
+		"timeout": deferred_timeout_sec,
+	}
+	_deferred_this_call = true
+	return {DEFERRED_KEY: true, "id": _current_id}
+
+
+func is_deferred(body: Dictionary) -> bool:
+	return body.has(DEFERRED_KEY)
+
+
+func has_pending(id: String) -> bool:
+	return _pending_deferred.has(id)
+
+
+## Answer a deferred request (#906). Returns false when the id is not pending
+## (already completed, timed out, cancelled or disposed): exactly one response.
+##
+## Main thread only: the completion is emitted and sent synchronously on the
+## caller's thread, and neither WebSocketPeer nor the pending registry is
+## thread-safe. Work that finished on a worker thread must hop back first, e.g.
+## `router.call_deferred("complete", id, body)`. NavigationRegion2D/3D's
+## `bake_finished` already satisfies this: the engine re-dispatches
+## `_bake_finished` with call_deferred when the bake thread finishes, so the
+## signal (and a handler completing from it) runs on the main thread.
+##
+## A false return after TIMEOUT or dispose() does not mean the work was undone:
+## the server was told it failed, yet the effect may still have landed. A handler
+## must therefore still register (and keep) its UndoRedo action for that work,
+## so the user can undo it.
+func complete(id: String, body: Dictionary) -> bool:
+	if not _pending_deferred.has(id):
+		return false
+	var entry: Dictionary = _release_pending(id)
+	var response := body.duplicate()
+	if not response.has("ok") or is_deferred(response):
+		response = _fail("INTERNAL_ERROR", "'%s' finished inside the addon without producing a response (a GDScript error — see the editor Output panel)." % str(entry.get("command", "")))
+	response["id"] = id
+	var exec_ms := (Time.get_ticks_usec() - int(entry.get("start_usec", 0))) / 1000.0
+	_recently_completed[id] = true
+	if _recently_completed.size() > _RECENTLY_COMPLETED_MAX:
+		_recently_completed.erase(_recently_completed.keys()[0])
+	deferred_completed.emit(str(entry.get("command", "")), response, exec_ms)
+	return true
+
+
+# Drop a pending entry and retire its timer: disconnect the timeout, then let it
+# expire on the next frame instead of lingering for the full budget.
+func _release_pending(id: String) -> Dictionary:
+	var entry: Dictionary = _pending_deferred.get(id, {})
+	_pending_deferred.erase(id)
+	var timer: SceneTreeTimer = entry.get("timer", null)
+	if timer != null:
+		for connection: Dictionary in timer.timeout.get_connections():
+			timer.timeout.disconnect(connection["callable"] as Callable)
+		timer.time_left = 0.0
+	return entry
+
+
+## Fail every pending deferred request with one structured error. Called on
+## dispose() and by the bridge when its session ends (stop, connection drop, peer
+## replacement): server ids restart per instance, so a reply that outlived its
+## session could pair with an unrelated request in the next one.
+func fail_pending_deferred(code: String, hint: String) -> void:
+	for id: String in _pending_deferred.keys():
+		complete(id, _fail(code, hint))
+
+
+func _on_deferred_timeout(id: String, token: int) -> void:
+	if not _pending_deferred.has(id):
+		return
+	var entry: Dictionary = _pending_deferred[id]
+	if int(entry.get("token", -1)) != token:
+		return
+	complete(id, _fail("TIMEOUT", "'%s' did not finish within %.1fs in the addon; it may still be running in the editor. Check the editor, then retry." % [
+		str(entry.get("command", "")), float(entry.get("timeout", deferred_timeout_sec)),
+	]))
+
+
+static func _resolve_deferred_timeout() -> float:
+	var raw := OS.get_environment(_LONG_REQUEST_TIMEOUT_ENV)
+	if raw.is_valid_float() and raw.to_float() > 0.0:
+		var server_timeout := raw.to_float()
+		return maxf(server_timeout - 5.0, server_timeout * 0.9)
+	return DEFAULT_DEFERRED_TIMEOUT_SEC
 
 
 func has_command(command: String) -> bool:
@@ -265,15 +498,18 @@ func set_history_seam(ur: UndoRedo) -> void:
 ## human's view of the same guarantee the agent has — the last agent action is
 ## reversible with Ctrl+Z (house rule #6) — instead of opening the editor's Undo
 ## History panel and guessing which entry the agent added. Not a command; the
-## plugin's own dock consumes it on the refresh tick.
+## plugin's own dock consumes it on the refresh tick. `current`/`count` let the
+## #880 resource-change detector tell two same-named commits apart.
 func history_snapshot() -> Dictionary:
 	var ur := _scene_history_undo_redo()
 	if ur == null:
-		return {"has_undo": false, "action": ""}
+		return {"has_undo": false, "action": "", "current": -1, "count": 0}
 	var has_undo := ur.has_undo()
 	return {
 		"has_undo": has_undo,
 		"action": str(ur.get_current_action_name()) if has_undo else "",
+		"current": ur.get_current_action(),
+		"count": ur.get_history_count(),
 	}
 
 
@@ -418,7 +654,17 @@ func _cmd_run_commands(params: Dictionary) -> Dictionary:
 		if sub_command == "cmd_run_commands" or sub_command == "run_commands":
 			sub = _fail("VALIDATION_ERROR", "run_commands cannot be nested inside run_commands.")
 		else:
+			# #906: the batch answers now, so a sub-command cannot answer later;
+			# defer() refuses under _in_batch before the handler starts its work.
+			_in_batch = true
+			_current_sub_command = sub_command
 			sub = _route(entry_dict)
+			_in_batch = false
+			_current_sub_command = ""
+			if is_deferred(sub):
+				# Backstop for a handler that ignored defer()'s refusal.
+				_deferred_this_call = false
+				sub = _fail("VALIDATION_ERROR", "'%s' answers asynchronously and cannot run inside run_commands; call it on its own." % sub_command)
 		sub["command"] = sub_command
 		results.append(sub)
 		if not bool(sub.get("ok", false)):
@@ -526,6 +772,35 @@ func _cmd_toolsets_update(params: Dictionary) -> Dictionary:
 func _cmd_update_available(params: Dictionary) -> Dictionary:
 	update_current = str(params.get("current", ""))
 	latest_available = str(params.get("latest", ""))
+	return _ok({"received": true})
+
+
+## #978: the server's approval mode. Validate against the addon's known set so a
+## malformed push cannot put a bogus badge on the dock; the server is the writer.
+func _cmd_approval_mode_update(params: Dictionary) -> Dictionary:
+	var mode := str(params.get("mode", ""))
+	if not ApprovalModes.is_known(mode):
+		return _fail(
+			"VALIDATION_ERROR",
+			"cmd_approval_mode_update needs a known mode, got '%s'." % mode
+		)
+	approval_mode = mode
+	approval_mode_known = true
+	approval_mode_updated.emit(mode)
+	return _ok({"received": true, "mode": mode})
+
+
+## #978: a new peer may predate the push; forget the previous server's mode so
+## the dock shows "(unknown)" instead of a stale badge. The connect push restores
+## it on a modern server.
+func clear_approval_mode() -> void:
+	approval_mode = ""
+	approval_mode_known = false
+
+
+## #978: a yolo bypass notification for the human's dock log.
+func _cmd_policy_event(params: Dictionary) -> Dictionary:
+	policy_event.emit(str(params.get("tool", "")), str(params.get("safety_class", "")))
 	return _ok({"received": true})
 
 

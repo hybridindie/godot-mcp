@@ -3,7 +3,7 @@ type: index
 title: "Configure your MCP client"
 description: "Register Godot Editor MCP in OpenCode, Claude, or any MCP host — stdio or HTTP."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-09
 ---
 
 # Configure your MCP client
@@ -93,6 +93,15 @@ With a token (non-loopback / Docker):
   }
 }
 ```
+
+A non-loopback server must also terminate TLS — native cert/key
+(`GODOT_MCP_HTTP_TLS_CERT/KEY`) or a trusted TLS proxy with
+`GODOT_MCP_HTTP_ALLOW_INSECURE=true`. The token alone is refused (#882).
+
+Resource subscriptions ride the same `2026-07-28` `subscriptions/listen` stream:
+a client that consumes `notifications/resources/updated` gets scene/selection
+updates without polling. Claude Code does not yet; keep using
+`godot_read_resource` (or the normal tools) there.
 
 ## Other clients
 
@@ -203,6 +212,8 @@ use them even when its registry never refreshes.
 Just ask your assistant, in plain language: *"is Godot connected, and what's available?"*
 It calls `godot_health_check` and `godot_get_server_info` for you — **you never type these
 yourself.** If it reports `bridge_connected: false`, open Godot with the addon enabled,
-check the status dock, then ask again.
+check the status dock, then ask again. If `bridge_bind_error` is set, another server
+may own the bridge port: run one server per editor, or give this pair its own
+`GODOT_MCP_BRIDGE_URL` (see [multiple sessions](architecture/bridge.md#multiple-sessions)).
 
 Next: [your first session](getting-started-first-session.md).

@@ -13,7 +13,26 @@ start that kind of work.
 Companions: `godot-rules.md` (always-on rules), `godot-getting-started` (version check,
 toolset gating, safety), `godot-playtest-and-debug` (run, inspect, debug).
 
+## Small edits: the short path
+
+A one-node or one-property change needs no reference guide:
+
+1. `godot_enable_toolset(category="scene_edit")` (the key is `category`; for scripts use `"scripts"`).
+2. `godot_inspection_get_scene_tree()` to find the parent path.
+3. `godot_scene_edit_create_node(parent_path=..., node_type=..., node_name=...)`, then
+   `godot_scene_edit_set_node_property(...)` for each property.
+4. Result not `persisted: true`? Call `godot_scene_edit_save_scene()`.
+5. Verify from the editor (`godot_inspection_get_scene_tree()`,
+   `godot_inspection_get_node_properties(node_path=...)`), then stop.
+
+Saving rewrites the whole `.tscn`: it drops `load_steps`, adds `unique_id` and reorders
+sections. A large `git diff` after a one-node change is normal, not damage, so don't
+diff or hand-read the file to verify.
+
 ## Read before you build
+
+These are for multi-step work in an area; a single node or property follows the short
+path above.
 
 - Before building UI or a HUD (labels, bars, menus, overlays), read [references/ui-hud.md](references/ui-hud.md).
 - Before collision, physics bodies or layers/masks, read [references/physics-collision.md](references/physics-collision.md).
@@ -56,8 +75,12 @@ toolset gating, safety), `godot-playtest-and-debug` (run, inspect, debug).
 ## 3. Physics in one paragraph
 
 `collision_layer` is what a body **is**; `collision_mask` is what it **hits** (bitmasks
-1, 2, 4, 8, 16…). `CollisionShape2D.shape` is a **resource** property, not a child node:
-`godot_scene_edit_set_node_property(node_path='Player/Collision', property='shape', value={'type': 'RectangleShape2D', 'size': {'x': 32, 'y': 32}})`.
+1, 2, 4, 8, 16…). `CollisionShape2D.shape` is a **resource** property, not a child node.
+Create it (and the `CollisionShape2D`) in one undoable call with
+`godot_physics_setup_collision(node_path='Player', shape_type='RectangleShape2D',
+properties={'size': {'x': 32, 'y': 32}})` after enabling the `physics` toolset.
+`godot_scene_edit_set_node_property(property='shape', …)` only accepts a `res://`
+resource path or `null` — it cannot construct an inline shape.
 
 ## 4. GDScript gotchas
 
@@ -85,6 +108,11 @@ toolset gating, safety), `godot-playtest-and-debug` (run, inspect, debug).
   `persisted: true`; otherwise call `godot_scene_edit_save_scene()` (or
   `godot_scene_edit_save_all_scenes()`). `godot_runtime_run_and_capture()` runs the
   **files on disk**, so save first.
+- New scripts and `class_name` changes go through `godot_scripts_write()`; edits through
+  `godot_scripts_write()` or `godot_scripts_patch()`. A direct file-tool edit of an
+  existing script needs `godot_scene_edit_rescan_filesystem()` and a
+  `godot_scripts_get_parse_errors()` check afterwards, or the editor keeps a stale
+  class cache and open tab.
 - `godot_scripts_get_parse_errors()` after every script write. `rescan_pending: true`
   right after a new `class_name` is stale cache; re-check before "fixing" correct code.
 - Guessing a property or method? `godot_describe_class("Tween")` gives the exact names,

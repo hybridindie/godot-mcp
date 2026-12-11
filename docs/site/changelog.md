@@ -3,7 +3,7 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-11-04
+updated: 2026-12-11
 ---
 
 # Changelog
@@ -12,17 +12,83 @@ Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
 summarizes the recent ones.
 
-## 2026.11.04 — the stable-line batch
+## Unreleased
+
+- **Approval modes (ADR 0002, #903)** — one operator choice over the approval
+  stage: `ask` / `default` / `auto` / `yolo` (`GODOT_MCP_APPROVAL_MODE` or
+  `--approval-mode`; CLI wins). `default` keeps pre-mode behavior; `ask`/`auto`
+  force the elicitation guard; `yolo` skips approval, audits each gated call,
+  and stamps `auto_approved` on receipts. `godot_get_server_info` reports the
+  effective policy (`approval{mode, confirm_required, token_required,
+  asks_mutating, asks_destructive}`).
+- **Dock control (#978)** — the editor dock shows the mode badge (`YOLO`
+  prominent) and can change it for the session; loosening needs the editor
+  focused. No tool can change the mode.
+- **One approval flow cleanup (#977)** — a consent secret alone no longer
+  pre-clears an enabled guard, and a token is spent only when the tool runs.
+- **Deprecated** — `GODOT_MCP_APPROVAL_REQUIRE` maps to `ask`; prefer
+  `GODOT_MCP_APPROVAL_MODE`.
+- **Remote HTTP hardening (#882)** — a non-loopback HTTP bind now requires a
+  bearer token **and** TLS: native `GODOT_MCP_HTTP_TLS_CERT/KEY` (passed to
+  uvicorn) or an explicit `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted
+  TLS-terminating proxy. The static token is compared in constant time; the
+  docs point at FastMCP JWT/OAuth for multi-user deployments.
+- **Resource subscriptions (#880)** — the `godot://` resources advertise
+  `application/json`, and a `2026-07-28` `subscriptions/listen` client can
+  subscribe to scene/tree/selection updates (`notifications/resources/updated`)
+  after agent mutations, scene switches, selection changes and undo-history
+  changes. Best-effort and level-triggered; clients that ignore resource updates
+  keep using `godot_read_resource`.
+
+## 2026.12.11 — Godot 4.8 support (stable)
+
+Stable release of the 4.8 line: **Godot 4.4–4.8**, validated on **4.8-stable**.
+The `godot/` project declares `config/features 4.8`; the 4.4 floor is unchanged.
+
+- **4.8 is the validated target** — `godot_support` reports `validated` for 4.8,
+  `supported` for 4.4–4.7, and `prerelease`/`newer` above 4.8. `verified_against`
+  names `4.8-stable` until a newer prerelease is exercised.
+- **The 4.8-only surface ships in stable** — engine support reporting, physics read-back,
+  VisualShader groups (208 tools / 29 categories).
+- **The 4.8 live-editor lane gates** — pinned to 4.8-stable; the 4.7 lane stays
+  as the supported-version check.
+- Includes the approvals, resource-subscription, remote-HTTP hardening, and
+  agent-harness work listed under Unreleased.
+
+## 2026.11.04b2 — Godot 4.8-beta2
+
+**Prerelease**, verified against **Godot 4.8-beta2** (`4.8.beta2.official.cafc17a19`).
+Install with `pip install --pre godot-editor-mcp`; the stable channel stays on
+`2026.10.20.1` until the next stable. The 4.4 floor and the 4.7 validated target
+are unchanged.
+
+This release carries the stable-line batch below plus the first 4.8-only
+surface. All of it is **additive** — `CONTRACT_VERSION` stays `1`.
+
+### Godot 4.8 surface
+
+- **Engine support reporting (#846)** — `godot_health_check` and
+  `godot_get_server_info` report `godot_support` for the engine actually
+  attached: `disconnected` / `unknown` / `below_floor` / `supported` /
+  `validated` / `prerelease` / `newer`, against floor 4.4, validated 4.7, and
+  `verified_against` 4.8-beta2. A prerelease engine is named, not assumed to be
+  the validated target.
+- **Scene and node metadata (#600)** — node metadata in the node detail view
+  (and the detailed tree when present), scene-level metadata on
+  `get_active_scene` / `get_scene_tree`. `_edit_*` editor state is filtered.
+  `{}` on editors below 4.8.
+- **Physics runtime read-back (#599)** — `get_velocity_at_point` and
+  `physics_space_query` read the running game: velocity at an arbitrary point
+  plus non-allocating `*_into` space queries (`intersect_ray`, `cast_motion`,
+  `collide_shape`, …). Structured `UNSUPPORTED` below 4.8.
+- **VisualShader groups (#601)** — create/rename/remove groups and add/remove
+  group members, with UndoRedo and connection restore. Structured
+  `UNSUPPORTED` below 4.8.
+
+### Stable-line batch
 
 The largest surface change since the stable line began: agent trust (receipts,
 consent, readiness), project-owned verification, and project-defined tools.
-All of it is **additive** — `CONTRACT_VERSION` stays `1`.
-
-This is the **stable** channel: 201 tools on the Godot 4.4 floor, validated on
-4.7. The Godot 4.8-only surface (engine support reporting, scene metadata,
-physics read-back, VisualShader groups) ships separately in the
-[`2026.11.04b2` prerelease](https://github.com/hybridindie/godot-mcp/releases/tag/2026.11.04b2);
-it will fold into a future stable after 4.8-stable.
 
 ### Project-defined tools (#761)
 
@@ -81,7 +147,8 @@ it will fold into a future stable after 4.8-stable.
   `MeshLibrary` serialization that was broken in beta1
   ([godotengine/godot#124712](https://github.com/godotengine/godot/issues/124712),
   fixed upstream). The floor stays **Godot 4.4**; **4.7** is the validated
-  stable target and `4.8-stable` is not claimed yet.
+  stable target and `4.8-stable` is not claimed yet. The 4.8-only tools above
+  are inert (`UNSUPPORTED`) on 4.4–4.7.
 - **FastMCP 4.1.6** — the 4.1 line's fix/security releases (including the
   certificate-authority follow-up in 4.1.3). No tool-surface or envelope change;
   `CONTRACT_VERSION` stays `1`.
