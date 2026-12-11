@@ -111,9 +111,7 @@ def classify_godot_version(version: str | None) -> GodotSupportInfo:
                 f"on {validated}; prerelease engines are not verified — results "
                 "may differ."
             )
-        return GodotSupportInfo(
-            detected=version, status="prerelease", notice=notice
-        )
+        return GodotSupportInfo(detected=version, status="prerelease", notice=notice)
 
     if engine == VALIDATED:
         return GodotSupportInfo(detected=version, status="validated")
