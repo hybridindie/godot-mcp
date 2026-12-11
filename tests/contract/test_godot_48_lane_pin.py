@@ -1,10 +1,13 @@
-"""Contract test: the Godot 4.8 beta lane has one pin, not two (issue #855).
+"""Contract test: the Godot 4.8 lane has one pin, not two (issue #855, #739).
 
-The beta version and its SHA512 live in two places — the e2e workflow's verified
+The 4.8 release and its SHA512 live in two places — the e2e workflow's verified
 download fallback and the runner image that bakes the same binary at
 ``/opt/godot48``. A partial bump (bump one, forget the other) either tests a
 snapshot nobody chose or fails the download check, so the Dockerfile's ``ARG``s
 are treated as the source of truth and the workflow must agree with them.
+
+Since 4.8-stable this lane is the *validated* target, so it gates: the job must
+not carry ``continue-on-error``.
 
 The second half pins the removal of the 4.8-beta1 MeshLibrary workaround:
 ``godotengine/godot#124712`` was fixed before beta2, so a beta-specific branch in
@@ -40,20 +43,20 @@ def _workflow_pin() -> tuple[str, str]:
     return version.group(1), sha.group(1)
 
 
-def test_workflow_and_runner_image_pin_the_same_beta() -> None:
+def test_workflow_and_runner_image_pin_the_same_release() -> None:
     docker_version, docker_sha = _dockerfile_pin()
     workflow_version, workflow_sha = _workflow_pin()
     assert workflow_version == docker_version, (
-        "e2e.yml and runner.Dockerfile pin different Godot betas "
+        "e2e.yml and runner.Dockerfile pin different Godot 4.8 releases "
         f"({workflow_version!r} vs {docker_version!r}); bump both together"
     )
     assert workflow_sha == docker_sha, (
-        "e2e.yml and runner.Dockerfile pin different SHA512 sums for the beta zip"
+        "e2e.yml and runner.Dockerfile pin different SHA512 sums for the 4.8 zip"
     )
 
 
-def test_beta_download_flavor_matches_the_pinned_version() -> None:
-    """``flavor=betaN`` in both download URLs must come from the pinned version."""
+def test_download_flavor_matches_the_pinned_version() -> None:
+    """``flavor=stable`` in both download URLs must come from the pinned version."""
     docker_version, _ = _dockerfile_pin()
     flavor = docker_version.replace("4.8-", "")
     for path, text in (
@@ -61,13 +64,13 @@ def test_beta_download_flavor_matches_the_pinned_version() -> None:
         (_DOCKERFILE, _DOCKERFILE.read_text(encoding="utf-8")),
     ):
         assert re.search(rf"flavor={re.escape(flavor)}&slug=", text), (
-            f"{path.name}: download URL flavor must be {flavor!r} (the pinned beta)"
+            f"{path.name}: download URL flavor must be {flavor!r} (the pinned release)"
         )
 
 
-def test_version_guards_accept_the_pinned_beta() -> None:
+def test_version_guards_accept_the_pinned_release() -> None:
     """Both the workflow verify step and the image sanity check must match the
-    pinned beta's real version string (``4.8.beta3.official.<commit>``), so a
+    pinned release's real version string (``4.8.stable.official.<commit>``), so a
     bump that forgets a regex fails here rather than on the runner."""
     version, _ = _dockerfile_pin()
     sample = f"{version.replace('-', '.')}.official.c51ff06e8"
@@ -87,12 +90,12 @@ def test_version_guards_accept_the_pinned_beta() -> None:
     assert pattern and pattern.group(1) == guards[0].group(1)  # type: ignore[union-attr]
 
 
-def test_beta_lane_stays_advisory() -> None:
-    """The 4.7 lane is the stable gate; a beta regression must be visible but must
-    not block a release (remove this only at 4.8-stable)."""
+def test_the_48_lane_gates() -> None:
+    """4.8 is the validated target since 2026-12-10, so its lane is required."""
     text = _E2E.read_text(encoding="utf-8")
-    assert "godot-4-8-beta:" in text
-    assert "continue-on-error: true" in text.split("godot-4-8-beta:", 1)[1]
+    assert "\n  godot-4-8:\n" in text, "expected a godot-4-8 job in e2e.yml"
+    job = text.split("\n  godot-4-8:\n", 1)[1]
+    assert "continue-on-error" not in job, "the validated 4.8 lane must gate"
 
 
 def test_no_beta_specific_workaround_branches_remain() -> None:
