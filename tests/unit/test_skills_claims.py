@@ -175,13 +175,13 @@ async def test_gated_tool_call_returns_toolset_precondition() -> None:
 @pytest.mark.parametrize("path", SKILL_FILES, ids=_skill_id)
 def test_no_stale_versions_or_prompt_prefix(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    assert "4.8-beta2" not in text, "the beta lane is pinned to 4.8-beta3"
+    assert "4.8-beta" not in text, "the stable line validates 4.8"
     assert "/mcp__godot-mcp__" not in text, "the documented registration name is `godot`"
 
 
 def test_getting_started_names_current_beta_and_prompt_prefix() -> None:
     text = GETTING_STARTED.read_text(encoding="utf-8")
-    assert "4.8-beta3" in text
+    assert "validated on 4.8" in text
     assert "/mcp__godot__" in text
     assert "/mcp__<" in text, "say the prefix is the name the server was registered under"
     assert "Some toolsets require Godot 4.4+" not in text, "4.4 is the addon's floor"
