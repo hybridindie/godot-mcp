@@ -33,7 +33,11 @@ never manage gates. The enable result includes the newly enabled tools and their
 input schemas.
 :::
 
-## 1. Check the connection and see what's available
+## In this page
+
+**[1](#recipe-1) Connection** · **[2](#recipe-2) Read before edit** · **[3](#recipe-3) Add a player** · **[4](#recipe-4) Controls** · **[5](#recipe-5) Collision** · **[6](#recipe-6) Save and check it sticks** · **[7](#recipe-7) Preview a delete** · **[8](#recipe-8) Run and read errors** · **[9](#recipe-9) Play-test** · **[10](#recipe-10) Debug** · **[11](#recipe-11) Batch changes** · **[12](#recipe-12) Polish** · **[13](#recipe-13) Validate and build** · **[14](#recipe-14) Fix a failure** · **[15](#recipe-15) Undo or roll back** · **[16](#recipe-16) Go deeper**
+
+## 1. Check the connection and see what's available {#recipe-1}
 
 **You say**
 
@@ -62,7 +66,7 @@ godot_enable_toolset(category="scene_edit")
 // { "name": "scene_edit", "enabled": true, "tools": [{ "name": "godot_scene_edit_create_node", "input_schema": {...} }] }
 ```
 
-## 2. Ask it to read the scene before changing it
+## 2. Ask it to read the scene before changing it {#recipe-2}
 
 **You say**
 
@@ -94,7 +98,7 @@ godot_inspection_get_node_property(node_path="Player", property="position")
 // { "node_path": "Player", "property": "position", "value": { "x": 400, "y": 300 }, "exists": true }
 ```
 
-## 3. Add a player character
+## 3. Add a player character {#recipe-3}
 
 **You say**
 
@@ -137,7 +141,7 @@ godot_scene_edit_set_node_property(node_path="Player", property="modulate", valu
 `compose_node` is the create-with-config macro. The primitive
 `create_node` only takes `parent_path`, `node_type`, and `node_name`.
 
-## 4. Give the character controls
+## 4. Give the character controls {#recipe-4}
 
 **You say**
 
@@ -172,7 +176,7 @@ godot_scripts_get_parse_errors(script_path="res://scripts/player.gd")
 // { "script_path": "...", "errors": [], "rescan_pending": false }
 ```
 
-## 5. Make the player collide with the world
+## 5. Make the player collide with the world {#recipe-5}
 
 **You say**
 
@@ -208,7 +212,7 @@ A shape is a **resource**. Don't try to build one with
 `godot_scene_edit_set_node_property(property="shape", value={"type": "CircleShape2D", ...})`;
 that setter only accepts a `res://` resource path or `null`.
 
-## 6. Save and check it sticks
+## 6. Save and check it sticks {#recipe-6}
 
 **You say**
 
@@ -251,7 +255,7 @@ godot_scene_edit_set_node_property(node_path="Relic/Cold", property="position", 
 Other reason tokens: `node_not_owned`, `embedded_in_other_resource`,
 `group_from_base_scene`. See [Persistence truth](architecture/persistence.md).
 
-## 7. Preview a delete
+## 7. Preview a delete {#recipe-7}
 
 **You say**
 
@@ -276,7 +280,7 @@ godot_scene_edit_delete_node(node_path="OldSpawner", confirm=true)
 Without `confirm=true`, a destructive call refuses with
 `PRECONDITION_FAILED` and `required: "confirm"`.
 
-## 8. Run the game and read the errors
+## 8. Run the game and read the errors {#recipe-8}
 
 **You say**
 
@@ -302,7 +306,7 @@ godot_runtime_run_and_capture(scene="res://scenes/main.tscn", timeout_seconds=5)
 - For parse + tree + run + bridge in one call, ask for the "debug workflow"
   (`godot_debug_workflow()`, in `core`).
 
-## 9. Play it and check it works
+## 9. Play it and check it works {#recipe-9}
 
 **You say**
 
@@ -359,7 +363,7 @@ While the game is paused at a debugger break, input is refused
 (`required: "game_not_breaked"`) and `input_get_stats().injected` stops moving.
 That is the pause signal, not a bug.
 
-## 10. Debug a broken player
+## 10. Debug a broken player {#recipe-10}
 
 **You say**
 
@@ -397,7 +401,7 @@ godot_debugger_remove_breakpoint(path="res://scripts/player.gd", line=42)
 paused frame. `get_stack_frames` and `get_frame_variables` are `UNSUPPORTED` on
 Godot 4.7 (#677).
 
-## 11. Change many things at once
+## 11. Change many things at once {#recipe-11}
 
 **You say**
 
@@ -433,7 +437,7 @@ For a mix of different operations, `godot_composite_run_commands(commands=[...])
 runs them in one editor round-trip and reports `aborted_at`/`skipped_count` if it
 halts early.
 
-## 12. Make it look better
+## 12. Make it look better {#recipe-12}
 
 **You say**
 
@@ -482,7 +486,7 @@ godot_animation_insert_keyframe(node_path="Player", animation="idle", track=0, t
 
 A clean shader compile is a compile verdict, not a visual check.
 
-## 13. Check the game and build it
+## 13. Check the game and build it {#recipe-13}
 
 **You say**
 
@@ -516,7 +520,7 @@ godot_export_project(preset="Web", output_path="builds/web/index.html", confirm=
 Project-owned validators live in `res://.mcp/validators/` — see
 [Project validators](https://github.com/hybridindie/godot-mcp/tree/main/examples/validators).
 
-## 14. Fix a failure
+## 14. Fix a failure {#recipe-14}
 
 **You say**
 
@@ -556,7 +560,7 @@ Project-owned validators live in `res://.mcp/validators/` — see
 For the full error-code enum and design rules, see
 [Errors & recovery](reference-errors.md).
 
-## 15. Undo or roll back
+## 15. Undo or roll back {#recipe-15}
 
 **You say**
 
@@ -588,7 +592,7 @@ A change the undo stack does not cover reports `reversible_by: "vcs"`; take a
 `godot_vcs_snapshot` before large non-undoable edits so `godot_vcs_restore` is
 available.
 
-## 16. Go deeper
+## 16. Go deeper {#recipe-16}
 
 **You say**
 
