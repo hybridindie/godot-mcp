@@ -246,3 +246,24 @@ def test_llms_index_mirrors_the_nav_groups() -> None:
     assert section_sources("Set up") == nav_links("setUpItems")
     assert section_sources("Reference") == sidebar_links("Reference")
     assert section_sources("Under the hood") == sidebar_links("Under the hood")
+
+
+def test_reference_index_state_counts_match_the_registry() -> None:
+    """reference.md states the prompt and skill totals; pin them to the live set."""
+    text = (SITE / "reference.md").read_text(encoding="utf-8")
+    prompt_claim = re.search(r"the (\d+) workflow prompts", text)
+    skill_claim = re.search(r"the (\d+) installable AI skills", text)
+    assert prompt_claim, "reference.md prompt count not found"
+    assert skill_claim, "reference.md skill count not found"
+
+    async def _prompts() -> int:
+        async with Client(create_server()) as client:
+            return len(await client.list_prompts())
+
+    skills = [
+        path
+        for path in (REPO_ROOT / "skills").iterdir()
+        if path.is_dir() and (path / "SKILL.md").is_file()
+    ]
+    assert int(prompt_claim.group(1)) == asyncio.run(_prompts())
+    assert int(skill_claim.group(1)) == len(skills)

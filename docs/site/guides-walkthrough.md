@@ -14,7 +14,11 @@ This is the long-form example for **Godot Editor MCP**: build, edit, play-test, 
 
 ---
 
-## How the LLM Knows About Toolset Gating
+## In this page
+
+[Gating](#gating) · [What we'll build](#what-well-build) · [Part 1: manual setup](#part-1) · [Part 2: build the game](#part-2) · [Part 3: verification](#part-3) · [Part 4: live play-test](#part-4) · [Part 5: advanced prompts](#part-5) · [Part 6: headless vs editor](#part-6) · [Part 7: summary](#part-7) · [Quick reference](#quick-reference) · [Next ideas](#next-ideas)
+
+## How the LLM Knows About Toolset Gating {#gating}
 
 The server automatically teaches the LLM about toolset gating through **four mechanisms**:
 
@@ -92,7 +96,7 @@ flowchart LR
 
 ---
 
-## What We'll Build
+## What We'll Build {#what-well-build}
 
 A **Coin Collector** mini-game:
 - A player (`CharacterBody2D`) moves with arrow keys
@@ -103,7 +107,7 @@ This exercises physics, collision detection, signals, groups, UI, input mapping,
 
 ---
 
-## Part 1: Manual Setup (One-Time)
+## Part 1: Manual Setup (One-Time) {#part-1}
 
 ### 1.1 Install the addon
 
@@ -156,7 +160,7 @@ A status dock appears at the bottom showing:
 
 ---
 
-## Part 2: Prompt-by-Prompt Game Creation
+## Part 2: Prompt-by-Prompt Game Creation {#part-2}
 
 For each prompt below, paste it into your MCP client chat. The LLM will use the appropriate Godot Editor MCP tools automatically.
 
@@ -315,7 +319,7 @@ For each prompt below, paste it into your MCP client chat. The LLM will use the 
 
 ---
 
-## Part 3: Verification Prompts
+## Part 3: Verification Prompts {#part-3}
 
 ### Prompt 3.1: Check for Parse Errors
 
@@ -354,7 +358,7 @@ For each prompt below, paste it into your MCP client chat. The LLM will use the 
 
 ---
 
-## Part 4: Live Play-Testing Prompts (Editor Open)
+## Part 4: Live Play-Testing Prompts (Editor Open) {#part-4}
 
 **Important**: Godot must be open with the addon enabled for these prompts.
 
@@ -450,7 +454,7 @@ For each prompt below, paste it into your MCP client chat. The LLM will use the 
 
 ---
 
-## Part 5: Advanced Prompts
+## Part 5: Advanced Prompts {#part-5}
 
 ### Prompt 5.1: Batch Change Coin Colors
 
@@ -500,7 +504,7 @@ The result reports `undoable` — batches above 20 nodes bypass the editor's und
 
 ---
 
-## Part 6: Headless vs Editor Play — A Quick Comparison
+## Part 6: Headless vs Editor Play — A Quick Comparison {#part-6}
 
 | Prompt Style | Tool | Needs Editor Open? | Needs Probe? | Use Case |
 |-------------|------|-------------------|-------------|----------|
@@ -511,7 +515,7 @@ Key insight: **`godot_runtime_play_scene` keeps Godot open** and launches the ga
 
 ---
 
-## Part 7: Summary — Prompts That Validate the Full Surface
+## Part 7: Summary — Prompts That Validate the Full Surface {#part-7}
 
 By running through the prompts above, you (and the LLM) validated:
 
@@ -529,7 +533,7 @@ By running through the prompts above, you (and the LLM) validated:
 
 ---
 
-## Quick Reference: Tool Categories by Prompt Type
+## Quick Reference: Tool Categories by Prompt Type {#quick-reference}
 
 | What you want to say | Category to enable | Key tools |
 |---------------------|-------------------|-----------|
@@ -546,7 +550,7 @@ By running through the prompts above, you (and the LLM) validated:
 
 ---
 
-## Next Prompt Ideas
+## Next Prompt Ideas {#next-ideas}
 
 - "Add a `StaticBody2D` obstacle in the middle of the map with a rectangle collision shape."
 - "Animate the coins spinning using `godot_animation_create` and `godot_animation_add_track`."

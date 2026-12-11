@@ -9,8 +9,12 @@ tools). Run after any surface change:
 
 The tool descriptions (the text after ``—`` per section) are NOT generated:
 they are hand-written prose kept from the previous table. This script rewrites
-the counts + rows and preserves each existing section header verbatim, so a
+the counts + rows and preserves each existing section header's description, so a
 re-run only touches what the registry changed.
+
+The jump index and the workflow-bundle table ARE generated, from the same
+registry, so their per-toolset counts cannot drift. Each section heading carries
+an explicit ``{#cat}`` anchor so the index links stay short (``#analysis``).
 """
 
 from __future__ import annotations
@@ -57,7 +61,7 @@ def main() -> None:
 
     # Preserve the existing "## `<cat>` — <hand-written description>" headers.
     headers: dict[str, str] = {}
-    for m in re.finditer(r"^## `(\w+)` — (.+)$", doc, re.M):
+    for m in re.finditer(r"^## `(\w+)` — (.+?)(?: \{#[\w-]+\})?$", doc, re.M):
         headers[m.group(1)] = m.group(2)
 
     order = re.findall(r"^## `(\w+)`", doc, re.M)
@@ -70,11 +74,40 @@ def main() -> None:
 
     lines: list[str] = []
     total = len(rows)
+
+    # Jump index: one row per toolset, generated from the registry so the counts
+    # in it cannot drift from the sections below.
+    lines.append("## Jump to a toolset")
+    lines.append("")
+    lines.append("| Toolset | Tools | What it is for |")
+    lines.append("|---------|------:|----------------|")
+    for cat in order:
+        desc = headers.get(cat, cat)
+        lines.append(f"| [`{cat}`](#{cat}) | {len(by_cat.get(cat, []))} | {desc} |")
+    lines.append("")
+
+    # Workflow bundles: presets over toolsets (issue #653), also generated.
+    from mcp_server.toolsets import BUNDLES
+
+    lines.append("## Workflow bundles")
+    lines.append("")
+    lines.append(
+        'A bundle enables several toolsets in one call — `godot_enable_toolset("author")` '
+        "— instead of one per category."
+    )
+    lines.append("")
+    lines.append("| Bundle | Toolsets it enables |")
+    lines.append("|--------|---------------------|")
+    for bundle, members in BUNDLES.items():
+        listed = " · ".join(f"[`{m}`](#{m})" for m in members)
+        lines.append(f"| `{bundle}` | {listed} |")
+    lines.append("")
+
     # (the intro count line is written by the frontmatter pass below — the body
     # starts at the first section)
     for cat in order:
         tools = by_cat.get(cat, [])
-        lines.append(f"## `{cat}` — {headers.get(cat, cat)}")
+        lines.append(f"## `{cat}` — {headers.get(cat, cat)} {{#{cat}}}")
         lines.append("")
         lines.append(f"{len(tools)} tools.")
         lines.append("")
@@ -85,10 +118,12 @@ def main() -> None:
         lines.append("")
     body = "\n".join(lines).rstrip() + "\n"
 
-    # Splice: replace everything from the first `## ` heading to EOF, keeping
-    # the frontmatter + H1 + the intro count line (which the frontmatter pass
-    # already refreshed — don't duplicate it in the body).
-    first_h2 = doc.index("## `")
+    # Splice: replace everything from the generated header block (the jump index
+    # if present, else the first category) to EOF, keeping the frontmatter + H1 +
+    # the intro count line (which the frontmatter pass already refreshed — don't
+    # duplicate it in the body).
+    generated_start = "## Jump to a toolset" if "## Jump to a toolset" in doc else "## `"
+    first_h2 = doc.index(generated_start)
     front = doc[:first_h2]
     # refresh frontmatter `updated:` + the count line in the intro
     updated = f"updated: {date.today().isoformat()}"

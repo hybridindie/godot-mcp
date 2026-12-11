@@ -10,6 +10,7 @@ const startHereItems = [
   { text: 'For creators', link: '/for-creators' },
   { text: 'For developers', link: '/for-developers' },
   { text: 'Concepts', link: '/concepts' },
+  { text: 'Glossary', link: '/glossary' },
   { text: 'Set up with your AI agent', link: '/getting-started-with-an-agent' },
   { text: 'Your first session', link: '/getting-started-first-session' },
   { text: 'Troubleshooting', link: '/troubleshooting' }

@@ -149,3 +149,5 @@ Full explainer: **[The compatibility contract](reference-contract.md)**.
 
 Deep dive next: **[Under the hood](architecture/index.md)** — the four-layer chain,
 the bridge, and the full contract.
+
+Lost in the vocabulary? **[Glossary](glossary.md)** covers every term used here.

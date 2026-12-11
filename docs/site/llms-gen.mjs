@@ -57,6 +57,7 @@ const SECTIONS = [
       'for-creators.md',
       'for-developers.md',
       'concepts.md',
+      'glossary.md',
       'getting-started-with-an-agent.md',
       'getting-started-first-session.md',
       'troubleshooting.md',
