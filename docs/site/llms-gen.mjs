@@ -44,23 +44,32 @@ const DETAILS =
   'appended (e.g. `architecture/bridge.html.md`), plus `llms-full.txt` for the ' +
   'whole site in one fetch.'
 
-// section -> ordered source paths (relative to docs/site/). `optional: true`
-// marks the spec's "Optional" section (secondary links agents can skip when a
-// shorter context is needed).
+// section -> ordered source paths (relative to docs/site/), mirroring the
+// sidebar groups and their order (pinned by test_docs_claims.py). `optional:
+// true` only switches to the "release history" note; the spec's "## Optional"
+// section is the fixed footer below (tool contracts + raw sources).
 const SECTIONS = [
   { name: 'Home', sources: ['index.md'] },
   {
-    name: 'Get started',
+    name: 'Start here',
     sources: [
       'getting-started.md',
       'for-creators.md',
       'for-developers.md',
+      'concepts.md',
       'getting-started-with-an-agent.md',
+      'getting-started-first-session.md',
+      'troubleshooting.md',
+    ],
+  },
+  {
+    name: 'Set up',
+    sources: [
       'getting-started-install.md',
       'getting-started-addon.md',
       'getting-started-clients.md',
-      'getting-started-first-session.md',
       'getting-started-openwebui.md',
+      'which-version.md',
     ],
   },
   {
@@ -77,7 +86,6 @@ const SECTIONS = [
       'guides-examples.md',
     ],
   },
-  { name: 'Concepts', sources: ['concepts.md'] },
   {
     name: 'Reference',
     sources: [
@@ -87,11 +95,11 @@ const SECTIONS = [
       'reference-safety-classes.md',
       'reference-value-shapes.md',
       'reference-errors.md',
-      'reference-env-vars.md',
       'reference-prompts.md',
       'reference-skills.md',
       'reference-consumers.md',
       'reference-compare.md',
+      'reference-env-vars.md',
     ],
   },
   {
@@ -107,7 +115,7 @@ const SECTIONS = [
       'architecture/readiness.md',
     ],
   },
-  { name: 'Optional', sources: ['changelog.md'], optional: true },
+  { name: 'Changelog', sources: ['changelog.md'], optional: true },
 ]
 
 // Source path -> the site URL VitePress actually serves. VitePress's default
