@@ -196,7 +196,7 @@ def test_version_and_channel_claims_match_the_releases() -> None:
         f"README stable badge must link the {STABLE_VERSION} tag"
     )
     assert f"badge/version-{__version__}-" in readme, (
-        f"README version badge must name the beta {__version__}"
+        f"README version badge must name this build ({__version__})"
     )
 
     install = (SITE / "getting-started-install.md").read_text(encoding="utf-8")
@@ -210,9 +210,13 @@ def test_version_and_channel_claims_match_the_releases() -> None:
 
     # The addon download must follow the beta tag, or a beta bump ships the
     # previous addon next to the new server (the mismatch this page prevents).
-    beta_addon = f"releases/download/{__version__}/godot_mcp_addon.zip"
-    assert beta_addon in readme, "README beta addon URL must follow __version__"
-    assert beta_addon in version_page, "which-version.md beta addon URL must follow __version__"
+    # Read the beta row rather than __version__: on the stable branch this build
+    # is the stable version, while the beta row names the next preview.
+    beta_row = re.search(r"\| \*\*Version\*\* \| `[^`]+` \| `([^`]+)` \|", version_page)
+    assert beta_row, "which-version.md beta version row not found"
+    beta_addon = f"releases/download/{beta_row.group(1)}/godot_mcp_addon.zip"
+    assert beta_addon in readme, "README beta addon URL must follow the beta row"
+    assert beta_addon in version_page, "which-version.md beta addon URL must follow the beta row"
 
 
 def test_llms_index_mirrors_the_nav_groups() -> None:
