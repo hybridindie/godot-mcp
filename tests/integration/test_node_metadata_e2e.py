@@ -1,12 +1,13 @@
-"""E2E: text-scene metadata is exposed and survives an editor mutation (#600).
+"""E2E: node metadata is exposed and survives an editor save (#600).
 
-Godot 4.8 serializes scene-level metadata as ``[resource]`` ``metadata/...``
-properties in ``.tscn``. This boots a headless editor with a fixture scene that
-carries metadata, asserts the inspection surface reports it, mutates the scene,
-saves, and confirms the metadata survived the round-trip.
+Node metadata (`Node.set_meta`) is written as ``metadata/<key>`` lines after the
+node in a ``.tscn`` and round-trips through a save on every supported engine.
+The node detail and tree views report it (never in ``properties``, which is
+script variables only).
 
-Engine-gated: on 4.4–4.7 the text-scene format has no metadata support, so the
-test skips (a genuine engine precondition, not a suite-health skip).
+Godot reverted ``PackedScene``-level metadata (godotengine/godot#126014) before
+4.8-stable, so this test deliberately covers node metadata, not scene-resource
+metadata.
 """
 
 from __future__ import annotations
@@ -24,29 +25,22 @@ from tests.integration._godot import (
     GODOT_BIN,
     GODOT_PROJECT,
     e2e_bridge_url,
-    engine_at_least,
     serve_and_await_editor,
     wait_for_active_scene,
 )
 
-pytestmark = [
-    pytest.mark.skipif(GODOT_BIN is None, reason="Godot binary not installed"),
-    pytest.mark.skipif(not engine_at_least(4, 8), reason="scene metadata is Godot 4.8+"),
-]
+pytestmark = [pytest.mark.skipif(GODOT_BIN is None, reason="Godot binary not installed")]
 
 BRIDGE_URL = e2e_bridge_url()
-SCENE = "res://__meta_roundtrip.tscn"
-SCENE_FILE = GODOT_PROJECT / "__meta_roundtrip.tscn"
+SCENE = "res://__node_meta_roundtrip.tscn"
+SCENE_FILE = GODOT_PROJECT / "__node_meta_roundtrip.tscn"
 
-# The 4.8 text-scene form: a [resource] section carrying metadata/... entries,
-# written only when the scene has metadata (godotengine/godot#121920).
-FIXTURE = """[gd_scene load_steps=1 format=3]
-
-[resource]
-metadata/author = "e2e"
-metadata/tier = 3
+# Node metadata is a plain `metadata/<key>` line after the node (format 3).
+FIXTURE = """[gd_scene format=3]
 
 [node name="Root" type="Node2D"]
+metadata/author = "e2e"
+metadata/tier = 3
 """
 
 
@@ -66,11 +60,11 @@ async def _run_roundtrip() -> None:
         await _ok(bridge, "cmd_open_scene", {"scene_path": SCENE})
         await wait_for_active_scene(bridge, SCENE)
 
-        active = await _ok(bridge, "cmd_get_active_scene")
-        assert active["metadata"] == {"author": "e2e", "tier": 3}, active
+        info = await _ok(bridge, "cmd_get_node_properties", {"node_path": "."})
+        assert info["metadata"] == {"author": "e2e", "tier": 3}, info
 
         tree = await _ok(bridge, "cmd_get_scene_tree")
-        assert tree["metadata"] == {"author": "e2e", "tier": 3}, tree
+        assert tree["tree"]["metadata"] == {"author": "e2e", "tier": 3}, tree
 
         # Mutate the scene, save, and confirm the metadata survived the rewrite.
         await _ok(
@@ -88,7 +82,7 @@ async def _run_roundtrip() -> None:
         await bridge.close()
 
 
-def test_scene_metadata_roundtrips_through_editor_save() -> None:
+def test_node_metadata_roundtrips_through_editor_save() -> None:
     assert GODOT_BIN is not None
     SCENE_FILE.write_text(FIXTURE, encoding="utf-8")
     editor = subprocess.Popen(
@@ -106,4 +100,4 @@ def test_scene_metadata_roundtrips_through_editor_save() -> None:
         except subprocess.TimeoutExpired:
             editor.kill()
         for suffix in ("", ".uid"):
-            (GODOT_PROJECT / f"__meta_roundtrip.tscn{suffix}").unlink(missing_ok=True)
+            (GODOT_PROJECT / f"__node_meta_roundtrip.tscn{suffix}").unlink(missing_ok=True)

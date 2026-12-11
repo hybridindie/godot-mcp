@@ -48,8 +48,8 @@ The `godot/` project declares `config/features 4.8`; the 4.4 floor is unchanged.
 - **4.8 is the validated target** — `godot_support` reports `validated` for 4.8,
   `supported` for 4.4–4.7, and `prerelease`/`newer` above 4.8. `verified_against`
   is `null` until a newer prerelease exists.
-- **The 4.8-only surface ships in stable** — engine support reporting, scene
-  metadata, physics read-back, VisualShader groups (208 tools / 29 categories).
+- **The 4.8-only surface ships in stable** — engine support reporting, physics read-back,
+  VisualShader groups (208 tools / 29 categories).
 - **The 4.8 live-editor lane gates** — pinned to 4.8-stable; the 4.7 lane stays
   as the supported-version check.
 - Includes the approvals, resource-subscription, remote-HTTP hardening, and

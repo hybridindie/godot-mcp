@@ -457,9 +457,9 @@ states return an empty model (`is_open=False` / `tree=None` / `selected=None`), 
 | Tool | Params | Returns | Bridge command |
 |------|--------|---------|----------------|
 | `godot_inspection_get_project_info` | — | `ProjectInfo { name, godot_version, main_scene?, autoloads, input_actions }` | `cmd_get_project_info` |
-| `godot_inspection_get_active_scene` | — | `ActiveScene { is_open, path?, name?, dirty, dirty_known, metadata }` | `cmd_get_active_scene` |
+| `godot_inspection_get_active_scene` | — | `ActiveScene { is_open, path?, name?, dirty, dirty_known }` | `cmd_get_active_scene` |
 | `godot_inspection_list_scenes` | — | `ScenesResult { scenes: [SceneEntry { path, is_main, is_open, is_active }], main_scene? }` | `cmd_list_scenes` |
-| `godot_inspection_get_scene_tree` | `max_depth: int = -1, lightweight: bool = False` | `SceneTree { tree: SceneNode?, metadata }` | `cmd_get_scene_tree` |
+| `godot_inspection_get_scene_tree` | `max_depth: int = -1, lightweight: bool = False` | `SceneTree { tree: SceneNode? }` | `cmd_get_scene_tree` |
 | `godot_inspection_get_selected_node` | — | `SelectedNode { selected: NodeInfo? }` | `cmd_get_selected_node` |
 | `godot_inspection_get_node_properties` | `node_path: str` | `NodeInfo { node_path, type, script?, properties, metadata, children }` | `cmd_get_node_properties` |
 | `godot_inspection_get_node_property` | `node_path: str, property: str` | `NodeProperty { node_path, property, value, exists }` | `cmd_get_node_property` |
@@ -479,6 +479,10 @@ by the path-taking tools (`godot_scene_edit_set_node_property`, `godot_scene_edi
 Instanced nodes (from another scene) carry `owner` — the source scene's `res://` path —
 and `editable_children: true` when Editable Children is on (#487); local nodes carry
 neither key. `lightweight=True` drops `script` *and* the instance metadata.
+Nodes carrying user metadata (`Node.set_meta`) expose it as `metadata` on the tree node
+when non-empty and always on `NodeInfo.metadata` — JSON-coerced, never in `properties`
+(#600). Scene-level `PackedScene` metadata was reverted upstream before 4.8-stable
+(godotengine/godot#126014), so the scene results have no `metadata` field.
 `lightweight=True` (#168) drops `script` → `{ name, type, path, children }` for a smaller
 discovery payload (pair with `max_depth`). `godot_inspection_get_node_properties` errors
 with `RESOURCE_NOT_FOUND` (bad path) or `PRECONDITION_FAILED` (no scene open).

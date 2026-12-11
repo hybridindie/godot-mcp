@@ -17,7 +17,7 @@ still ship from two branches; both now validate on 4.8.
 | **Branch** | `stable` | `main` |
 | **Godot** | 4.4 floor, validated on **4.8** | 4.4 floor, validated on **4.8** |
 | **Surface** | 208 tools across 29 categories | 208 tools across 29 categories |
-| **Includes** | the full 4.8 surface: engine support reporting, scene metadata, physics read-back, VisualShader groups | the same surface, plus fixes and features landed after the stable cut |
+| **Includes** | the full 4.8 surface: engine support reporting, physics read-back, VisualShader groups | the same surface, plus fixes and features landed after the stable cut |
 | **Server** | `pip install godot-editor-mcp` | `pip install --pre godot-editor-mcp` |
 
 `pip install` and `uvx godot-editor-mcp` resolve **stable**. The beta is opt-in and
