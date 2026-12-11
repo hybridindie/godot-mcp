@@ -106,10 +106,12 @@ async def _run_checks() -> None:
             assert "metadata" not in props.result.get("properties", {}), props.result
             active = await bridge.send("cmd_get_active_scene", {})
             assert active.ok and active.result is not None, active
-            assert isinstance(active.result.get("metadata"), dict), active.result
+            # Scene-level metadata was reverted upstream before 4.8-stable; the
+            # scene results no longer carry a `metadata` field.
+            assert "metadata" not in active.result, active.result
             tree = await bridge.send("cmd_get_scene_tree", {})
             assert tree.ok and tree.result is not None, tree
-            assert isinstance(tree.result.get("metadata"), dict), tree.result
+            assert "metadata" not in tree.result, tree.result
         finally:
             await bridge.send("cmd_delete_resource_file", {"path": scene_path, "confirm": True})
     finally:
