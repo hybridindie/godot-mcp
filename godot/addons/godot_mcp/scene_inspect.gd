@@ -94,8 +94,6 @@ static func node_metadata(node: Node) -> Dictionary:
 	return meta
 
 
-
-
 ## Exported / script-declared properties, JSON-coerced.
 static func node_properties(node: Node) -> Dictionary:
 	var props: Dictionary = {}

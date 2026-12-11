@@ -33,6 +33,10 @@ class ActiveScene(BaseModel):
     # #738: get_unsaved_scenes() is Godot 4.7+. On 4.4–4.6 the addon cannot tell,
     # so `dirty` is False and this is False — never present an unknown as clean.
     dirty_known: bool = True
+    # #600: scene-level metadata, kept for contract compatibility. Empty when
+    # the engine cannot serialize PackedScene metadata (Godot reverted it
+    # before 4.8-stable, godotengine/godot#126014), which is the 4.8 case.
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class SceneEntry(BaseModel):
@@ -103,6 +107,9 @@ class SceneTree(BaseModel):
     """The active scene tree, or ``tree=None`` when no scene is open."""
 
     tree: SceneNode | None = None
+    # #600: scene-level metadata; {} when the engine cannot serialize it (the
+    # 4.8 case — see godotengine/godot#126014).
+    metadata: dict[str, Any] = Field(default_factory=dict)
     # Output bounding (issue #222): set when the full tree exceeded the character
     # limit and a lightweight view was returned instead; ``hint`` says how to narrow.
     truncated: bool = False

@@ -715,7 +715,10 @@ def test_plugin_declares_minimum_godot_version() -> None:
     assert "Engine.get_version_info()" in entry
     # The example project itself targets 4.8 (validated on 4.8-stable, #200); the
     # addon's support floor above stays 4.4+. The feature string flags older editor opens.
-    assert '"4.8"' in PROJECT_GODOT.read_text()
+    project = PROJECT_GODOT.read_text()
+    assert re.search(r'config/features=PackedStringArray\("4\.8"\)', project), (
+        "godot/project.godot must declare config/features 4.8"
+    )
 
 
 def test_mutations_use_undo_redo() -> None:

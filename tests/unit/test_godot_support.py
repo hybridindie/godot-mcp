@@ -15,7 +15,7 @@ from mcp_server.godot_support import (
 def test_constants_match_the_repo_claims() -> None:
     assert FLOOR == (4, 4)
     assert VALIDATED == (4, 8)
-    assert VERIFIED_AGAINST is None
+    assert VERIFIED_AGAINST == "4.8-stable"
 
 
 def test_no_engine_is_disconnected_not_an_error() -> None:
@@ -50,17 +50,17 @@ def test_validated_engine_has_no_notice() -> None:
     assert info.notice is None
 
 
-def test_prerelease_notice_names_the_validated_target() -> None:
+def test_prerelease_notice_names_the_verified_build() -> None:
     info = classify_godot_version("4.9.beta1.official.abc")
     assert "prerelease" in (info.notice or "")
+    assert VERIFIED_AGAINST in (info.notice or "")
     assert "4.8" in (info.notice or "")
-    assert "not verified" in (info.notice or "")
 
 
 def test_newer_stable_notice_is_actionable() -> None:
     info = classify_godot_version("4.9.stable.official.abc")
     assert info.status == "newer"
-    assert "4.8" in (info.notice or "")
+    assert VERIFIED_AGAINST in (info.notice or "")
 
 
 def test_below_floor_notice_is_actionable() -> None:

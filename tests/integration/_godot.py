@@ -57,7 +57,8 @@ SCRATCH_GLOBS: tuple[str, ...] = (
     "e2e_project_tools.gd*",  # test_project_tools_e2e
     "session_a.tscn*",  # test_scene_session_e2e
     "session_b.tscn*",
-    "__meta_roundtrip.tscn*",  # test_metadata_e2e
+    "__meta_roundtrip.tscn*",  # pre-rename leftovers (test_metadata_e2e)
+    "__node_meta_roundtrip.tscn*",  # test_node_metadata_e2e
     ".mcp/validators/e2e_validator.gd*",  # test_validate_project_e2e
     "scenes/main.tscn/keep.gd*",  # test_project_scaffold_e2e's obstruction
 )

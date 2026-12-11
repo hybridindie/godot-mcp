@@ -9,10 +9,10 @@ that raw string into a support status, so an agent can tell three cases apart:
 * a **prerelease** or **newer** engine, which is reported honestly instead of
   being silently treated as validated.
 
-``VERIFIED_AGAINST`` names the newest Godot prerelease this build is verified
-against on the advisory lane, or ``None`` once the validated target is the
-newest release (there is nothing newer to verify). It is deliberately separate
-from ``VALIDATED``: a beta is a verification target, not a supported release.
+``VERIFIED_AGAINST`` names the newest engine build the verification lane
+exercised — the validated stable when no newer prerelease exists, the newer
+prerelease otherwise. It is deliberately separate from ``VALIDATED``: a
+prerelease is a verification target, not a supported release.
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ from pydantic import BaseModel
 FLOOR = (4, 4)
 #: The stable engine the project is validated against (``config/features``).
 VALIDATED = (4, 8)
-#: Newest Godot prerelease verified on the advisory e2e lane (#855), or None
-#: when the validated target is the newest release.
-VERIFIED_AGAINST: str | None = None
+#: Newest engine build verified on the e2e lane (#855): the validated stable
+#: until a newer prerelease is exercised.
+VERIFIED_AGAINST = "4.8-stable"
 
 Status = Literal[
     "disconnected",
@@ -51,9 +51,8 @@ class GodotSupportInfo(BaseModel):
     status: Status = "disconnected"
     floor: str = f"{FLOOR[0]}.{FLOOR[1]}"
     validated: str = f"{VALIDATED[0]}.{VALIDATED[1]}"
-    #: The Godot prerelease this build is verified against (advisory lane),
-    #: or null when there is no newer prerelease.
-    verified_against: str | None = VERIFIED_AGAINST
+    #: The newest engine build this release is verified against.
+    verified_against: str = VERIFIED_AGAINST
     notice: str | None = None
 
 
@@ -117,17 +116,14 @@ def classify_godot_version(version: str | None) -> GodotSupportInfo:
         return GodotSupportInfo(detected=version, status="validated")
 
     if engine > VALIDATED:
-        if VERIFIED_AGAINST:
-            notice = (
+        return GodotSupportInfo(
+            detected=version,
+            status="newer",
+            notice=(
                 f"Godot {version} is newer than the validated target ({validated}). "
                 f"This build is verified against {VERIFIED_AGAINST}; report anything "
                 "that behaves differently."
-            )
-        else:
-            notice = (
-                f"Godot {version} is newer than the validated target ({validated}). "
-                "Report anything that behaves differently."
-            )
-        return GodotSupportInfo(detected=version, status="newer", notice=notice)
+            ),
+        )
 
     return GodotSupportInfo(detected=version, status="supported")

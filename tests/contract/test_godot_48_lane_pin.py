@@ -95,6 +95,8 @@ def test_the_48_lane_gates() -> None:
     text = _E2E.read_text(encoding="utf-8")
     assert "\n  godot-4-8:\n" in text, "expected a godot-4-8 job in e2e.yml"
     job = text.split("\n  godot-4-8:\n", 1)[1]
+    # Bound to the job body: a later advisory job's continue-on-error is not ours.
+    job = re.split(r"\n  [a-z][a-z0-9-]*:\n", job, maxsplit=1)[0]
     assert "continue-on-error" not in job, "the validated 4.8 lane must gate"
 
 

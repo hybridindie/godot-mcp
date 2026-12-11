@@ -82,11 +82,11 @@ def test_diagnostics_contains_next_steps(server: FastMCP) -> None:
 def test_diagnostics_reports_godot_support(server: FastMCP) -> None:
     """#588: the snapshot names the engine support surface, even disconnected."""
     result_text = asyncio.run(_call_tool(server, "godot_get_server_info"))
-    assert "godot_support" in result_text
-    assert "verified_against" in result_text
-    assert '"validated":"4.8"' in result_text
-    assert '"verified_against":null' in result_text
-    assert "disconnected" in result_text
+    payload = json.loads(result_text)
+    support = payload["godot_support"]
+    assert support["status"] == "disconnected"
+    assert support["validated"] == "4.8"
+    assert support["verified_against"] == "4.8-stable"
 
 
 def test_diagnostics_exposes_contract_version(server: FastMCP) -> None:

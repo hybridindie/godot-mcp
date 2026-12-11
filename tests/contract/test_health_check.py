@@ -68,7 +68,7 @@ async def test_health_reports_the_attached_engine_support() -> None:
     assert support is not None
     assert support["status"] == "validated"
     assert support["validated"] == "4.8"
-    assert support["verified_against"] is None
+    assert support["verified_against"] == "4.8-stable"
 
 
 async def test_health_check_without_editor_reports_disconnected_support() -> None:

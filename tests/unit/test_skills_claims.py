@@ -175,7 +175,8 @@ async def test_gated_tool_call_returns_toolset_precondition() -> None:
 @pytest.mark.parametrize("path", SKILL_FILES, ids=_skill_id)
 def test_no_stale_versions_or_prompt_prefix(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    assert "4.8-beta" not in text, "the stable line validates 4.8"
+    stale = re.compile(r"4\.8[-.](?:beta|alpha|rc|dev)\d*", re.IGNORECASE)
+    assert not stale.search(text), "the stable line validates 4.8"
     assert "/mcp__godot-mcp__" not in text, "the documented registration name is `godot`"
 
 

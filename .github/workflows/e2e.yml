@@ -146,8 +146,9 @@ jobs:
         run: uv sync --frozen
 
       - name: Verify Godot version (pinned to 4.7)
-        # Supported-version lane: 4.4-4.7 still run, but 4.8 is the validated
-        # target (see the 4.8 job). Fail fast if the runner drifts.
+        # Supported-version lane: this job pins the 4.7 runner. The 4.4 floor
+        # runs in ci.yml's godot-floor job; 4.8 is the validated target (its own
+        # job below). Fail fast if this runner drifts.
         run: |
           ver="$("$GODOT_BIN" --version)"
           echo "Godot: $ver"
@@ -248,7 +249,7 @@ jobs:
           mkdir -p "$dir"
           cd "$dir"
           if [ ! -x godot ] || ! ./godot --version | grep -Eq "$pattern"; then
-            curl -fsSL -o "$asset" \
+            curl -fsSL --connect-timeout 15 --max-time 300 -o "$asset" \
               "https://downloads.godotengine.org/?version=4.8&flavor=stable&slug=linux.x86_64.zip"
             echo "${sha512}  ${asset}" | sha512sum -c -
             unzip -o -q "$asset"
