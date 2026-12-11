@@ -44,17 +44,19 @@ const DETAILS =
   'appended (e.g. `architecture/bridge.html.md`), plus `llms-full.txt` for the ' +
   'whole site in one fetch.'
 
-// section -> ordered source paths (relative to docs/site/). `optional: true`
-// marks the spec's "Optional" section (secondary links agents can skip when a
-// shorter context is needed).
+// section -> ordered source paths (relative to docs/site/), mirroring the
+// sidebar groups and their order. `optional: true` only switches to the
+// "release history" note; the spec's "## Optional" section is the fixed footer
+// below (tool contracts + raw sources), not a SECTIONS entry.
 const SECTIONS = [
   { name: 'Home', sources: ['index.md'] },
   {
-    name: 'Get started',
+    name: 'Start here',
     sources: [
       'getting-started.md',
       'for-creators.md',
       'for-developers.md',
+      'concepts.md',
       'getting-started-with-an-agent.md',
       'getting-started-first-session.md',
       'troubleshooting.md',
@@ -84,7 +86,6 @@ const SECTIONS = [
       'guides-examples.md',
     ],
   },
-  { name: 'Concepts', sources: ['concepts.md'] },
   {
     name: 'Reference',
     sources: [
