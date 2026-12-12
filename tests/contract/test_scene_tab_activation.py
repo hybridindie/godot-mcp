@@ -8,6 +8,7 @@ these pins keep the raw call from creeping back into an open path.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -39,3 +40,23 @@ def test_open_commands_use_the_helper_without_a_raw_open() -> None:
         "the helper must re-assert on the next idle, not only once"
     )
     assert "_reassert_token" in helper, "a newer open must supersede an older retry chain"
+
+
+def test_reassert_budget_covers_the_live_editor_wait() -> None:
+    """#995: the retry chain must outlast the suite's shared activation budget.
+
+    The chain used to give up after ~5 s; under load the editor took longer, so
+    nothing re-opened the tab and the helper timed out with the scene merely open.
+    The budget is the named constant the helper uses, so retuning one side cannot
+    drift or fall through to an unrelated timeout.
+    """
+    budget_src = (REPO_ROOT / "tests" / "integration" / "_godot.py").read_text(encoding="utf-8")
+    budget = re.search(r"^ACTIVATION_TIMEOUT = ([\d.]+)", budget_src, re.MULTILINE)
+    assert budget, "the suite activation budget must be a module constant"
+    helper = _read("mcp_helpers.gd")
+    interval = re.search(r"const REASSERT_INTERVAL := ([\d.]+)", helper)
+    attempts = re.search(r"const REASSERT_MAX_ATTEMPTS := (\d+)", helper)
+    assert interval and attempts, "the reassert cadence/budget must be named constants"
+    assert float(interval.group(1)) * int(attempts.group(1)) >= float(budget.group(1))
+    assert "attempt >= REASSERT_MAX_ATTEMPTS" in helper, "the cap must use the constant"
+    assert "create_timer(REASSERT_INTERVAL" in helper, "the tick must use the constant"
