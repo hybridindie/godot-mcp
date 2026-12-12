@@ -18,6 +18,7 @@ import pytest
 from mcp_server.bridge import Bridge
 from mcp_server.config import BridgeConfig
 from tests.integration._godot import (
+    ACTIVATION_TIMEOUT,
     GODOT_BIN,
     GODOT_PROJECT,
     e2e_bridge_url,
@@ -244,16 +245,23 @@ async def _run_delete_open_scene_multi_tab() -> None:
         )
         await wait_for_active_scene(bridge, bystander)
         # Activation can land before the reopened scene finishes instantiating;
-        # poll the tree so this cannot read a mid-load empty root (#995).
-        deadline = time.monotonic() + 10.0
+        # poll the tree (same budget as activation) and treat a busy-editor
+        # timeout as retryable, so this cannot read a mid-load empty root (#995).
+        deadline = time.monotonic() + ACTIVATION_TIMEOUT
+        last_error: str | None = None
         while True:
-            tree = await _ok(bridge, "cmd_get_scene_tree", {})
-            children = (tree.get("tree") or {}).get("children", [])
-            names = [c["name"] for c in children]
+            response = await bridge.send("cmd_get_scene_tree")
+            names: list[str] = []
+            if response.ok and response.result:
+                children = (response.result.get("tree") or {}).get("children", [])
+                names = [c["name"] for c in children]
+            else:
+                last_error = f"{response.error}: {response.hint}"
             if "BystanderMarker" in names:
                 break
             if time.monotonic() >= deadline:
-                raise AssertionError(f"bystander content lost: {names}")
+                detail = f" (last error: {last_error})" if last_error else ""
+                raise AssertionError(f"bystander content lost: {names}{detail}")
             await asyncio.sleep(0.25)
     finally:
         await bridge.close()

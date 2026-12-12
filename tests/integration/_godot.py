@@ -33,6 +33,10 @@ GODOT_PROJECT = REPO_ROOT / "godot"
 # own cleanup (``rg -n "tmp_e2e|register_autoload|GODOT_PROJECT /" tests/integration``).
 PROBE_AUTOLOAD = "GodotMcpProbe"
 
+# How long a live-editor test waits for a tab switch / scene (re)load. Shared so
+# the addon's activation chain and the suites' waits stay in step (#995).
+ACTIVATION_TIMEOUT = 30.0
+
 # ``project.godot`` entries a test writes: ``(section, key, value)``. ``None``
 # matches any value; a string matches only that exact raw value, for a setting a
 # developer may also own (their ``config/description`` stays).
@@ -269,7 +273,7 @@ async def wait_for_active_scene(
     bridge: Any,
     scene_path: str = "",
     *,
-    timeout: float = 30.0,
+    timeout: float = ACTIVATION_TIMEOUT,
     interval: float = 0.25,
 ) -> dict[str, Any]:
     """Poll until ``scene_path`` is the active scene (any open scene when empty).
