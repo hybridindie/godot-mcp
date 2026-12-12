@@ -274,8 +274,9 @@ const REASSERT_MAX_ATTEMPTS := 150  # 30 s at REASSERT_INTERVAL
 ## active even though the new scene is open. Re-opening an already-open tab
 ## activates it, so retry until it is the edited root (or give up).
 func open_scene_activated(scene_path: String) -> void:
-	# A newer open supersedes any running chain: otherwise two opens less than
-	# 5 s apart alternate the active scene on their 0.2 s ticks.
+	# A newer open supersedes any running chain: otherwise two overlapping
+	# chains would alternate the active scene across their ticks (a chain lives
+	# REASSERT_MAX_ATTEMPTS x REASSERT_INTERVAL).
 	_reassert_token += 1
 	EditorInterface.open_scene_from_path(scene_path)
 	_reassert_scene_active.call_deferred(scene_path, 0, _reassert_token)

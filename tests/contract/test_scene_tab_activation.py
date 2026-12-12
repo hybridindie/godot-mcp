@@ -43,13 +43,20 @@ def test_open_commands_use_the_helper_without_a_raw_open() -> None:
 
 
 def test_reassert_budget_covers_the_live_editor_wait() -> None:
-    """#995: the retry chain must outlast the e2e helper's 30 s activation budget.
+    """#995: the retry chain must outlast the e2e helper's activation budget.
 
     The chain used to give up after ~5 s; under load the editor took longer, so
     nothing re-opened the tab and the helper timed out with the scene merely open.
+    The budget is read from the helper itself, so retuning one side cannot drift.
     """
+    budget_src = (REPO_ROOT / "tests" / "integration" / "_godot.py").read_text(encoding="utf-8")
+    waiter = budget_src[budget_src.index("def wait_for_active_scene") :]
+    budget = re.search(r"timeout: float = ([\d.]+)", waiter)
+    assert budget, "the e2e activation budget must stay a parseable default"
     helper = _read("mcp_helpers.gd")
     interval = re.search(r"const REASSERT_INTERVAL := ([\d.]+)", helper)
     attempts = re.search(r"const REASSERT_MAX_ATTEMPTS := (\d+)", helper)
     assert interval and attempts, "the reassert cadence/budget must be named constants"
-    assert float(interval.group(1)) * int(attempts.group(1)) >= 30.0
+    assert float(interval.group(1)) * int(attempts.group(1)) >= float(budget.group(1))
+    assert "attempt >= REASSERT_MAX_ATTEMPTS" in helper, "the cap must use the constant"
+    assert "create_timer(REASSERT_INTERVAL" in helper, "the tick must use the constant"
