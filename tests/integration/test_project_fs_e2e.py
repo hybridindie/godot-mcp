@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import time
 from typing import Any
 
 import pytest
@@ -241,9 +242,19 @@ async def _run_delete_open_scene_multi_tab() -> None:
             "cmd_open_scene",
             {"scene_path": bystander},
         )
-        tree = await _ok(bridge, "cmd_get_scene_tree", {})
-        names = [c["name"] for c in tree["tree"]["children"]]
-        assert "BystanderMarker" in names, f"bystander content lost: {names}"
+        await wait_for_active_scene(bridge, bystander)
+        # Activation can land before the reopened scene finishes instantiating;
+        # poll the tree so this cannot read a mid-load empty root (#995).
+        deadline = time.monotonic() + 10.0
+        while True:
+            tree = await _ok(bridge, "cmd_get_scene_tree", {})
+            children = (tree.get("tree") or {}).get("children", [])
+            names = [c["name"] for c in children]
+            if "BystanderMarker" in names:
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"bystander content lost: {names}")
+            await asyncio.sleep(0.25)
     finally:
         await bridge.close()
         victim_file.unlink(missing_ok=True)

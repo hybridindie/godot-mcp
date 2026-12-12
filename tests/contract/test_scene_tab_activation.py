@@ -51,7 +51,7 @@ def test_reassert_budget_covers_the_live_editor_wait() -> None:
     """
     budget_src = (REPO_ROOT / "tests" / "integration" / "_godot.py").read_text(encoding="utf-8")
     waiter = budget_src[budget_src.index("def wait_for_active_scene") :]
-    budget = re.search(r"timeout: float = ([\d.]+)", waiter)
+    budget = re.search(r"^    timeout: float = ([\d.]+)", waiter, re.MULTILINE)
     assert budget, "the e2e activation budget must stay a parseable default"
     helper = _read("mcp_helpers.gd")
     interval = re.search(r"const REASSERT_INTERVAL := ([\d.]+)", helper)
