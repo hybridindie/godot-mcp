@@ -261,7 +261,14 @@ func resolve_node(raw_path: Variant, fail: Callable) -> Dictionary:
 ## a new open supersedes it.
 var _reassert_token := 0
 
-## Open `scene_path` and keep re-asserting the switch for a few seconds.
+## Re-assert cadence and budget for the tab switch (#958, #995). The live-editor
+## helper waits up to 30 s for activation; the chain must not give up first, or a
+## slow editor under load leaves the previous tab active and the caller sees a
+## spurious timeout.
+const REASSERT_INTERVAL := 0.2
+const REASSERT_MAX_ATTEMPTS := 150  # 30 s at REASSERT_INTERVAL
+
+## Open `scene_path` and keep re-asserting the switch for the caller's budget.
 ## `open_scene_from_path` returns before a just-written scene's tab is current
 ## (the editor's filesystem scan is asynchronous), which leaves the previous tab
 ## active even though the new scene is open. Re-opening an already-open tab
@@ -280,7 +287,7 @@ func _reassert_scene_active(scene_path: String, attempt: int, token: int) -> voi
 	var root := EditorInterface.get_edited_scene_root()
 	if root != null and root.scene_file_path == scene_path:
 		return
-	if attempt >= 25:
+	if attempt >= REASSERT_MAX_ATTEMPTS:
 		push_warning(
 			"MCPHelpers: scene '%s' did not become active after %d attempts; the editor may be busy"
 				% [scene_path, attempt]
@@ -292,7 +299,7 @@ func _reassert_scene_active(scene_path: String, attempt: int, token: int) -> voi
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		return
-	tree.create_timer(0.2, true, false, true).timeout.connect(
+	tree.create_timer(REASSERT_INTERVAL, true, false, true).timeout.connect(
 		_reassert_scene_active.bind(scene_path, attempt + 1, token)
 	)
 
