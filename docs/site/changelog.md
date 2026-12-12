@@ -3,7 +3,7 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Changelog
@@ -12,48 +12,121 @@ Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
 summarizes the recent ones.
 
-## Unreleased
+## 2026.12.11 — Godot 4.8 + the agent-trust release
 
-- **Approval modes (ADR 0002, #903)** — one operator choice over the approval
-  stage: `ask` / `default` / `auto` / `yolo` (`GODOT_MCP_APPROVAL_MODE` or
-  `--approval-mode`; CLI wins). `default` keeps pre-mode behavior; `ask`/`auto`
-  force the elicitation guard; `yolo` skips approval, audits each gated call,
-  and stamps `auto_approved` on receipts. `godot_get_server_info` reports the
-  effective policy (`approval{mode, confirm_required, token_required,
-  asks_mutating, asks_destructive}`).
-- **Dock control (#978)** — the editor dock shows the mode badge (`YOLO`
-  prominent) and can change it for the session; loosening needs the editor
-  focused. No tool can change the mode.
-- **One approval flow cleanup (#977)** — a consent secret alone no longer
-  pre-clears an enabled guard, and a token is spent only when the tool runs.
-- **Deprecated** — `GODOT_MCP_APPROVAL_REQUIRE` maps to `ask`; prefer
-  `GODOT_MCP_APPROVAL_MODE`.
-- **Remote HTTP hardening (#882)** — a non-loopback HTTP bind now requires a
-  bearer token **and** TLS: native `GODOT_MCP_HTTP_TLS_CERT/KEY` (passed to
-  uvicorn) or an explicit `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted
-  TLS-terminating proxy. The static token is compared in constant time; the
-  docs point at FastMCP JWT/OAuth for multi-user deployments.
-- **Resource subscriptions (#880)** — the `godot://` resources advertise
-  `application/json`, and a `2026-07-28` `subscriptions/listen` client can
-  subscribe to scene/tree/selection updates (`notifications/resources/updated`)
-  after agent mutations, scene switches, selection changes and undo-history
-  changes. Best-effort and level-triggered; clients that ignore resource updates
-  keep using `godot_read_resource`.
+The first stable release of the 4.8 line, and the largest surface change since the
+stable channel began. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools**
+across **29 categories**; `CONTRACT_VERSION` stays `1`.
 
-## 2026.12.11 — Godot 4.8 support (stable)
+It also carries the **2026.11.04 stable-line batch** (documented under the
+`2026.11.04b2` prerelease below): change receipts, executable `next_call` and
+undeclared-argument refusal, `validate_project`, consent tokens, undo checkpoints,
+project-defined tools, and the config/doctor/readiness work.
 
-Stable release of the 4.8 line: **Godot 4.4–4.8**, validated on **4.8-stable**.
-The `godot/` project declares `config/features 4.8`; the 4.4 floor is unchanged.
+### Godot 4.8
 
-- **4.8 is the validated target** — `godot_support` reports `validated` for 4.8,
-  `supported` for 4.4–4.7, and `prerelease`/`newer` above 4.8. `verified_against`
-  names `4.8-stable` until a newer prerelease is exercised.
-- **The 4.8-only surface ships in stable** — engine support reporting, physics read-back,
-  VisualShader groups (208 tools / 29 categories).
-- **The 4.8 live-editor lane gates** — pinned to 4.8-stable; the 4.7 lane stays
-  as the supported-version check.
-- Includes the approvals, resource-subscription, remote-HTTP hardening, and
-  agent-harness work listed under Unreleased.
+- **4.8 is the validated target.** `godot_health_check` / `godot_get_server_info`
+  report `validated` for 4.8, `supported` for 4.4–4.7, and `prerelease`/`newer`
+  above 4.8; `verified_against` names `4.8-stable` until a newer prerelease is
+  exercised.
+- **The 4.8-only surface ships in stable:** engine support reporting, physics
+  runtime read-back (`get_velocity_at_point`, `physics_space_query`), VisualShader
+  node groups, and node metadata in the detail/tree views. Each reports a
+  structured `UNSUPPORTED` on 4.4–4.7 rather than failing silently.
+- **Scene-level metadata is not part of 4.8.** Godot reverted PackedScene metadata
+  (GH-126014) before 4.8-stable; the `metadata` result field stays for contract
+  compatibility and is `{}` on 4.8. Node metadata is unaffected.
+- **The 4.8 live-editor lane gates** (pinned to 4.8-stable); the 4.7 lane remains
+  the supported-version check, and the 4.4 floor is unchanged.
+
+### Approvals and safety
+
+- **Approval modes (ADR 0002, #903).** One operator choice — `ask`, `default`,
+  `auto`, `yolo` — set with `GODOT_MCP_APPROVAL_MODE` or `--approval-mode`
+  (CLI wins). `ask`/`auto` force the elicitation guard; `yolo` skips approval,
+  audits every gated call, and stamps `auto_approved` on the receipt. Gating,
+  preconditions, `dry_run`, and path containment still run in every mode.
+  `godot_get_server_info` reports the effective policy.
+- **One approval mechanism (#971, #972).** A consent token is bound to the exact
+  tool and canonical args, expires, and is spent only when the tool runs. A
+  consent secret alone is not a human: it never pre-clears an enabled guard; a
+  webhook-minted token carries the human decision, and an unreachable webhook
+  denies (fail closed).
+- **Dock control (#978).** The editor dock shows the mode badge (`YOLO` in loud
+  red) and can change it for the session; loosening needs the editor focused, and
+  the server re-checks the change. Restart returns to the env/CLI mode.
+- **Deprecated:** `GODOT_MCP_APPROVAL_REQUIRE` maps to `ask` for one release;
+  prefer `GODOT_MCP_APPROVAL_MODE`.
+
+### Agent feedback and inspection
+
+- **Change receipts (#756).** Every mutating result reports what changed,
+  before/after where available, and `reversible_by`.
+- **Executable `next_call` (#757).** Unknown parameters are refused with the
+  accepted names and a renamed retry — never silently dropped.
+- **Resource subscriptions (#880).** `godot://` resources advertise
+  `application/json`; a `2026-07-28` `subscriptions/listen` client can subscribe
+  to scene/tree/selection updates after mutations, scene switches, selection
+  changes, and undo-history changes. Best-effort and level-triggered; clients that
+  ignore updates keep using `godot_read_resource`.
+- **One tool transform (#879).** Annotations, consent requirements, and receipt
+  metadata are derived once from the safety class, so a tool cannot advertise one
+  thing and enforce another.
+
+### Project-owned verification and tools
+
+- **`validate_project` (#758).** Project-registered validators run in the editor
+  or headlessly, with structured results.
+- **Undo checkpoints (#760).** Mark the current history, then undo back to it
+  (with a `dry_run` delta); `reversible_by` names the VCS backstop for writes the
+  undo stack cannot restore.
+- **Project-defined tools (#761, #802).** Annotate a statically typed GDScript
+  function with `## @mcp_tool` and it becomes a safety-classed `godot_project_*`
+  tool, re-scanned when the file changes.
+
+### Setup, diagnostics, and remote access
+
+- **Config generator + `doctor` + busy fail-fast (#762).** Generate a client
+  entry, run a checklist with a fix per failure, and get `EDITOR_BUSY` when the
+  editor is importing or modal instead of an opaque timeout.
+- **Bind-failure diagnosis (#883).** `BRIDGE_DISCONNECTED` names the bind cause and
+  the port to change when the server could not listen, instead of blaming the
+  editor. Multi-client and multi-editor setups are documented.
+- **Remote HTTP hardening (#882).** A non-loopback HTTP bind requires a bearer
+  token **and** TLS (`GODOT_MCP_HTTP_TLS_CERT/KEY`, or an explicit
+  `GODOT_MCP_HTTP_ALLOW_INSECURE=true` behind a trusted TLS proxy). The static
+  token is compared in constant time; the docs point at FastMCP JWT/OAuth for
+  multi-user deployments.
+
+### Performance and reliability
+
+- **Leaner listings (#955, #956).** Snapshot internals are flat, and the default
+  tool listing has a budget with slack, so context stays predictable.
+- **Scene-tab activation (#963, #1002).** Both open paths re-assert the tab switch
+  for the full activation budget, so a busy editor cannot leave the previous tab
+  active under a successful open.
+- **Addon fixes:** input-map results mirror the applied shape and surface save
+  failures; project-tool scans are cached and `run()` is gated to tagged tools;
+  threaded bakes are hardened; deleting a large file no longer pins its bytes in
+  undo.
+
+### Documentation
+
+- A single on-ramp per audience, one canonical skills-install block, and a
+  **Which version?** page for stable vs beta.
+- A symptom-first **Troubleshooting** hub, a **Glossary**, and nav that mirrors the
+  mental model (Start here · Set up · Guides · Reference · Under the hood).
+- A scanable toolset index with workflow bundles, and `llms.txt` / `llms-full.txt`
+  now mirror the site's groups; drift tests pin counts, versions, and the nav ↔
+  index parity.
+
+### Upgrade notes
+
+- The 4.8-only tools report `UNSUPPORTED` on Godot 4.4–4.7; the floor stays 4.4.
+- The scene-level `metadata` result field is present but `{}` on 4.8 (engine revert).
+- Prefer `GODOT_MCP_APPROVAL_MODE`; `GODOT_MCP_APPROVAL_REQUIRE` is deprecated.
+- Remote HTTP now needs a token and TLS (or the explicit insecure opt-out for a
+  loopback-published proxy).
 
 ## 2026.11.04b2 — Godot 4.8-beta2
 
