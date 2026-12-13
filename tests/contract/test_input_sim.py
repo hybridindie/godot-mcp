@@ -84,6 +84,22 @@ async def test_simulate_key_mouse_action() -> None:
     assert action.structured_content["kind"] == "action"
 
 
+async def test_simulate_mouse_forwards_double_click() -> None:
+    """A double-click is a press carrying InputEventMouseButton.double_click; the
+    flag must reach the addon, and default to False for an ordinary click."""
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "input"})
+        await client.call_tool("godot_input_simulate_mouse", {"x": 1, "y": 2, "button": "left"})
+        assert conn.last_command().params["double_click"] is False
+        await client.call_tool(
+            "godot_input_simulate_mouse",
+            {"x": 1, "y": 2, "button": "left", "double_click": True},
+        )
+    assert conn.last_command().command == "cmd_simulate_mouse"
+    assert conn.last_command().params["double_click"] is True
+
+
 async def test_play_input_sequence_counts_events() -> None:
     server, _ = _build()
     async with Client(server) as client:

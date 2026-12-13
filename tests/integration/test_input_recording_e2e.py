@@ -93,7 +93,12 @@ async def _run() -> None:
         await _ok(bridge, "cmd_record_input", {})
         await _ok(bridge, "cmd_simulate_key", {"key": "Space", "pressed": True})
         await _ok(bridge, "cmd_simulate_mouse", {"x": 7, "y": 9, "button": "left"})
-        await _wait_injected(bridge, 2)
+        await _ok(
+            bridge,
+            "cmd_simulate_mouse",
+            {"x": 7, "y": 9, "button": "left", "double_click": True},
+        )
+        await _wait_injected(bridge, 3)
         await asyncio.sleep(0.3)  # let the _input callbacks land in the buffer
         await _ok(bridge, "cmd_stop_recording", {})
 
@@ -107,7 +112,9 @@ async def _run() -> None:
         kinds = {e["type"] for e in events}
         assert "key" in kinds, f"no key event captured: {events}"
         assert any(e["type"] == "key" and e.get("key") == "Space" for e in events)
-        assert any(e["type"] == "mouse" and e.get("button") == "left" for e in events)
+        clicks = [e for e in events if e["type"] == "mouse" and e.get("button") == "left"]
+        # the injected flag survives the running game's _input into the recording
+        assert [c.get("double_click") for c in clicks] == [False, True], clicks
 
         # the captured sequence replays straight back through play_input_sequence
         replayed = await _ok(bridge, "cmd_play_input_sequence", {"events": events})

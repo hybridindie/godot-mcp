@@ -1295,7 +1295,7 @@ follow-up #68.)
 | Tool | Params | Returns |
 |------|--------|---------|
 | `godot_input_simulate_key` | `key, pressed=True, shift/ctrl/alt/meta=False` | `SimInputResult { sent, kind, count }` |
-| `godot_input_simulate_mouse` | `x, y, button="", pressed=True, relative_x/relative_y=0` | `SimInputResult` |
+| `godot_input_simulate_mouse` | `x, y, button="", pressed=True, relative_x/relative_y=0, double_click=False` | `SimInputResult` |
 | `godot_input_simulate_action` | `action, pressed=True, strength=1.0` | `SimInputResult` |
 | `godot_input_play_sequence` | `events[], delay_ms=0` | `SimInputResult { count = len(events) }` |
 | `godot_input_get_stats` | — | `InputStatsResult { playing, connected, injected }` (read_only) |
@@ -1304,6 +1304,10 @@ follow-up #68.)
 
 `key` is a Godot key name ("A", "Space", "Enter"). `godot_input_simulate_mouse` sends motion when
 `button` is empty, else a button event (left/right/middle/wheel_up/wheel_down).
+`double_click=True` sets `InputEventMouseButton.double_click` on the press — the flag a
+`Tree`'s `item_activated` and Control double-click checks read; `Input.parse_input_event`
+never derives it from two quick presses. Recorded mouse-button events carry `double_click`,
+so a recorded double-click replays as one.
 `godot_input_simulate_action` presses/releases an Input Map action (an action not in the *running
 game's* InputMap is dropped by the probe). `godot_input_play_sequence` replays `events` (each
 `{type: key|mouse|action, …}`) `delay_ms` apart; every event's shape is validated up
