@@ -315,7 +315,8 @@ func _play_input_sequence(d: Dictionary) -> void:
 
 ## Tell the editor an input event was injected, so it can confirm delivery.
 func _ack() -> void:
-	EngineDebugger.send_message("godot_mcp:input_ack", [])
+	if EngineDebugger.is_active():
+		EngineDebugger.send_message("godot_mcp:input_ack", [])
 
 
 func _serialize_tree() -> Dictionary:

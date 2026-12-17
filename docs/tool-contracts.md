@@ -1304,10 +1304,11 @@ follow-up #68.)
 
 `key` is a Godot key name ("A", "Space", "Enter"). `godot_input_simulate_mouse` sends motion when
 `button` is empty, else a button event (left/right/middle/wheel_up/wheel_down).
-`double_click=True` sets `InputEventMouseButton.double_click` on the press — the flag a
+`double_click=True` sets `InputEventMouseButton.double_click` on the button event — the flag a
 `Tree`'s `item_activated` and Control double-click checks read; `Input.parse_input_event`
-never derives it from two quick presses. Recorded mouse-button events carry `double_click`,
-so a recorded double-click replays as one.
+never derives it from two quick presses. The flag applies to press and release alike (so
+recorded events round-trip), though handlers normally read it on the press. Recorded
+mouse-button events carry `double_click`, so a recorded double-click replays as one.
 `godot_input_simulate_action` presses/releases an Input Map action (an action not in the *running
 game's* InputMap is dropped by the probe). `godot_input_play_sequence` replays `events` (each
 `{type: key|mouse|action, …}`) `delay_ms` apart; every event's shape is validated up
