@@ -276,6 +276,9 @@ func _inject_mouse(d: Dictionary) -> void:
 		var event := InputEventMouseButton.new()
 		event.button_index = _MOUSE_BUTTONS[button_name]
 		event.pressed = bool(d.get("pressed", true))
+		# The OS layer sets double_click; parse_input_event never derives it from two
+		# quick presses, so a synthetic double-click must carry the flag itself.
+		event.double_click = bool(d.get("double_click", false))
 		event.position = position
 		Input.parse_input_event(event)
 	_ack()
@@ -312,7 +315,8 @@ func _play_input_sequence(d: Dictionary) -> void:
 
 ## Tell the editor an input event was injected, so it can confirm delivery.
 func _ack() -> void:
-	EngineDebugger.send_message("godot_mcp:input_ack", [])
+	if EngineDebugger.is_active():
+		EngineDebugger.send_message("godot_mcp:input_ack", [])
 
 
 func _serialize_tree() -> Dictionary:
@@ -976,6 +980,7 @@ func _serialize_event(event: InputEvent) -> Dictionary:
 		return {
 			"type": "mouse", "x": event.position.x, "y": event.position.y,
 			"button": button, "pressed": event.pressed,
+			"double_click": event.double_click,
 		}
 	if event is InputEventMouseMotion:
 		if not _record_motion:
