@@ -3,7 +3,7 @@ type: index
 title: "Install the MCP server"
 description: "Three ways to run godot-editor-mcp — PyPI, Docker, or from source."
 created: 2026-09-19
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Install the MCP server
@@ -19,16 +19,9 @@ uv tool install godot-editor-mcp    # or: pip install godot-editor-mcp
 godot-editor-mcp                    # starts the MCP server over stdio
 ```
 
-That installs the **stable** channel (`2026.12.11`, Godot 4.8 validated).
-For the **beta** channel — `2026.12.12b1`, the next preview with the same 4.8
-surface — opt in explicitly:
-
-```bash
-uv tool install --pre godot-editor-mcp   # or: pip install --pre godot-editor-mcp
-```
-
-Both channels keep the Godot 4.4 floor; the 4.8-only tools report
-`UNSUPPORTED` on 4.4–4.7. Which one, and the matching addon: **[Which version?](which-version.md)**.
+That installs the current release (`2026.12.11`, Godot 4.8 validated). The Godot
+4.4 floor is unchanged; the 4.8-only tools report `UNSUPPORTED` on 4.4–4.7.
+Matching addon: **[Which version?](which-version.md)**.
 
 ## Option B: Docker
 

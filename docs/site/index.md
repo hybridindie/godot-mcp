@@ -31,9 +31,9 @@ features:
     details: Three installable skills ship with it, including godot-expert — the Godot 4.x rules most people learn by hitting the bug. Any MCP client that installs them inherits correct Godot instincts.
 ---
 
-::: info On stable?
-These docs are built from the beta line (`main`) and describe the **208-tool 4.8
-surface**. The stable release (`2026.12.11`) ships the same surface.
+::: info
+These docs are built from the development line (`main`) and describe the **208-tool 4.8
+surface**. The current release (`2026.12.11`) ships the same surface.
 **[Which version?](./which-version)** · **[What's new](./changelog)**
 :::
 
@@ -84,7 +84,7 @@ Settings → Plugins*. **[For creators](./for-creators)** walks it through.
 
 New to all this? **[For creators](./for-creators)** walks it through step by step — your
 assistant does the installing. Prefer to do it yourself? **[Manual setup](./getting-started-install)**.
-Stable or beta, and the matching addon? **[Which version?](./which-version)**.
+Which Godot version, and the matching addon? **[Which version?](./which-version)**.
 
 ## Choose your track
 

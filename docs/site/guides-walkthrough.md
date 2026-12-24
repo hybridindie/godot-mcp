@@ -132,13 +132,16 @@ A status dock appears at the bottom showing:
 
 ### 1.3 Configure your MCP client
 
-**OpenCode** (`opencode.json`):
+**OpenCode V2** (`opencode.json`):
 ```json
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "local",
-      "command": ["uv", "run", "godot-editor-mcp"]
+    "servers": {
+      "godot": {
+        "type": "local",
+        "command": ["uv", "run", "godot-editor-mcp"]
+      }
     }
   }
 }

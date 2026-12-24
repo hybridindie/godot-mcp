@@ -1,27 +1,26 @@
 ---
 type: index
 title: "Which version?"
-description: "Stable vs beta: Godot versions, tool surfaces, install commands, and how to tell what you are running."
+description: "Godot support, the current release, the matching addon, and how to tell what you are running."
 created: 2026-12-09
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 # Which version?
 
-Godot **4.8** shipped on 2026-12-10, and the **stable line supports it**. Two channels
-still ship from two branches; both now validate on 4.8.
+Godot **4.8** shipped on 2026-12-10, and the current release supports it.
 
-| | Stable | Beta |
-|---|---|---|
-| **Version** | `2026.12.11` | `2026.12.12b1` |
-| **Branch** | `stable` | `main` |
-| **Godot** | 4.4 floor, validated on **4.8** | 4.4 floor, validated on **4.8** |
-| **Surface** | 208 tools across 29 categories | 208 tools across 29 categories |
-| **Includes** | the full 4.8 surface: engine support reporting, physics read-back, VisualShader groups | the same surface, plus fixes and features landed after the stable cut |
-| **Server** | `pip install godot-editor-mcp` | `pip install --pre godot-editor-mcp` |
+| | Current release |
+|---|---|
+| **Version** | `2026.12.11` |
+| **Godot** | 4.4 floor, validated on **4.8** |
+| **Surface** | 208 tools across 29 categories |
+| **Includes** | the full 4.8 surface: engine support reporting, physics read-back, VisualShader groups |
+| **Server** | `pip install godot-editor-mcp` |
 
-`pip install` and `uvx godot-editor-mcp` resolve **stable**. The beta is opt-in and
-is only published as a pre-release.
+`pip install` and `uvx godot-editor-mcp` resolve the current release. There is no
+beta or prerelease channel to opt into: the prerelease channel existed only for the
+Godot 4.8 betas and is retired now that 4.8 is stable.
 
 ## Install the matching addon
 
@@ -29,31 +28,26 @@ The addon and server versions must match. Each tag ships its own
 `godot_mcp_addon.zip`:
 
 ```bash
-# stable — always the latest stable release
+# always the latest release
 curl -L -o godot_mcp_addon.zip \
   https://github.com/hybridindie/godot-mcp/releases/latest/download/godot_mcp_addon.zip
-
-# beta — pinned to the beta tag
-curl -L -o godot_mcp_addon.zip \
-  https://github.com/hybridindie/godot-mcp/releases/download/2026.12.12b1/godot_mcp_addon.zip
 
 unzip godot_mcp_addon.zip -d /path/to/your/project/
 ```
 
-## Which should I use?
+## Which Godot version?
 
-- **Godot 4.4–4.8 → stable.** 4.8 is the validated target; older editors still work
-  (the floor is 4.4), and the 4.8-only tools report `UNSUPPORTED` there.
-- **Beta** is for trying the next cut early. It ships the same 4.8 surface as stable
-  today, so there is no engine reason to prefer it.
-- **Not sure → stable.**
+- **Godot 4.4–4.7 → supported.** The floor is 4.4; the 4.8-only tools report
+  `UNSUPPORTED` there.
+- **Godot 4.8 → validated.** This is the validated target.
+- **Newer than 4.8 → not validated.** `godot_health_check` reports `newer` and warns.
 
 ## What the docs describe
 
-This site is built from **`main`** — the beta line — and describes the **208-tool 4.8
-surface**, which the stable release now ships too. `main` can still be a step ahead of
-the published beta (fixes merged after the last beta tag), so when a page and your
-server disagree, the live inventory wins — see below.
+This site is built from **`main`** — the development line — and describes the
+**208-tool 4.8 surface**, which the current release (`2026.12.11`) ships too. `main`
+can still be a step ahead of the release (fixes and features merged after the tag),
+so when a page and your server disagree, the live inventory wins — see below.
 
 ## How to tell what you are running
 

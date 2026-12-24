@@ -19,9 +19,9 @@ from mcp_server.server import create_server
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE = REPO_ROOT / "docs" / "site"
 
-# The latest non-prerelease release. The docs state it in the README badge and
-# the setup pages; this branch is the beta line, so it is not ``__version__``.
-# Bump alongside a stable release.
+# The latest published release. The docs state it in the README badge and the
+# setup pages; ``__version__`` is the next version on main, so it is not the
+# published release. Bump alongside a release.
 STABLE_VERSION = "2026.12.11"
 
 
@@ -158,6 +158,29 @@ def test_contract_page_is_linked_and_pins_the_live_values() -> None:
         assert heading in page, f"contract page is missing: {heading}"
 
 
+def test_client_docs_use_the_opencode_v2_config_shape() -> None:
+    """OpenCode V2 nests MCP servers under ``mcp.servers``; V1 placed them
+    directly under ``mcp``. The client docs and README must not regress."""
+    stale = []
+    for path in (REPO_ROOT / "README.md", *SITE.rglob("*.md")):
+        if "node_modules" in path.parts or "dist" in path.parts:
+            continue
+        if path.name == "changelog.md":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r'"mcp"\s*:\s*\{\s*"(?!servers")', text):
+            stale.append(str(path.relative_to(REPO_ROOT)))
+    assert not stale, "client docs show the deprecated OpenCode V1 mcp shape:\n" + "\n".join(stale)
+    for path in (
+        REPO_ROOT / "README.md",
+        SITE / "getting-started-clients.md",
+        SITE / "guides-walkthrough.md",
+    ):
+        assert '"servers"' in path.read_text(encoding="utf-8"), (
+            f"{path.relative_to(REPO_ROOT)} is missing the OpenCode V2 mcp.servers shape"
+        )
+
+
 def test_canonical_contract_wording_is_not_reversed() -> None:
     """Below the floor means the client is too old, not too new."""
     contracts = (REPO_ROOT / "docs" / "tool-contracts.md").read_text(encoding="utf-8")
@@ -181,38 +204,41 @@ def test_agents_names_the_pinned_fastmcp_version() -> None:
     )
 
 
-def test_version_and_channel_claims_match_the_releases() -> None:
-    """Stable and beta are stated in several places; pin every one of them.
+def test_version_and_release_claims_match_the_release() -> None:
+    """The published release is stated in several places; pin every one of them.
 
-    The docs are built from ``main`` (the beta line), so the beta claim must be
-    ``__version__``. The stable claim is the latest non-prerelease tag; it is a
-    constant here because the suite runs offline.
+    The docs are built from ``main`` (the development line), so ``__version__``
+    is the next version, not the published release. The published release is a
+    constant here because the suite runs offline. The beta/prerelease channel is
+    retired, so the current-state pages must not advertise a prerelease install.
     """
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"stable-{STABLE_VERSION}-blue.svg" in readme, (
-        f"README stable badge must name {STABLE_VERSION}"
+    assert f"badge/version-{STABLE_VERSION}-brightgreen.svg" in readme, (
+        f"README version badge must name {STABLE_VERSION}"
     )
     assert f"releases/tag/{STABLE_VERSION}" in readme, (
-        f"README stable badge must link the {STABLE_VERSION} tag"
+        f"README version badge must link the {STABLE_VERSION} tag"
     )
-    assert f"badge/version-{__version__}-" in readme, (
-        f"README version badge must name the beta {__version__}"
+    assert f"badge/version-{__version__}-" not in readme, (
+        f"README must not advertise the next version {__version__} as a released channel"
     )
+    assert "--pre" not in readme, "README must not advertise the retired beta channel"
+    assert "beta line" not in readme, "README must not describe main as a beta line"
 
     install = (SITE / "getting-started-install.md").read_text(encoding="utf-8")
-    assert f"stable** channel (`{STABLE_VERSION}`" in install, (
-        f"getting-started-install.md must name stable {STABLE_VERSION}"
+    assert f"(`{STABLE_VERSION}`" in install, (
+        f"getting-started-install.md must name the current release {STABLE_VERSION}"
     )
+    assert "--pre" not in install, "install page must not advertise the retired beta channel"
 
     version_page = (SITE / "which-version.md").read_text(encoding="utf-8")
     assert f"`{STABLE_VERSION}`" in version_page
-    assert f"`{__version__}`" in version_page
-
-    # The addon download must follow the beta tag, or a beta bump ships the
-    # previous addon next to the new server (the mismatch this page prevents).
-    beta_addon = f"releases/download/{__version__}/godot_mcp_addon.zip"
-    assert beta_addon in readme, "README beta addon URL must follow __version__"
-    assert beta_addon in version_page, "which-version.md beta addon URL must follow __version__"
+    assert "--pre" not in version_page, "which-version.md must not advertise --pre"
+    assert f"releases/download/{__version__}/godot_mcp_addon.zip" not in version_page, (
+        "which-version.md must not pin a prerelease addon download"
+    )
+    assert "beta line" not in version_page, "which-version.md must not describe main as beta"
+    assert "retired" in version_page, "which-version.md should say the beta channel is retired"
 
 
 def test_llms_index_mirrors_the_nav_groups() -> None:

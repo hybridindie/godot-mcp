@@ -54,7 +54,7 @@ input schemas.
 
 ```jsonc
 godot_health_check()
-// { "bridge_connected": true, "version": "2026.12.12b1", "bridge_url": "ws://127.0.0.1:9080", ... }
+// { "bridge_connected": true, "version": "2026.12.12", "bridge_url": "ws://127.0.0.1:9080", ... }
 
 godot_get_server_info()
 // { "version": "...", "contract_version": 1, "toolsets": [...], "active_scene": {...}, "next_steps": [...] }
@@ -83,7 +83,7 @@ godot_enable_toolset(category="scene_edit")
 
 ```jsonc
 godot_inspection_get_project_info()
-// { "name": "MyGame", "godot_version": "4.8.beta2", "main_scene": "res://scenes/main.tscn", "autoloads": [...], "input_actions": [...] }
+// { "name": "MyGame", "godot_version": "4.8.stable", "main_scene": "res://scenes/main.tscn", "autoloads": [...], "input_actions": [...] }
 
 godot_inspection_get_active_scene()
 // { "is_open": true, "path": "res://scenes/main.tscn", "name": "main", "dirty": false }

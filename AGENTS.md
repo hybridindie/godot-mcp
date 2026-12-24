@@ -13,19 +13,18 @@ Godot Editor MCP is a **standalone MCP server** — generic Godot editor control
 
 It has **no dependency on any specific consumer.** Other projects depend on Godot Editor MCP, never the reverse — e.g. the `godot-agents` orchestrator is coded specifically against this server's tool surface, but Godot Editor MCP must **never** couple back to it (no agent-harness-specific tools, prompts, assumptions, or imports). Keep the surface generic; let consumers adapt to it.
 
-## Branches and release channels
+## Branches and releases
 
 Two long-lived branches coexist:
 
-- **`main`** — beta/preview line (the 4.8 surface plus work landed after the
-  last stable; prerelease versions, beta tags cut here).
-- **`stable`** — stable line (Godot 4.4–4.8, including the 4.8-only tools;
-  stable tags cut here).
+- **`main`** — development line (Godot 4.4–4.8, including the 4.8-only tools;
+  new work and the next version live here).
+- **`stable`** — release line (stable tags are cut here, e.g. `2026.12.11`).
 
 Fixes land on `main` first, then cherry-pick to `stable` for a stable patch.
-Never merge `stable` into `main` (it would revert preview work); merge `main`
-into `stable` only to promote the preview. See `CONTRIBUTING.md` for the full
-policy.
+Never merge `stable` into `main` (it would revert development work); merge `main`
+into `stable` only to promote a release. The beta/prerelease channel existed only
+for the Godot 4.8 betas and is retired. See `CONTRIBUTING.md` for the full policy.
 
 ## Scope and sources of truth
 

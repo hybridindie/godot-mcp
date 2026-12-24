@@ -88,3 +88,27 @@ def test_gemini_home_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     data = json.loads((tmp_path / ".gemini" / "settings.json").read_text())
     assert data["mcpServers"]["godot-mcp"]["command"] == "uvx"
     assert "env" not in data["mcpServers"]["godot-mcp"]
+
+
+def test_opencode_v2_config_and_merge(tmp_path: Path) -> None:
+    project = tmp_path / "game"
+    project.mkdir()
+    target = project / "opencode.json"
+    target.write_text(
+        json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "mcp": {"servers": {"other": {"type": "local", "command": ["x"]}}},
+            }
+        )
+    )
+    assert cli.main(["config", "--client", "opencode", "--project", str(project), "--write"]) == 0
+    data = json.loads(target.read_text())
+    assert data["$schema"] == "https://opencode.ai/config.json"
+    servers = data["mcp"]["servers"]
+    assert set(servers) == {"other", "godot-mcp"}
+    assert "godot-mcp" not in data["mcp"]
+    entry = servers["godot-mcp"]
+    assert entry["type"] == "local"
+    assert entry["command"] == ["uvx", "godot-editor-mcp"]
+    assert entry["environment"]["GODOT_MCP_PROJECT_DIR"] == str(project)

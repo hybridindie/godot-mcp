@@ -3,7 +3,7 @@ type: index
 title: "Why & how it works"
 description: "The problem Godot Editor MCP solves, why it's built this way, and the ideas every other page assumes."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-24
 ---
 
 # Why & how it works
@@ -58,8 +58,9 @@ management) is always on; everything else ships **gated off**. The agent switche
 one on with `godot_enable_toolset("scene_edit")`, which updates a server-global
 enabled set and announces the change (`notifications/tools/list_changed`, plus a
 `subscriptions/listen` stream on the `2026-07-28` protocol). Because many clients
-ignore the notification, the enable result also carries the enabled tools' names
-and input schemas, so even a client that never refreshes can call them.
+still ignore the notification ([client support table](getting-started-clients.md#which-clients-refresh-their-tool-list)),
+the enable result also carries the enabled tools' names and input schemas, so even
+a client that never refreshes can call them.
 
 Why gate at all? 208 tools in the context window degrade tool-selection and burn
 tokens. The default surface (`core` + `inspection` — 29 tools) is enough to orient
@@ -140,7 +141,7 @@ parameters, result fields, value shapes, the envelope, errors, and safety semant
 `godot_get_server_info` carries `contract_version` (a breaking-change counter, currently
 **1**) and `min_compatible_contract`. A client is compatible when
 `min ≤ client ≤ contract`. Additive changes (new tools, optional fields) never bump it;
-removals and renames do. The CalVer build version (`2026.12.12b1`) moves every release and
+removals and renames do. The CalVer build version (`2026.12.12`) moves every release and
 is *not* the compatibility signal.
 
 Full explainer: **[The compatibility contract](reference-contract.md)**.
