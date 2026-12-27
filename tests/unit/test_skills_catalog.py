@@ -133,6 +133,9 @@ def test_default_skills_root_prefers_packaged_skill_data(
     fake_pkg = tmp_path / "mcp_server"
     packaged = fake_pkg / "skill_data"
     packaged.mkdir(parents=True)
+    # Materialize the competing repo-root fallback so a wrong priority order
+    # returns it and fails the assertion.
+    (tmp_path / "skills").mkdir()
     fake_module = fake_pkg / "skills.py"
     fake_module.write_text("", encoding="utf-8")
     monkeypatch.setattr(skills_mod, "__file__", str(fake_module))
