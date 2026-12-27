@@ -1845,6 +1845,51 @@ Game-specific resources from the original issue (`godot://game/towers|enemies|wa
 are **out of scope** here — they depend on a game's domain model and belong to the
 separate game project.
 
+### Skills extension (issue #1006)
+
+The bundled `skills/` directories are served over MCP through the official Skills
+extension (`io.modelcontextprotocol/skills`, SEP-2640). This is additive: the
+copy-install skill path and the `godot://` resources are unchanged.
+
+- `server/discover` advertises `resources` plus
+  `extensions["io.modelcontextprotocol/skills"] = {}`. Optional directory reads
+  (`resources/directory/read` / `directoryRead: true`) are not served.
+- `skills/list` (modern `2026-07-28` sessions only; supports `cursor` /
+  `nextCursor`) returns:
+  ```jsonc
+  {
+    "resultType": "complete",
+    "skills": [
+      {
+        "uri": "skill://<skill>/SKILL.md",
+        "frontmatter": { "name": "<skill>", "description": "...", "...": "..." },
+        "resources": [
+          { "uri": "skill://<skill>/SKILL.md", "digest": "sha256:<hex>", "size": 123 }
+        ]
+      }
+    ],
+    "ttlMs": 300000,
+    "cacheScope": "public"
+  }
+  ```
+- `skills/get` takes `{ "uri": "skill://<skill>/SKILL.md" }` and returns the same
+  entry under `skill` with `resultType: "complete"`, `ttlMs`, and `cacheScope`.
+  Lookup works without a prior list; an unknown URI returns `INVALID_PARAMS`
+  (-32602) with `data: { "uri": ... }`.
+- Skill files are served through `resources/read` at `skill://<skill>/<relative-path>`
+  URIs (resource template `skill://{skill}/{path*}`), with `mimeType: "text/markdown"`
+  for Markdown files. Unknown skill files return `INVALID_PARAMS` (-32602).
+- Manifests are computed from the exact bytes served: every file under the skill
+  directory is included once, sorted deterministically by relative path, with its
+  SHA-256 digest (`sha256:<hex>`) and byte size. `frontmatter` preserves all parsed
+  YAML fields; `name` and `description` are required, and the skill directory name
+  must match frontmatter `name`.
+- Only skill directories with a valid `SKILL.md` are served; `skills/README.md`,
+  `skills/godot-rules.md`, and empty directories are excluded. Each skill is
+  validated against the extension limits (512 files and 16 MiB) at catalog load.
+- Packaging: the repo-root `skills/` directories are force-included in the wheel as
+  `mcp_server/skill_data/`; a source checkout serves the repo-root `skills/` directly.
+
 ## Prompts
 
 - `@mcp.prompt()` handlers are **step-numbered instruction templates** that tell the agent

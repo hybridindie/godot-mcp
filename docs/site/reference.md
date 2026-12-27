@@ -21,8 +21,8 @@ in the repo — it is the source of truth; these pages are the readable map.
 - [Safety classes](reference-safety-classes.md) — class × tool matrix, `dry_run`/`confirm` semantics
 - [Value shapes](reference-value-shapes.md) — how Godot types arrive as JSON
 - [Errors & recovery](reference-errors.md) — the error-code enum + the recovery table
-- [Prompts & resources](reference-prompts.md) — the 9 workflow prompts + the `godot://` resources
-- [Skills](reference-skills.md) — the 3 installable AI skills + the expert reference guides
+- [Prompts & resources](reference-prompts.md) — the 9 workflow prompts + the `godot://` resources and `skill://` skill files
+- [Skills](reference-skills.md) — the 3 installable AI skills (also served over MCP via the Skills extension) + the expert reference guides
 - [Consumer integration](reference-consumers.md) — layering game-specific agents on top (skills, orchestrator pattern)
 - [Comparison with other tools](reference-compare.md) — four other live-editor MCP servers, side by side, including where this one is not ahead
 - [Env vars](reference-env-vars.md) — every configuration knob

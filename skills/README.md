@@ -21,7 +21,10 @@ essentials). Put it in your agent's always-on instructions: skills load only whe
 the model decides to, and the rules cover what an agent gets wrong before it ever
 reaches for one. See [Always-on rules](#always-on-rules-godot-rulesmd).
 
-Install them once and your agent has the right guidance at the right time.
+The server also serves these three skills over MCP through the official
+**Skills extension** (`io.modelcontextprotocol/skills`): clients that support it
+can discover and load them directly from the connected server, with no copy step.
+Copy installation remains available for clients without extension support.
 
 The companion **documentation site** is at https://hybridindie.github.io/godot-mcp/ — for
 LLM agents, [`llms.txt`](https://hybridindie.github.io/godot-mcp/llms.txt) and
@@ -36,12 +39,27 @@ is one continuous build.
 
 ## Install
 
-### Prerequisites
+### From the connected MCP server (Skills extension)
 
-- The Godot Editor MCP repo (clone or download)
-- An AI client that supports skills (opencode, etc.)
+If your client supports the MCP Skills extension (`io.modelcontextprotocol/skills`),
+connect it to Godot Editor MCP and the three skills are served automatically. The
+server advertises the extension in `server/discover` and serves `skills/list`,
+`skills/get`, and `skill://<skill>/<file>` resources.
 
-### Copy the folders
+- **Claude Code**: supports MCP skills from v2.1.331+ in interactive terminal,
+  VS Code, JetBrains, and local Desktop Code tab sessions. Not supported in
+  `claude -p`, GitHub Actions, the Agent SDK, and some connection/compliance
+  setups. Skills appear as `<server>:<skill>` (for example
+  `/godot:godot-getting-started`).
+- **OpenCode V2**: supports the extension and names skills `<server>:<skill>`;
+  permissions bind to the skill file manifest hash.
+- Hosts may ask you to approve a skill; approval binds to the current file
+  manifest, so a changed skill asks again.
+
+### Copy the folders (clients without the extension)
+
+For clients without MCP skills support, or for headless setups where MCP skills
+are unavailable, copy the skill folders into the client's skills directory:
 
 ```bash
 git clone --depth 1 https://github.com/hybridindie/godot-mcp /tmp/godot-mcp
@@ -58,10 +76,10 @@ your skills.
 
 ### Verify
 
-After installing, restart your AI client. The skills activate
-automatically when their trigger conditions match (see below). You can
-verify they're loaded by asking your agent about any of the trigger
-topics.
+With the Skills extension, ask your agent to list its available skills and load
+`godot-getting-started`; after a copy install, restart your AI client first. The
+skills activate automatically when their trigger conditions match (see below).
+`godot_health_check` reports the server version they document.
 
 ### Copy, don't symlink
 
@@ -74,7 +92,9 @@ symlinked skill directory (OpenCode shows an empty file list for it), so the
 ## Always-on rules (godot-rules.md)
 
 [`godot-rules.md`](godot-rules.md) is short on purpose (one page, paid on every model
-call). It covers what a coding agent with file tools gets wrong on a Godot project:
+call). It is a flat always-on rules file, not a directory skill, so the Skills
+extension does not serve it — wire it in separately from the copy or clone. It covers
+what a coding agent with file tools gets wrong on a Godot project:
 
 - `res://` is the project root on disk, so never hand a `res://` path to a file tool;
 - scripts are edited directly and then parse-checked, while scenes and nodes change

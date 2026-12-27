@@ -123,22 +123,20 @@ SAFETY_CONVENTION = (
     "- Read-only tools never mutate and need neither flag."
 )
 
-# The three companion skills are client-side (installed into the client's skill dir)
-# and cannot be detected over MCP (#707) — so the text may only advertise them and
-# name the install path, never claim a status. Kept short: this block rides the
-# every-session ``instructions`` payload.
+# The three companion skills are served over MCP via the Skills extension (#1006)
+# and remain installable client-side for clients without extension support (#707).
+# Kept short: this block rides the every-session ``instructions`` payload.
 SKILLS = (
-    "SKILLS (client-side, optional — this server cannot detect them):\n"
+    "SKILLS (optional — served via the MCP Skills extension when supported):\n"
     "This server works without any skill: the protocol above, the workflow prompts, and "
-    "the godot:// resources are the fallback. For best results, copy these three into your "
-    "client's skill directory so they auto-load on matching tasks:\n"
+    "the godot:// resources are the fallback. For best results, load these three skills:\n"
     "- godot-getting-started    — the MCP workflow (toolset gating, safety, the honesty fields)\n"
     "- godot-playtest-and-debug — the runtime / play-test loop\n"
     "- godot-expert             — Godot 4.x engine knowledge and its reference guides\n"
-    "Get them from https://github.com/hybridindie/godot-mcp — clone or download it and copy "
-    "each folder under skills/ into that skill directory, including godot-expert/references/ "
-    "(its guides load on demand). If your client has not loaded them, tell the user to install "
-    "them. Do not assume they are present."
+    "Clients that support the MCP Skills extension (io.modelcontextprotocol/skills) can load "
+    "them directly from this server. Clients that do not can copy each folder under skills/ "
+    "from https://github.com/hybridindie/godot-mcp into their skill directory, including "
+    "godot-expert/references/ (its guides load on demand). Do not assume they are present."
 )
 
 # The full gating protocol, shared verbatim by the server instructions and the

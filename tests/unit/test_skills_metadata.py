@@ -63,6 +63,13 @@ def test_expected_skills_present() -> None:
         assert (SKILLS_DIR / name / "SKILL.md").is_file(), f"{name}/SKILL.md missing"
 
 
+def test_served_skill_catalog_matches_expected_skills() -> None:
+    """The MCP Skills extension serves exactly the bundled skill set (#1006)."""
+    from mcp_server.skills import SkillCatalog
+
+    assert {skill.name for skill in SkillCatalog().skills} == EXPECTED_SKILLS
+
+
 # Skills that are engine knowledge, not tool workflows — exempt from the
 # toolset-gating assertion (they teach Godot rules, not MCP tool calls).
 NON_WORKFLOW_SKILLS = {"godot-expert"}

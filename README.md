@@ -81,8 +81,9 @@ one more self-contained assistant. Seven things follow from that:
 - **A local extension point.** Annotate a typed GDScript function with `## @mcp_tool`
   and it becomes a first-class, safety-classed `godot_project_*` tool that runs
   entirely in your editor — no cloud, no fork. See [project-defined tools](https://hybridindie.github.io/godot-mcp/guides-project-tools.html).
-- **Skills ship with the server.** Three installable skills, including `godot-expert`
-  (the Godot 4.x rules most people learn by hitting the bug). See [skills](https://hybridindie.github.io/godot-mcp/reference-skills.html).
+- **Skills ship with the server.** Three skills, served over MCP via the Skills
+  extension when your client supports it (copy install remains for other clients),
+  including `godot-expert` (the Godot 4.x rules most people learn by hitting the bug). See [skills](https://hybridindie.github.io/godot-mcp/reference-skills.html).
 - **No telemetry, no cloud, no client lock-in.** MIT, self-hostable, standard MCP —
   any client, plain config.
 
@@ -137,7 +138,7 @@ godot-editor-mcp doctor --project /path/to/project   # checklist + a fix for eve
 { "mcp": { "servers": { "godot": { "type": "local", "command": ["uvx", "godot-editor-mcp"] } } } }
 ```
 
-**4. Install the skills** — this is what makes the assistant good at this surface: it learns to enable toolsets on its own, read the result verdicts, and avoid the common Godot pitfalls. Do it before your first session; the server works without them (the instructions and prompts are the fallback), but expect "unknown tool" errors and stale-save mistakes if you skip them:
+**4. Load the skills** — this is what makes the assistant good at this surface: it learns to enable toolsets on its own, read the result verdicts, and avoid the common Godot pitfalls. Clients that support the MCP Skills extension (Claude Code v2.1.331+, OpenCode V2) load them directly from the connected server. For clients without it, install the copies before your first session (the server works without them — the instructions and prompts are the fallback — but expect "unknown tool" errors and stale-save mistakes if you skip them):
 
 ```text
 Install the Godot Editor MCP AI skills into your skills directory: clone or download

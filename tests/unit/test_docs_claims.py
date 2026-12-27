@@ -100,7 +100,7 @@ def test_prompt_and_resource_counts_match_the_registry() -> None:
     text = (SITE / "reference-prompts.md").read_text(encoding="utf-8")
     prompt_claim = re.search(r"## Workflow prompts \((\d+)\)", text)
     resource_claim = re.search(
-        r"## Read-only resources \((\d+) resources \+ (\d+) depth template\)", text
+        r"## Read-only resources \((\d+) resources \+ (\d+) templates?\)", text
     )
     assert prompt_claim and resource_claim, "reference-prompts.md totals not found"
 
