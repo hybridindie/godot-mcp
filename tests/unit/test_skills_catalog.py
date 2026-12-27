@@ -104,6 +104,27 @@ def test_catalog_enforces_size_limit(tmp_path: Path, monkeypatch: pytest.MonkeyP
         SkillCatalog(root)
 
 
+async def test_encoded_uris_round_trip_through_resource_template(tmp_path: Path) -> None:
+    from fastmcp import Client, FastMCP
+
+    from mcp_server.skills import register_skill_resources
+
+    root = tmp_path / "skills"
+    skill_dir = _write_skill(root, "my skill", body="# Hi\n")
+    (skill_dir / "data.json").write_text('{"ok": true}\n', encoding="utf-8")
+    catalog = SkillCatalog(root)
+    data_uri = catalog.skills[0].files[1].uri
+    assert data_uri == "skill://my%20skill/data.json"
+
+    server = FastMCP("skills-test")
+    register_skill_resources(server, catalog)
+    async with Client(server) as client:
+        contents = await client.read_resource(data_uri)
+    assert len(contents) == 1
+    assert contents[0].mime_type == "application/json"
+    assert contents[0].text == '{"ok": true}\n'
+
+
 def test_skills_list_pagination_cursor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mcp.shared.exceptions import MCPError
     from mcp_types import INVALID_PARAMS

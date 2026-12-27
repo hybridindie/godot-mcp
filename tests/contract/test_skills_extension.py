@@ -112,7 +112,9 @@ async def test_skills_list_returns_complete_manifests() -> None:
         name = entry["frontmatter"]["name"]
         skill_dir = SKILLS_ROOT / name
         assert entry["uri"] == f"skill://{name}/SKILL.md"
-        assert entry["frontmatter"] == _frontmatter((skill_dir / "SKILL.md").read_text())
+        assert entry["frontmatter"] == _frontmatter(
+            (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        )
         assert entry["resources"] == _expected_manifest(name)
 
 
@@ -148,7 +150,7 @@ async def test_skill_files_are_served_through_resources_read() -> None:
                 uri = f"skill://{skill}/{rel}"
                 contents = await client.read_resource(uri)
                 assert len(contents) == 1
-                assert contents[0].text == path.read_text()
+                assert contents[0].text == path.read_text(encoding="utf-8")
                 assert contents[0].mime_type == "text/markdown"
 
 
@@ -161,8 +163,8 @@ async def test_skill_resource_reads_carry_extension_cache_fields() -> None:
         raw = await client.session.send_request(request, _RawResult)
     payload = raw.model_dump(mode="json", by_alias=True)
     assert payload["resultType"] == "complete"
-    assert "ttlMs" in payload
-    assert "cacheScope" in payload
+    assert payload["ttlMs"] == 300_000
+    assert payload["cacheScope"] == "public"
 
 
 async def test_unknown_skill_resource_is_invalid_params() -> None:

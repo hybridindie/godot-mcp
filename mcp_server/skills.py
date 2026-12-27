@@ -24,8 +24,10 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
+import mcp_types
 import yaml
 from fastmcp import FastMCP
+from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.server.extensions import MethodBinding, ServerExtension
 from mcp.server.context import ServerRequestContext
 from mcp.shared.exceptions import MCPError
@@ -38,7 +40,7 @@ from mcp_types import (
     ResultType,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, ConfigDict
+from pydantic import AnyUrl, BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills"
@@ -177,6 +179,11 @@ def _file_mime_type(path: Path) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
+def _skill_uri(name: str, relative_path: str) -> str:
+    """Build the canonical (percent-encoded) ``skill://`` URI for a file."""
+    return f"{SKILL_URI_PREFIX}{quote(name, safe='-._~')}/{quote(relative_path, safe='/-._~')}"
+
+
 def _discover_skills(root: Path) -> tuple[Skill, ...]:
     if not root.is_dir():
         raise SkillCatalogError(f"Skills directory does not exist: {root}")
@@ -203,15 +210,22 @@ def _discover_skills(root: Path) -> tuple[Skill, ...]:
             total_size += len(data)
             if total_size > MAX_SKILL_BYTES:
                 raise SkillCatalogError(f"{name}: skill exceeds the {MAX_SKILL_BYTES}-byte limit")
-            uri = f"{SKILL_URI_PREFIX}{quote(name, safe='-._~')}/{quote(rel, safe='/-._~')}"
+            mime_type = _file_mime_type(path)
+            if mime_type.startswith("text/") or mime_type.endswith("json"):
+                try:
+                    data.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise SkillCatalogError(
+                        f"{name}: {rel} is declared {mime_type} but is not valid UTF-8"
+                    ) from exc
             files.append(
                 SkillFile(
-                    uri=uri,
+                    uri=_skill_uri(name, rel),
                     relative_path=rel,
                     content=data,
                     digest=f"sha256:{hashlib.sha256(data).hexdigest()}",
                     size=len(data),
-                    mime_type=_file_mime_type(path),
+                    mime_type=mime_type,
                 )
             )
         skill_uri = next(f.uri for f in files if f.relative_path == "SKILL.md")
@@ -329,6 +343,16 @@ class SkillsExtension(ServerExtension):
         )
 
 
+class _SkillResourceResult(ResourceResult):
+    """ResourceResult carrying the extension's cache hints on the wire."""
+
+    def to_mcp_result(self, uri: AnyUrl | str) -> mcp_types.ReadResourceResult:
+        result = super().to_mcp_result(uri)
+        return result.model_copy(
+            update={"ttl_ms": SKILLS_TTL_MS, "cache_scope": SKILLS_CACHE_SCOPE}
+        )
+
+
 def register_skill_resources(mcp: FastMCP, catalog: SkillCatalog) -> str:
     """Register the ``skill://{skill}/{path*}`` resource template.
 
@@ -337,12 +361,13 @@ def register_skill_resources(mcp: FastMCP, catalog: SkillCatalog) -> str:
 
     @mcp.resource(
         SKILL_RESOURCE_TEMPLATE,
-        mime_type="text/markdown",
         name="skill_file",
         description="A file inside a bundled Godot Editor MCP skill (Skills extension).",
     )
-    def skill_file(skill: str, path: str) -> str | bytes:
-        uri = f"{SKILL_URI_PREFIX}{skill}/{path}"
+    def skill_file(skill: str, path: str) -> ResourceResult:
+        # FastMCP percent-decodes template params; re-encode with the same rule
+        # the catalog used so advertised manifest URIs round-trip exactly.
+        uri = _skill_uri(skill, path)
         entry = catalog.read(uri)
         if entry is None:
             raise MCPError(
@@ -351,11 +376,10 @@ def register_skill_resources(mcp: FastMCP, catalog: SkillCatalog) -> str:
                 data={"uri": uri},
             )
         if entry.mime_type.startswith("text/") or entry.mime_type.endswith("json"):
-            try:
-                return entry.content.decode("utf-8")
-            except UnicodeDecodeError:
-                pass
-        return entry.content
+            content: str | bytes = entry.content.decode("utf-8")
+        else:
+            content = entry.content
+        return _SkillResourceResult(contents=[ResourceContent(content, mime_type=entry.mime_type)])
 
     return SKILL_RESOURCE_TEMPLATE
 
