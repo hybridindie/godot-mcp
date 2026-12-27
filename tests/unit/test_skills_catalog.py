@@ -125,6 +125,20 @@ async def test_encoded_uris_round_trip_through_resource_template(tmp_path: Path)
     assert contents[0].text == '{"ok": true}\n'
 
 
+def test_default_skills_root_prefers_packaged_skill_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mcp_server.skills as skills_mod
+
+    fake_pkg = tmp_path / "mcp_server"
+    packaged = fake_pkg / "skill_data"
+    packaged.mkdir(parents=True)
+    fake_module = fake_pkg / "skills.py"
+    fake_module.write_text("", encoding="utf-8")
+    monkeypatch.setattr(skills_mod, "__file__", str(fake_module))
+    assert skills_mod.default_skills_root() == packaged
+
+
 def test_skills_list_pagination_cursor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mcp.shared.exceptions import MCPError
     from mcp_types import INVALID_PARAMS

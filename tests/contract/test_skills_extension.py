@@ -34,6 +34,32 @@ EXPECTED_SKILLS = {
     "godot-getting-started",
     "godot-playtest-and-debug",
 }
+# Pin the exact bundled files so contract tests catch stray working-tree files
+# being exposed in the public skill manifest.
+EXPECTED_SKILL_FILES = {
+    "godot-expert": {
+        "SKILL.md",
+        "references/autoload-architecture.md",
+        "references/common-bugs.md",
+        "references/particles-animation.md",
+        "references/physics-collision.md",
+        "references/scene-authoring.md",
+        "references/scene-templates.md",
+        "references/shader-authoring.md",
+        "references/testing-gut.md",
+        "references/theme-styling.md",
+        "references/tileset-gridmap.md",
+        "references/ui-hud.md",
+        "references/visual-shader.md",
+    },
+    "godot-getting-started": {
+        "SKILL.md",
+        "references/approvals-and-readiness.md",
+        "references/result-fields.md",
+        "references/toolsets.md",
+    },
+    "godot-playtest-and-debug": {"SKILL.md"},
+}
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
 
 
@@ -69,11 +95,9 @@ async def _call_extension(
 
 def _expected_manifest(skill: str) -> list[dict[str, Any]]:
     skill_dir = SKILLS_ROOT / skill
-    files = sorted(p for p in skill_dir.rglob("*") if p.is_file())
     manifest: list[dict[str, Any]] = []
-    for path in files:
-        rel = path.relative_to(skill_dir).as_posix()
-        data = path.read_bytes()
+    for rel in sorted(EXPECTED_SKILL_FILES[skill]):
+        data = (skill_dir / rel).read_bytes()
         manifest.append(
             {
                 "uri": f"skill://{skill}/{rel}",
@@ -143,10 +167,8 @@ async def test_skill_files_are_served_through_resources_read() -> None:
 
         for skill in sorted(EXPECTED_SKILLS):
             skill_dir = SKILLS_ROOT / skill
-            for path in sorted(skill_dir.rglob("*")):
-                if not path.is_file():
-                    continue
-                rel = path.relative_to(skill_dir).as_posix()
+            for rel in sorted(EXPECTED_SKILL_FILES[skill]):
+                path = skill_dir / rel
                 uri = f"skill://{skill}/{rel}"
                 contents = await client.read_resource(uri)
                 assert len(contents) == 1
