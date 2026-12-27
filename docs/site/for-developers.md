@@ -73,11 +73,12 @@ AI client ──stdio / HTTP──▶ FastMCP server ──WebSocket──▶ Go
   safety-classed `godot_project_*` tool that runs entirely in your editor. This is the
   mechanism for adding a game's own vocabulary (spawn a wave, drop loot, register a
   level) on top of the generic core instead of forking it, or reaching for a cloud.
-- **[Skills](reference-skills.md)** — the three installable AI skills
-  (`godot-getting-started`, `godot-playtest-and-debug`, `godot-expert`). They are
-  client-side knowledge, so any MCP client that installs them inherits correct Godot
-  instincts — including the `godot-expert` rules most people otherwise learn by hitting
-  the bug.
+- **[Skills](reference-skills.md)** — the three AI skills
+  (`godot-getting-started`, `godot-playtest-and-debug`, `godot-expert`). The server
+  serves them over MCP via the Skills extension (`io.modelcontextprotocol/skills`) to
+  supporting clients, and they remain copy-installable for clients without it — so any
+  MCP client that loads them inherits correct Godot instincts, including the
+  `godot-expert` rules most people otherwise learn by hitting the bug.
 - **[Comparison with other tools](reference-compare.md)** — how this server differs from
   four other MCP servers that drive a live Godot editor, including where it is not ahead.
 - **[Contributing](https://github.com/hybridindie/godot-mcp/blob/main/CONTRIBUTING.md)** —

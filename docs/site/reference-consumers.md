@@ -24,9 +24,10 @@ A consumer pins four things (all versioned, all additive since contract 1):
 
 ## The companion skills (in this repo)
 
-Three installable AI skills ship under
+Three AI skills ship under
 [`skills/`](https://github.com/hybridindie/godot-mcp/tree/main/skills) —
-copy the folders (incl. `godot-expert/references/`) into any client's skill directory:
+served over MCP when the client supports the Skills extension, or copied
+(incl. `godot-expert/references/`) into any client's skill directory:
 
 - `godot-getting-started` — bridge connection, toolset gating, safety classes,
   honesty fields, the `godot://` resources, round-trip economy
@@ -36,7 +37,9 @@ copy the folders (incl. `godot-expert/references/`) into any client's skill dire
   guides it points to before each kind of work (rendering, physics, UI,
   authoring, shaders, themes, …) + a documented-bug list
 
-See [Skills](reference-skills.md) for what each teaches and the full guide
+They are served over MCP via the Skills extension when the client supports it, or
+copied into a client skill directory otherwise. See [Skills](reference-skills.md)
+for what each teaches and the full guide
 index. They are pinned to the live surface by
 `tests/unit/test_skills_metadata.py` (every tool reference must resolve, the
 toolset map must cover all toolsets, every guide must be linked), so a surface

@@ -49,6 +49,8 @@ dependencies = [
     "httpx2>=2.9",
     # #759: validate describe_tool(args) against the target tool's JSON Schema.
     "jsonschema>=4.26.0",
+    # #1006: parse SKILL.md frontmatter for the MCP Skills extension.
+    "pyyaml>=6.0",
 ]
 
 [project.urls]
@@ -69,6 +71,7 @@ dev = [
     "ruff>=0.15",
     "types-jsonschema>=4.26.0.20260518",
     "types-PyYAML",
+    "hatchling>=1.33.0",
 ]
 
 [build-system]
@@ -86,6 +89,11 @@ constraint-dependencies = ["fastmcp-slim==4.1.6", "fastmcp-tasks==4.1.6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["mcp_server"]
+
+# #1006: the repo-root skills/ directory is the source of truth; package it
+# alongside mcp_server so an installed server can serve the same skill files.
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "mcp_server/skill_data"
 
 [tool.pytest.ini_options]
 # Contract -> Integration -> Unit (see .claude/rules/testing.md).
