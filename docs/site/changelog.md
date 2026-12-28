@@ -12,6 +12,13 @@ Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
 summarizes the recent ones.
 
+## 2026.12.28.1 — Docker image packaging fix
+
+Patch release for the container image: `infra/Dockerfile` now copies the repo-root
+`skills/` directory before `uv sync --no-dev`, so the wheel's `skills/ ->
+mcp_server/skill_data` force-include resolves during the image build. No server,
+addon, or contract changes.
+
 ## 2026.12.28 — MCP Skills, double-click input, and dock fixes
 
 **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29
