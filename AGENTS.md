@@ -19,7 +19,7 @@ Two long-lived branches coexist:
 
 - **`main`** — development line (Godot 4.4–4.8, including the 4.8-only tools;
   new work and the next version live here).
-- **`stable`** — release line (stable tags are cut here, e.g. `2026.12.11`).
+- **`stable`** — release line (stable tags are cut here, e.g. `2026.12.28`).
 
 Fixes land on `main` first, then cherry-pick to `stable` for a stable patch.
 Never merge `stable` into `main` (it would revert development work); merge `main`

@@ -1,7 +1,7 @@
 ---
 type: index
 title: "Prompts & resources"
-description: "The 9 workflow prompts and the godot:// read-only resources — the surfaces beyond tools."
+description: "The 9 workflow prompts, godot:// read-only resources, and skill:// skill files — the surfaces beyond tools."
 created: 2026-09-19
 updated: 2026-12-26
 ---

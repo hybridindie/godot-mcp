@@ -22,7 +22,7 @@ SITE = REPO_ROOT / "docs" / "site"
 # The latest published release. The docs state it in the README badge and the
 # setup pages; ``__version__`` is the next version on main, so it is not the
 # published release. Bump alongside a release.
-STABLE_VERSION = "2026.12.11"
+STABLE_VERSION = "2026.12.28"
 
 
 def _docs_sources() -> list[Path]:
@@ -219,9 +219,10 @@ def test_version_and_release_claims_match_the_release() -> None:
     assert f"releases/tag/{STABLE_VERSION}" in readme, (
         f"README version badge must link the {STABLE_VERSION} tag"
     )
-    assert f"badge/version-{__version__}-" not in readme, (
-        f"README must not advertise the next version {__version__} as a released channel"
-    )
+    if __version__ != STABLE_VERSION:
+        assert f"badge/version-{__version__}-" not in readme, (
+            f"README must not advertise the next version {__version__} as a released channel"
+        )
     assert "--pre" not in readme, "README must not advertise the retired beta channel"
     assert "beta line" not in readme, "README must not describe main as a beta line"
 
