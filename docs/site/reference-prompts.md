@@ -1,9 +1,9 @@
 ---
 type: index
 title: "Prompts & resources"
-description: "The 9 workflow prompts and the godot:// read-only resources — the surfaces beyond tools."
+description: "The 9 workflow prompts, godot:// read-only resources, and skill:// skill files — the surfaces beyond tools."
 created: 2026-09-19
-updated: 2026-10-18
+updated: 2026-12-26
 ---
 
 # Prompts & resources
@@ -35,7 +35,7 @@ Every prompt composes from the shared toolset-protocol text (single source of
 truth in `mcp_server/toolset_protocol.py`), so the gating instructions cannot
 drift between the server instructions and the prompts.
 
-## Read-only resources (4 resources + 1 depth template)
+## Read-only resources (4 resources + 2 templates)
 
 Resources are addressable, refreshed-on-access snapshots — JSON strings, no
 side effects ever (mutations always go through tools). On a bridge failure the
@@ -49,11 +49,15 @@ resource support can read them through the `read_resource` fallback tool.
 | `godot://scene/tree` | The full active scene tree `{name, type, script, children}` (may be large) |
 | `godot://scene/tree/{max_depth}` | The tree limited to N child levels (resource template) |
 | `godot://node/selected` | The currently selected node snapshot, or `{"selected": null}` |
+| `skill://{skill}/{path}` | A bundled skill file served through the [Skills extension](reference-skills.md) (`SKILL.md` and references; resource template) |
 
 These mirror the always-on inspection tools (`get_project_info`,
 `get_active_scene`, `get_scene_tree`, `get_selected_node`) — read-only context
 is exposed both ways by design; which one a client uses depends on whether it
-implements the resource protocol.
+implements the resource protocol. The `skill://` template backs the Skills
+extension: skills are discovered through `skills/list` / `skills/get` when the
+client supports `io.modelcontextprotocol/skills`, then their files are read via
+`resources/read`.
 
 ## Discovery
 

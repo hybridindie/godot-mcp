@@ -3,7 +3,7 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-12-12
+updated: 2026-12-28
 ---
 
 # Changelog
@@ -11,6 +11,52 @@ updated: 2026-12-12
 Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
 summarizes the recent ones.
+
+## 2026.12.28 — MCP Skills, double-click input, and dock fixes
+
+**Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29
+categories**; `CONTRACT_VERSION` stays `1`. All changes are additive.
+
+### Skills over MCP
+
+- **MCP Skills extension (#1006, #1008).** The server now serves the three bundled
+  AI skills through the official Skills extension (`io.modelcontextprotocol/skills`,
+  SEP-2640): it advertises the extension in `server/discover`, implements
+  `skills/list` and `skills/get`, and serves `SKILL.md` and every reference file on
+  demand through `resources/read` at `skill://<skill>/<path>` URIs.
+- **Complete, verifiable manifests.** Each skill entry preserves its YAML
+  frontmatter and lists every file with a `sha256:` digest and exact byte size;
+  listings paginate, skill entries are atomic, and unknown skill URIs return
+  `INVALID_PARAMS` (-32602). Text/JSON files are validated as UTF-8 and each entry
+  carries its own MIME type.
+- **Packaged for PyPI.** The repo-root `skills/` directory remains the source of
+  truth and is included in the wheel as `mcp_server/skill_data/`; the server
+  prefers the packaged copy when installed. `skills/README.md`, server
+  instructions, `docs/site/reference-skills.md`, setup pages, and
+  `docs/tool-contracts.md` document both MCP-served and copy-installed skills,
+  including Claude Code and OpenCode V2 support and host approval behavior.
+
+### Input and addon fixes
+
+- **Double-click simulation and recording (#1004).**
+  `godot_input_simulate_mouse(..., double_click=True)` sets
+  `InputEventMouseButton.double_click` on the injected button event (what a Tree's
+  `item_activated` and Control double-click handlers read), and recorded
+  mouse-button events carry the flag so a recorded double-click replays as one.
+- **Scrollable Recent Commands log (#1007).** The dock's command log is now a
+  bounded-height `ScrollContainer` with word wrap and auto-scroll to the newest
+  entry, so a full 50-entry log no longer grows the dock and pushes bottom-panel tabs
+  off-screen.
+
+### Docs and release channels
+
+- **Beta channel retired.** The prerelease channel existed only for the Godot 4.8
+  betas and is retired now that 4.8 is stable; `main` is documented as the
+  development line and `stable` as the release line.
+- **Client docs refreshed.** OpenCode V2 config examples use `mcp.servers`,
+  `oauth: false` for bearer-token HTTP, and `{env:NAME}` substitution; the client
+  tool-list refresh table and compatibility notes were updated for current clients
+  (including Claude Code CLI and Zed support).
 
 ## 2026.12.11 — Godot 4.8 + the agent-trust release
 

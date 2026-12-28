@@ -49,7 +49,7 @@ The server exposes **workflow prompts** that the LLM can discover and use:
 
 The LLM can discover these via `list_prompts()` and render them via `get_prompt(name)` or `render_prompt(name)`. Not all clients expose prompts to the user, but the ones that do (Claude Code, etc.) will surface them as templates.
 
-> **AI skills:** the repo's [`skills/`](https://github.com/hybridindie/godot-mcp/tree/main/skills) directory ships skills that auto-trigger on a matching task (no slash command needed) and route to these prompts and tools — copy them into your client's skill directory. See [Skills](reference-skills.md).
+> **AI skills:** the repo's [`skills/`](https://github.com/hybridindie/godot-mcp/tree/main/skills) directory ships skills that auto-trigger on a matching task (no slash command needed) and route to these prompts and tools — clients that support the MCP Skills extension load them from the server; others copy them into their skill directory. See [Skills](reference-skills.md).
 
 ### 3. Tool Docstrings
 
@@ -132,13 +132,16 @@ A status dock appears at the bottom showing:
 
 ### 1.3 Configure your MCP client
 
-**OpenCode** (`opencode.json`):
+**OpenCode V2** (`opencode.json`):
 ```json
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "local",
-      "command": ["uv", "run", "godot-editor-mcp"]
+    "servers": {
+      "godot": {
+        "type": "local",
+        "command": ["uv", "run", "godot-editor-mcp"]
+      }
     }
   }
 }

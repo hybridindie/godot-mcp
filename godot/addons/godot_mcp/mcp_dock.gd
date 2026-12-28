@@ -26,6 +26,10 @@ enum ConnectionStatus { DISCONNECTED, CONNECTING, CONNECTED, REPLACED }
 # fire 20+ commands, so a single batch evicted the whole log. 50 keeps a 20-command
 # burst plus its context visible.
 const MAX_LOG_ENTRIES := 50
+# #1007: the log is a scrollable pane with a bounded minimum height. Without
+# this, a full 50-entry log grows the dock past the screen and pushes the
+# bottom-panel tabs out of reach.
+const LOG_MIN_HEIGHT := 96
 const PLACEHOLDER := "(none)"
 const _UNKNOWN := "(unknown)"
 
@@ -76,6 +80,7 @@ var _update_value: Label
 # --- Right column widgets ---
 var _cmd_count_value: Label
 var _last_exec_value: Label
+var _log_scroll: ScrollContainer
 var _log_value: Label
 var _copy_button: Button
 
@@ -169,8 +174,14 @@ func _init() -> void:
 	right_col.add_child(log_title)
 	_log_value = Label.new()
 	_log_value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_log_value.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_col.add_child(_log_value)
+	_log_scroll = ScrollContainer.new()
+	_log_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_log_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_log_scroll.custom_minimum_size = Vector2(0, LOG_MIN_HEIGHT)
+	_log_scroll.add_child(_log_value)
+	right_col.add_child(_log_scroll)
 	# #594: the recent-command log is what we ask users to paste into bug reports,
 	# so give them a one-click copy. The dock stays editor-free — DisplayServer's
 	# clipboard is engine-global, not Editor API.
@@ -395,7 +406,7 @@ func log_command_result(command: String, ok: bool, error_code: String) -> void:
 	_recent.append(entry)
 	while _recent.size() > MAX_LOG_ENTRIES:
 		_recent.remove_at(0)
-	_log_value.text = "\n".join(_recent)
+	_refresh_log_label()
 	_command_count += 1
 	_last_command_time = timestamp
 
@@ -409,7 +420,27 @@ func log_event(message: String) -> void:
 	_recent.append("[%s] %s" % [timestamp, message])
 	while _recent.size() > MAX_LOG_ENTRIES:
 		_recent.remove_at(0)
+	_refresh_log_label()
+
+
+## Update the log label and keep the newest entry in view. The ScrollContainer
+## bounds the dock's vertical minimum size; the deferred scroll waits for the
+## new text to relayout before jumping to the bottom scrollbar max.
+func _refresh_log_label() -> void:
 	_log_value.text = "\n".join(_recent)
+	_scroll_log_to_bottom()
+
+
+func _scroll_log_to_bottom() -> void:
+	if _log_scroll == null or not is_inside_tree():
+		return
+	_scroll_log_to_bottom_after_layout()
+
+
+func _scroll_log_to_bottom_after_layout() -> void:
+	await get_tree().process_frame
+	if _log_scroll != null:
+		_log_scroll.scroll_vertical = int(_log_scroll.get_v_scroll_bar().max_value)
 
 
 ## #594: copy the recent-command log to the system clipboard — the log is what

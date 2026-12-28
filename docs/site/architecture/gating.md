@@ -3,7 +3,7 @@ type: index
 title: "Toolset gating"
 description: "Why 208 tools are gated, how the enabled set works, and what list_changed does."
 created: 2026-09-19
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Toolset gating
@@ -34,10 +34,11 @@ violated the no-server-initiated-hook rule. Consequences, which are features:
 ## `tools/list_changed`
 
 Since 2026.09.17 (#491/#485), `enable_toolset`/`disable_toolset` emit
-`notifications/tools/list_changed` after mutating the set. Clients that cache
-the tool list at session start refresh on the notification. The send is
-fire-and-forget by design — the toggle already succeeded, so a delivery failure
-must not fail the tool call — but it is logged, never swallowed silently.
+`notifications/tools/list_changed` after mutating the set. Clients that handle
+the notification refresh their cached tool list; client-by-client support is
+listed in [Which clients refresh their tool list?](../getting-started-clients.md#which-clients-refresh-their-tool-list).
+The send is fire-and-forget by design — the toggle already succeeded, so a delivery
+failure must not fail the tool call — but it is logged, never swallowed silently.
 
 On the sessionless `2026-07-28` protocol the spec forbids *unsolicited* change
 notifications: they reach a client only on a `subscriptions/listen` stream it
@@ -50,7 +51,8 @@ it from whether `subscriptions/listen` is served, not from FastMCP's legacy
 notification options.
 
 **Pull-based fallback (#621).** Because many clients still ignore the
-notification, `enable_toolset`'s result also carries the enabled tools' exposed
+notification (see the [client refresh table](../getting-started-clients.md#which-clients-refresh-their-tool-list)),
+`enable_toolset`'s result also carries the enabled tools' exposed
 names, descriptions, and input schemas — so an agent can call them immediately even
 when its registry never refreshes. The push that keeps the editor dock's Toolsets
 row honest is fire-and-forget (#624) and never stalls the toggle.

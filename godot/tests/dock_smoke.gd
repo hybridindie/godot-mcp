@@ -107,6 +107,12 @@ func _initialize() -> void:
 	_expect(failures, "cmd_count_zero", dock.displayed_command_count(), "0")
 	_expect(failures, "last_exec_zero", dock.displayed_last_exec(), "(none)")
 
+	# === #1007: the recent-command log scrolls instead of growing the dock ===
+	if not (dock._log_scroll is ScrollContainer):
+		failures.append("log_scroll: recent-command log must live in a ScrollContainer")
+	if dock._log_value.get_parent() != dock._log_scroll:
+		failures.append("log_scroll_parent: log label must be a child of the ScrollContainer")
+
 	# === Recent-command log: outcomes (#589) + depth 50 (#594) ===
 	# #589: entries carry the command's OUTCOME — dispatch-time entries are gone;
 	# the log is fed from command completion (ok / error code). #594: depth is 50
@@ -143,6 +149,13 @@ func _initialize() -> void:
 		dock.log_event("drain_%d" % i)
 	if dock.get_recent_commands().size() != 50:
 		failures.append("depth cap: expected 50 entries, got %d" % dock.get_recent_commands().size())
+	# A full 50-entry log must stay bounded — the dock's minimum height is driven
+	# by the fixed-height ScrollContainer and the other rows, not by the log text.
+	var log_dock_min_height := dock.get_combined_minimum_size().y
+	if log_dock_min_height > 600.0:
+		failures.append(
+			"log_scroll_growth: 50 entries grew the dock min height to %.0f" % log_dock_min_height
+		)
 
 	# === #589: failed commands carry the error code in the log line ===
 	dock.log_command_result("cmd_delete_node", false, "PRECONDITION_FAILED")

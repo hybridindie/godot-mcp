@@ -3,21 +3,23 @@ type: index
 title: "Your first session"
 description: "Install the skills, then drive a real Godot project from your AI assistant — the orient → enable → preview → act → verify rhythm."
 created: 2026-09-19
-updated: 2026-11-08
+updated: 2026-12-26
 ---
 
 # Your first session
 
 Godot Editor MCP is driven **through an AI assistant**, not by typing tool names. So the single
-most useful thing you can do first is **install the skills** — small bundles of knowledge
-your assistant loads automatically. They teach it to:
+most useful thing you can do first is **make sure your assistant has the skills** — small
+bundles of knowledge it loads automatically. They teach it to:
 
 - check the bridge and version before it starts,
 - **enable the toolset it needs, by itself** (you never manage gates), and
 - read the "what actually happened" fields and avoid the Godot pitfalls that trip agents up.
 
-→ **[Install the skills](reference-skills.md)** (copy the `skills/` folders into your
-client), then restart your assistant. From then on it knows how to work in Godot.
+If your client supports the MCP Skills extension (Claude Code v2.1.331+, OpenCode V2),
+the connected server serves the skills directly — no copy step. Otherwise
+**[install the skills](reference-skills.md)** by copying the `skills/` folders into your
+client, then restart your assistant. From then on it knows how to work in Godot.
 
 With the skills in place you talk in plain language and supervise in Godot. The rhythm is
 always the same: **orient → enable → preview → act → verify.**
@@ -25,7 +27,7 @@ always the same: **orient → enable → preview → act → verify.**
 ::: warning No skills installed?
 The workflow degrades gracefully without them, but the assistant won't know to enable
 toolsets on its own or to read the honesty fields — you'll be prompting it about
-"unknown tool" errors and stale-save verdicts yourself. Install the skills.
+"unknown tool" errors and stale-save verdicts yourself. Load or install the skills.
 :::
 
 ## 1. Orient — ask who's connected

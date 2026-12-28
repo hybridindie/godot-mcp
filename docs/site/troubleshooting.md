@@ -3,7 +3,7 @@ type: index
 title: "Troubleshooting"
 description: "Symptom first: the editor is not connected, a tool is missing, an edit did not save, the editor is busy, or an approval was denied."
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Troubleshooting
@@ -49,7 +49,7 @@ godot_enable_toolset("scene_edit")     # enable a toolset, a bundle, or a list
 ```
 
 A **version-gated** toolset refuses to enable on an older editor (`PRECONDITION_FAILED`
-with `required=godot_version`); the 4.8-only tools are absent from the stable addon —
+with `required=godot_version`); the 4.8-only tools report `UNSUPPORTED` on 4.4–4.7 —
 see [Which version?](which-version.md).
 
 ## The edit did not save
@@ -97,7 +97,7 @@ condition on a call that was already in flight.
 The addon and server must match. Compare `godot_health_check().version` with
 `godot_get_server_info()`, and with the version the dock shows. If the dock shows
 `(unknown)` for the server or the approval mode, it is talking to an older server —
-reinstall the matching addon. Channel choice and matching zips: [Which version?](which-version.md).
+reinstall the matching addon. Release and matching addon zips: [Which version?](which-version.md).
 
 ## Two editors, one bridge
 

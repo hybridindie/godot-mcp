@@ -36,6 +36,7 @@ from mcp_server.prompts import register_prompts
 from mcp_server.resources.context import register_resources
 from mcp_server.runtime import GodotRunner, Runner
 from mcp_server.safety import ApprovalGate, register_safety_tools
+from mcp_server.skills import register_skills
 from mcp_server.subcommand_policy import mutating_commands
 from mcp_server.subscriptions import ServerSubscriptionHub, install_subscriptions
 from mcp_server.tool_surface import ToolSurfaceTransform
@@ -312,6 +313,9 @@ def create_server(
     # their ctx.info/ctx.report_progress calls use safe_info/safe_progress
     # (tools/_progress.py) to no-op in the detached task session.
     mcp.add_extension(TasksExtension())
+    # #1006: serve the bundled skills over MCP via the Skills extension
+    # (skills/list, skills/get, and skill:// resources through resources/read).
+    skill_resource_template = register_skills(mcp)
 
     register_health(mcp, bridge, config)
     register_undo(mcp, bridge)
@@ -410,6 +414,6 @@ def create_server(
 
     # Fill the capabilities snapshot from the live registry so it can never drift
     # from the real toolset / prompt / resource catalog (issue #231/#233).
-    apply_capability(mcp, manager, prompt_names, resource_uris)
+    apply_capability(mcp, manager, prompt_names, [*resource_uris, skill_resource_template])
 
     return mcp

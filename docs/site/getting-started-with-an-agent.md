@@ -3,7 +3,7 @@ type: index
 title: "Set up with your AI agent"
 description: "For creators — have Claude, Codex, or any AI assistant install and connect Godot Editor MCP to your Godot project, then build by describing what you want."
 created: 2026-10-11
-updated: 2026-12-09
+updated: 2026-12-26
 ---
 
 # Set up with your AI agent
@@ -56,9 +56,10 @@ Set up Godot Editor MCP for my Godot project so you can drive the editor.
 3. Install the Godot addon into my project: download the latest `godot_mcp_addon.zip`
    from https://github.com/hybridindie/godot-mcp/releases/latest and unzip it into my
    project folder (it adds `addons/godot_mcp/`).
-4. Install the Godot Editor MCP AI skills into your own skills directory so you know how to work
-   here — they teach you to enable toolsets on your own, read the result verdicts, and
-   avoid the common Godot pitfalls. Clone or download
+4. Load the Godot Editor MCP AI skills so you know how to work here — they teach you to
+   enable toolsets on your own, read the result verdicts, and avoid the common Godot
+   pitfalls. First check whether your client can load skills the server exposes over
+   MCP (the Skills extension, io.modelcontextprotocol/skills). If not, clone or download
    https://github.com/hybridindie/godot-mcp and copy the three folders under its `skills/`
    directory (godot-getting-started, godot-playtest-and-debug, godot-expert) into your
    skills directory — keep godot-expert/references/ intact. Reload your skills when done.
@@ -123,9 +124,10 @@ anything you don't like.
   assistant may act without asking (see [approvals](architecture/safety.md)).
 - **Undo works like yours.** The assistant's changes sit on the same undo stack as your
   edits — Ctrl+Z works. Very large batches are the exception, and the assistant will say so.
-- **It arrives knowing the workflow.** The setup installs three skills: the gating
-  workflow, the play-test/debug loop, and the Godot 4.x expert rules. That is why it
-  enables toolsets on its own and reads the result verdicts.
+- **It arrives knowing the workflow.** The setup provides three skills — served over MCP when
+  your client supports the Skills extension, otherwise installed into its skills directory:
+  the gating workflow, the play-test/debug loop, and the Godot 4.x expert rules. That is why
+  it enables toolsets on its own and reads the result verdicts.
 - **It can't see *your* screen** — but a vision-capable assistant can screenshot the editor or the running game to *look at* the scene. It still can't watch you, so answer its questions and keep an eye on the editor.
 - **Better assistants go further.** Claude Code and Codex can run the setup and chain many steps; a small local model may need more back-and-forth.
 

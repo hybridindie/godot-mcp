@@ -3,7 +3,7 @@ type: index
 title: "Get started"
 description: "Install Godot Editor MCP, connect your editor and AI assistant, and drive your first session."
 created: 2026-09-19
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Get started
@@ -42,7 +42,7 @@ Running several clients against one editor, or driving Godot remotely? See
 | **Package manager** | [uv](https://docs.astral.sh/uv/) | uv |
 | **OS** | macOS / Linux / Windows | Any desktop |
 
-Which channel, and the matching addon? **[Which version?](which-version.md)**
+Which Godot version, and the matching addon? **[Which version?](which-version.md)**
 
 ::: info Godot 4.4 is the floor
 The addon checks the editor version on enable and warns if it's older. A few toolsets

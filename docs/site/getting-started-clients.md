@@ -1,9 +1,9 @@
 ---
 type: index
 title: "Configure your MCP client"
-description: "Register Godot Editor MCP in OpenCode, Claude, or any MCP host — stdio or HTTP."
+description: "Register Godot Editor MCP in OpenCode V2, Claude Code, Cursor, Codex, Gemini CLI, VS Code, or any MCP host — stdio or HTTP."
 created: 2026-09-19
-updated: 2026-12-09
+updated: 2026-12-24
 ---
 
 # Configure your MCP client
@@ -11,7 +11,7 @@ updated: 2026-12-09
 ## Generate the config
 
 The server ships a small setup CLI. It prints (or with `--write` merges into)
-the client's MCP config without clobbering other servers:
+the client's current MCP config without clobbering other servers:
 
 ```bash
 godot-editor-mcp config --client claude-code --project /path/to/game --write
@@ -23,7 +23,8 @@ godot-editor-mcp config --client opencode --project /path/to/game --write
 ```
 
 Without `--write` it prints the merged config. An existing `godot-mcp` entry is
-refused unless you pass `--force`.
+refused unless you pass `--force`. The OpenCode output uses the V2 `mcp.servers`
+shape.
 
 Then check the whole install:
 
@@ -36,16 +37,21 @@ version match, that the plugin is enabled, and that the bridge listener is
 reachable — with a `fix:` line for every failure and a non-zero exit, so it also
 works in CI.
 
-## OpenCode (stdio — the default path)
+## OpenCode V2 (stdio — the default path)
 
-`opencode.json` in the project root (or `~/.config/opencode/opencode.json`):
+OpenCode V2 config lives in `opencode.json(c)` or `.opencode/opencode.json(c)` in
+the project, or globally in `~/.config/opencode/opencode.json(c)`. Servers belong
+under **`mcp.servers`** (names directly under `mcp` are the deprecated V1 shape):
 
-```json
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "local",
-      "command": ["uv", "run", "--directory", "/path/to/godot-mcp", "godot-editor-mcp"]
+    "servers": {
+      "godot": {
+        "type": "local",
+        "command": ["uv", "run", "--directory", "/path/to/godot-mcp", "godot-editor-mcp"]
+      }
     }
   }
 }
@@ -53,28 +59,39 @@ works in CI.
 
 Or with a PyPI install:
 
-```json
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "local",
-      "command": ["godot-editor-mcp"]
+    "servers": {
+      "godot": {
+        "type": "local",
+        "command": ["godot-editor-mcp"]
+      }
     }
   }
 }
 ```
 
-## OpenCode (HTTP — shared service)
+OpenCode watches config files and reloads MCP servers live — no restart is needed.
+V2 exposes MCP tools through **Code Mode** by default (`tools.<server>.<tool>`); set
+`"codemode": false` in the server entry if you want every tool on the provider's
+native tool list instead.
 
-When the server runs as a long-lived HTTP service (several clients, one
-editor):
+## OpenCode V2 (HTTP — shared service)
 
-```json
+When the server runs as a long-lived HTTP service (several clients, one editor):
+
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "remote",
-      "url": "http://127.0.0.1:9090/mcp"
+    "servers": {
+      "godot": {
+        "type": "remote",
+        "url": "http://127.0.0.1:9090/mcp",
+        "oauth": false
+      }
     }
   }
 }
@@ -82,17 +99,25 @@ editor):
 
 With a token (non-loopback / Docker):
 
-```json
+```jsonc
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "remote",
-      "url": "http://<host>:9090/mcp",
-      "headers": { "Authorization": "Bearer <GODOT_MCP_AUTH_TOKEN>" }
+    "servers": {
+      "godot": {
+        "type": "remote",
+        "url": "http://<host>:9090/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:GODOT_MCP_AUTH_TOKEN}" }
+      }
     }
   }
 }
 ```
+
+`oauth: false` is required because Godot Editor MCP authenticates with a static
+bearer token (or none on loopback), not OAuth. Store secrets in environment
+variables with `{env:NAME}` — OpenCode does not expand `$NAME` in JSON strings.
 
 A non-loopback server must also terminate TLS — native cert/key
 (`GODOT_MCP_HTTP_TLS_CERT/KEY`) or a trusted TLS proxy with
@@ -100,14 +125,18 @@ A non-loopback server must also terminate TLS — native cert/key
 
 Resource subscriptions ride the same `2026-07-28` `subscriptions/listen` stream:
 a client that consumes `notifications/resources/updated` gets scene/selection
-updates without polling. Claude Code does not yet; keep using
-`godot_read_resource` (or the normal tools) there.
+updates without polling. Claude Code refreshes its tool/prompt/resource lists on
+`list_changed` notifications, but does not consume `notifications/resources/updated`
+updates; keep using `godot_read_resource` (or the normal tools) there.
 
 ## Other clients
 
 Any MCP client works the same way — the server speaks standard MCP over stdio
 or Streamable HTTP:
 
+- **Claude Code**: `claude mcp add godot -- uvx godot-editor-mcp` (or the generated
+  `.mcp.json` entry). Current Claude Code versions handle
+  `notifications/tools/list_changed`; see the table below.
 - **Any MCP client or agent harness**: register the server with the same
   `command` (stdio) or `url` (HTTP) shape in its MCP config. Godot Editor MCP speaks
   standard MCP, so any client that drives MCP tools works — a coding agent, an
@@ -119,26 +148,34 @@ per-session state, and toolset grants are server-global. A reconnect keeps
 the grant — nothing to re-establish.
 :::
 
-::: warning Most clients don't refresh their tool list after a toggle
+::: warning Many clients don't refresh their tool list after a toggle
 `godot_enable_toolset` opens the gate server-side, but the server can only
 *announce* the change: `notifications/tools/list_changed` is a standard MCP
-notification, and whether the client re-runs `tools/list` is a **client
-choice** — the spec never makes re-listing a `MUST`. In practice **most MCP
-hosts cache the tool list at session start and ignore the notification**, so
-the newly-enabled tools never reach the model. Treat the gate as server
-state the agent *pulls*, not a push the client must honor.
+notification (and on the `2026-07-28` protocol the server also serves the
+`subscriptions/listen` stream it rides on). Whether the client re-runs `tools/list`
+is a **client choice** — the spec never makes re-listing a `MUST`. Several hosts
+refresh automatically (see the table below), but many still cache the tool list at
+session start and ignore the notification, so the newly-enabled tools never reach
+the model. Treat the gate as server state the agent *pulls*, not a push the client
+must honor.
 
 **If your client hits this: pre-enable the toolsets at server startup**, so
-the *initial* `tools/list` already contains them and no refresh is needed:
+the *initial* `tools/list` already contains them and no refresh is needed. In
+OpenCode V2 the env map is `environment`:
 
 ```jsonc
-// same MCP entry — add an env block to the server command
+// same MCP entry — add an environment block to the server command
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "godot": {
-      "type": "local",
-      "command": ["godot-editor-mcp"],
-      "env": { "GODOT_MCP_DEFAULT_TOOLSETS": "scene_edit,scripts,physics,runtime" }
+    "servers": {
+      "godot": {
+        "type": "local",
+        "command": ["godot-editor-mcp"],
+        "environment": {
+          "GODOT_MCP_DEFAULT_TOOLSETS": "scene_edit,scripts,physics,runtime"
+        }
+      }
     }
   }
 }
@@ -147,7 +184,8 @@ the *initial* `tools/list` already contains them and no refresh is needed:
 `GODOT_MCP_DEFAULT_TOOLSETS` takes a comma-separated category list, or
 `all` for the full surface. It seeds the enabled set before the client's
 first `tools/list`, so the toolsets are present from the start.
-`enable_toolset` still works normally at runtime.
+`enable_toolset` still works normally at runtime. Other clients call the env map
+`env` (Claude Code, Cursor, VS Code) or `env` under `[mcp_servers.<name>]` (Codex).
 :::
 
 ## Which clients refresh their tool list?
@@ -159,30 +197,32 @@ Whether yours does is the reason this table exists — see
 [Toolset gating](architecture/gating.md) for the mechanism.
 :::
 
-Surveyed October 2026. **Supports** = receives the change and re-runs
+Surveyed December 2026. **Supports** = receives the change and re-runs
 `tools/list` without a reconnect; **partial** = a mechanism exists but is
 capability-gated or only some code paths use it; **does not** = caches
 `tools/list` at session start.
 
 | Client | Verdict |
 |--------|---------|
-| OpenCode | **supports** — re-lists every LLM step |
-| Google Gemini CLI | **supports** (buggy refresh path) |
+| OpenCode V2 | **supports** — handles `tools/list_changed` and refreshes its MCP catalog (V2 defaults to Code Mode) |
+| Google Gemini CLI | **supports** (refresh path has had bugs) |
 | Block Goose | **supports** |
 | Cline (VS Code extension) | **supports** |
-| VS Code + Copilot Chat | **supports** (can lag to the next turn) |
-| Claude Code (CLI) | **partial** — only subscribes when the server advertises `tools.listChanged: true` (see below) |
-| Zed | **partial / conflicting** |
+| VS Code + Copilot Chat | **supports** (dynamic tool discovery; can lag to the next turn) |
+| Claude Code (CLI) | **supports** — fetches the updated list on `list_changed` (interactive and `-p`), provided the server advertises `tools.listChanged: true` (see below) |
+| Zed | **supports** — reloads the tool list on `notifications/tools/list_changed` without a restart |
+| Windsurf / Devin Desktop | **supports** (reported by automated capability survey) |
+| Kilo Code | **supports** (reported by automated capability survey) |
 | Claude Code Desktop app | **does not** |
-| OpenAI Codex CLI | **does not** |
+| OpenAI Codex CLI | **does not** — `on_tool_list_changed` is logged, not applied ([openai/codex#10105](https://github.com/openai/codex/issues/10105)) |
 | Cursor (IDE + CLI) | **does not** |
 | Continue | **does not** |
 | Roo Code | **does not** |
 | Cline (CLI) | **does not** |
 | Qwen Code | **does not** |
 | LibreChat | **does not** |
-| Claude Desktop · Windsurf/Devin Desktop · Open WebUI · Jan · Msty · Chatbox | **unknown** |
-| Python / TypeScript SDK · FastMCP client | **partial** — surface the event; re-listing is the caller's job |
+| Claude Desktop · Open WebUI · Jan · Msty · Chatbox | **unknown** |
+| Python / TypeScript SDK · FastMCP client | **partial** — expose the event / `subscriptions/listen` stream; re-listing is the caller's job |
 
 Transport compounds this: **stdio is the best-tested path**, while
 Streamable-HTTP has seen more refresh regressions. The local stdio default is
@@ -200,7 +240,9 @@ mcp's own `MCPServer` uses — so the modern `server/discover` advertises
 `notifications/tools/list_changed` after `godot_enable_toolset`
 ([#620](https://github.com/hybridindie/godot-mcp/issues/620)). Clients that
 ignore the notification or never open a listen stream still need the pre-load
-workaround above.
+workaround above. Claude Code holds that stream open and refreshes prompts and
+resources too; if the stream keeps closing, reconnect the server from `/mcp` to
+pick up changes sooner.
 
 Beyond the push, `godot_enable_toolset` returns the enabled tools' names,
 descriptions, and input schemas

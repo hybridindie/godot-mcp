@@ -76,10 +76,17 @@ def register_input_sim(mcp: FastMCP, bridge: Bridge) -> None:
         pressed: bool = True,
         relative_x: float = 0.0,
         relative_y: float = 0.0,
+        double_click: bool = False,
     ) -> SimInputResult:
         """Send a mouse event at viewport position (``x``, ``y``). With ``button`` empty,
         sends motion (with optional ``relative_x``/``relative_y``); with ``button`` =
         left/right/middle/wheel_up/wheel_down, sends a button press/release (``pressed``).
+        ``double_click=True`` sets ``InputEventMouseButton.double_click`` on the button
+        event — what a Tree's item_activated or a Control's double-click check reacts
+        to; two plain presses never become one. The flag is set on press and release
+        alike (so recorded events round-trip), though handlers normally read it on the
+        press. Code that also reacts to the first click: send a plain press/release
+        first, then the ``double_click`` press (and its release).
 
         IF THIS FAILS with "No play session":
           → Call play_scene(scene_path) first, then retry.
@@ -93,6 +100,7 @@ def register_input_sim(mcp: FastMCP, bridge: Bridge) -> None:
             "pressed": pressed,
             "relative_x": relative_x,
             "relative_y": relative_y,
+            "double_click": double_click,
         }
         return SimInputResult(**await route(bridge, "cmd_simulate_mouse", params))
 

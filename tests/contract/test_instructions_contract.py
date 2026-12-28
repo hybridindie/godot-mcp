@@ -39,14 +39,15 @@ def test_instructions_cover_safety_convention(instructions: str) -> None:
     assert "confirm" in instructions
 
 
-def test_instructions_advertise_the_client_side_skills(instructions: str) -> None:
-    """The skills are client-side and invisible to the server (#707); the model must
-    at least know they exist, how to install them, and that absence is undetectable."""
+def test_instructions_advertise_the_skills_and_extension(instructions: str) -> None:
+    """Skills are served over MCP via the Skills extension (#1006) and remain
+    copy-installable for clients without extension support (#707). The model must
+    know they exist, how to load them, and not assume they are present."""
     assert "godot-getting-started" in instructions
     assert "godot-playtest-and-debug" in instructions
     assert "godot-expert" in instructions
-    # The install instruction names the source and keeps the on-demand reference guides.
+    assert "io.modelcontextprotocol/skills" in instructions
+    # The fallback instruction names the source and keeps the on-demand guides.
     assert "skills/" in instructions
     assert "godot-expert/references/" in instructions
-    # Honest: the server can't know whether they're loaded — no false status claim.
-    assert "cannot detect" in instructions
+    assert "Do not assume they are present" in instructions

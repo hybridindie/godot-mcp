@@ -31,12 +31,12 @@ from tests.helpers import list_all_tools
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE = REPO_ROOT / "docs" / "site"
 
-# The published stable surface (the latest non-prerelease release). This branch
-# is the beta line, so the live registry is larger; the docs are allowed to
-# state both. Update alongside a stable release.
+# The published surface (the latest release). This branch is the development
+# line, so the live registry can be ahead of the release; the docs are allowed
+# to state both. Update alongside a release.
 STABLE_TOOLS = 208
-# Categories the stable release ships. Stated next to STABLE_TOOLS on the
-# version page; the beta line may add a toolset before stable does.
+# Categories the published release ships. Stated next to STABLE_TOOLS on the
+# version page; the development line may add a toolset before the next release.
 STABLE_TOOLSETS = 29
 
 # Files whose counts are historical or generated, not current-state prose.
@@ -76,9 +76,9 @@ def _live_counts() -> dict[str, int]:
         "default_tools": default,  # the core + inspection surface (24)
         "gated_toolsets": len(TOOLSETS),  # all but core (inspection is toggleable)
         "gated_off_toolsets": len(TOOLSETS) - 1,  # disabled by default (not inspection)
-        # The published stable surface, stated in README + which-version.md.
-        # This branch is the beta line (``tools`` above); stable ships fewer
-        # tools. Bump this when a stable release changes the surface — the
+        # The published surface, stated in README + which-version.md. This
+        # branch is the development line (``tools`` above); a release can ship
+        # fewer tools. Bump this when a release changes the surface — the
         # release notes state the number.
         "stable_tools": STABLE_TOOLS,
         "stable_toolsets": STABLE_TOOLSETS,

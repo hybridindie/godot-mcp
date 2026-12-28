@@ -10,8 +10,8 @@ name: ci
 
 on:
   push:
-    # Both long-lived channels: main (beta) and stable. PRs already run on every
-    # base branch; this covers direct pushes to the stable line too.
+    # Both long-lived branches: main (development) and stable (release line).
+    # PRs already run on every base branch; this covers direct pushes to stable too.
     branches: [main, stable]
   pull_request:
   # Manual re-run (e.g. after a runner-level flake in `uv python install`).

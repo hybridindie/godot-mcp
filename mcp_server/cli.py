@@ -35,7 +35,8 @@ _CLIENTS: dict[str, tuple[str, str, str]] = {
     "vscode": ("{project}/.vscode/mcp.json", "json", "servers"),
     "gemini": ("~/.gemini/settings.json", "json", "mcpServers"),
     "codex": ("~/.codex/config.toml", "toml", "mcp_servers"),
-    "opencode": ("{project}/opencode.json", "json", "mcp"),
+    # OpenCode V2 nests MCP servers under mcp.servers.
+    "opencode": ("{project}/opencode.json", "json", "mcp.servers"),
 }
 
 
@@ -89,7 +90,14 @@ def _load_json(path: Path) -> dict[str, Any]:
 
 def _merge_json(path: Path, root: str, entry: dict[str, Any], *, force: bool) -> dict[str, Any]:
     data = _load_json(path)
-    servers = data.setdefault(root, {})
+    keys = root.split(".")
+    node = data
+    for key in keys[:-1]:
+        child = node.setdefault(key, {})
+        if not isinstance(child, dict):
+            raise SystemExit(f"error: '{key}' in {path} is not an object.")
+        node = child
+    servers = node.setdefault(keys[-1], {})
     if not isinstance(servers, dict):
         raise SystemExit(f"error: '{root}' in {path} is not an object.")
     if SERVER_NAME in servers and not force:

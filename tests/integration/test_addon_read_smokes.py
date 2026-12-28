@@ -23,6 +23,7 @@ SMOKES = [
     ("class_info_smoke.gd", "CLASS_INFO_TEST_OK"),
     ("checkpoint_smoke.gd", "CHECKPOINT_TEST_OK"),
     ("csharp_smoke.gd", "CSHARP_TEST_OK"),
+    ("double_click_smoke.gd", "DOUBLE_CLICK_TEST_OK"),
     ("extract_smoke.gd", "EXTRACT_TEST_OK"),
     ("history_smoke.gd", "HISTORY_TEST_OK"),
     ("icon_cache_smoke.gd", "ICON_CACHE_TEST_OK"),
