@@ -33,7 +33,7 @@ features:
 
 ::: info
 These docs are built from the development line (`main`) and describe the **208-tool 4.8
-surface**. The current release (`2026.12.28`) ships the same surface.
+surface**. The current release (`2026.12.28.1`) ships the same surface.
 **[Which version?](./which-version)** · **[What's new](./changelog)**
 :::
 

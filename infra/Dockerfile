@@ -11,6 +11,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY LICENSE ./
 COPY README.md ./
+# The wheel force-includes skills/ as mcp_server/skill_data; the source must
+# be present when uv sync builds/installs the editable project.
+COPY skills/ ./skills/
 
 # Sync dependencies (production only — no dev group).
 RUN uv sync --no-dev
