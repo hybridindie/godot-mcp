@@ -256,10 +256,10 @@ class ServerConfig(BaseModel):
         run_and_capture, export), so it requires a bearer token **and** transport
         encryption: native TLS (cert + key) or an explicit
         ``GODOT_MCP_HTTP_ALLOW_INSECURE=true`` for a trusted TLS-terminating
-        proxy. stdio is never gated (local subprocess).
+        proxy. Applies regardless of the configured transport: ``create_server``
+        exposes ``http_app()`` / ``run(transport="http")`` to embedders, so a
+        non-loopback host must never be left unauthenticated.
         """
-        if self.transport != "http":
-            return
         if bool(self.http_tls_cert) != bool(self.http_tls_key):
             raise ValueError(
                 "Set both GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY (or neither)."
