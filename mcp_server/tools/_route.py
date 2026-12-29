@@ -179,6 +179,12 @@ async def _validate_res_contained(
             failure = _containment_failure(value, field)
             if failure is not None:
                 return failure
+    if command == "cmd_import_asset":
+        source = params.get("source", "")
+        if isinstance(source, str) and source.startswith("res://"):
+            failure = _containment_failure(source, "source")
+            if failure is not None:
+                return failure
     return None
 
 
