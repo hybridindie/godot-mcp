@@ -70,11 +70,14 @@ async def resolve_subcommand(mcp: FastMCP, command: str) -> SubCommandPlan:
             tool = None
     if tool is None:
         return SubCommandPlan(command=command, tool=None)
+    meta = getattr(tool, "meta", None) or {}
     return SubCommandPlan(
         command=command,
         tool=tool_name,
         toolset=toolset_of(getattr(tool, "tags", set())),
-        safety_class=(tool.meta or {}).get("safety_class"),
+        safety_class=meta.get("safety_class"),
+        executes_code=bool(meta.get("executes_code")),
+        writes_disk=bool(meta.get("writes_disk")),
     )
 
 
@@ -136,9 +139,18 @@ async def guard_batch(
 
 
 def _most_severe(base: str, plans: list[SubCommandPlan]) -> str:
-    """Escalate ``base`` by the safety classes present among ``plans``."""
+    """Escalate ``base`` by the safety classes present among ``plans``.
+
+    ``runtime`` outranks ``mutating`` so a batch carrying a runtime or
+    runtime-writes/executes-code entry is not treated as an ordinary edit.
+    """
     classes = {base} | {p.safety_class for p in plans if p.safety_class}
-    for candidate in (SafetyClass.DESTRUCTIVE, SafetyClass.MUTATING, SafetyClass.RUNTIME):
+    for candidate in (
+        SafetyClass.DESTRUCTIVE,
+        SafetyClass.RUNTIME,
+        SafetyClass.MUTATING,
+        SafetyClass.READ_ONLY,
+    ):
         if candidate.value in classes:
             return candidate.value
     return base
@@ -168,29 +180,46 @@ async def mutating_commands(mcp: FastMCP) -> frozenset[str]:
     return frozenset(out)
 
 
-async def effective_safety_class(mcp: FastMCP, tool: Tool, args: dict[str, Any]) -> str:
-    """The safety class the approval gate should use for a tool call.
+async def effective_policy(
+    mcp: FastMCP, tool: Tool, args: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """The safety class and policy meta the approval gate should use for a call.
 
-    For every tool this is its own ``safety_class`` meta. For the batch tool it
-    is escalated to the most severe class among its sub-commands, so a batch
-    containing a destructive entry is approved as destructive (issue #634).
-    Resolution failure never breaks approval — it falls back to the tool's own
-    class, and the tool body still refuses an unresolvable entry.
+    For every tool this is its own meta. For the batch tool the class is
+    escalated to the most severe among its sub-commands, and the sub-command
+    ``executes_code``/``writes_disk`` flags are merged onto the outer meta so
+    runtime-gated entries still reach the approval gate under ``auto``.
+    Resolution failure leaves the tool's own class (the body still refuses an
+    unresolvable entry).
     """
-    base = (tool.meta or {}).get("safety_class") or ""
+    meta = dict(getattr(tool, "meta", None) or {})
+    base = str(meta.get("safety_class") or "")
     if _original_handler_name(tool) != BATCH_HANDLER:
-        return base
+        return base, meta
     commands = args.get("commands") or []
     try:
         plans = await resolve_batch(mcp, commands)
     except Exception:
-        return base
-    return _most_severe(base, plans)
+        return base, meta
+    effective = _most_severe(base, plans)
+    meta["safety_class"] = effective
+    if any(p.executes_code for p in plans):
+        meta["executes_code"] = "true"
+    if any(p.writes_disk for p in plans):
+        meta["writes_disk"] = "true"
+    return effective, meta
+
+
+async def effective_safety_class(mcp: FastMCP, tool: Tool, args: dict[str, Any]) -> str:
+    """The safety class the approval gate should use for a tool call."""
+    effective, _ = await effective_policy(mcp, tool, args)
+    return effective
 
 
 __all__ = [
     "BATCH_HANDLER",
     "COMMAND_TO_BARE",
+    "effective_policy",
     "effective_safety_class",
     "guard_batch",
     "mutating_commands",
