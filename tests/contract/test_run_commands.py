@@ -468,14 +468,16 @@ async def test_run_commands_batch_with_destructive_entry_is_destructive_to_webho
 
     gate = ApprovalGate(webhook_url="http://hook", poster=approve)
     server, conn = _build(approval=gate)
+    commands = [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}]
     async with Client(server) as client:
         await _enable(client, "composite", "scene_edit")
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_composite_run_commands", "args": {"commands": commands}},
+        )
+        token = described.structured_content["token"]
         await client.call_tool(
-            "godot_composite_run_commands",
-            {
-                "commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}],
-                "confirm": True,
-            },
+            "godot_composite_run_commands", {"commands": commands, "consent": token}
         )
     assert seen["safety_class"] == "destructive"
     assert "cmd_run_commands" in _commands(conn)

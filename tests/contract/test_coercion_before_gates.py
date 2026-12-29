@@ -70,6 +70,25 @@ async def test_string_dry_run_false_still_requires_a_consent_token() -> None:
     assert "cmd_delete_node" not in _sent(conn)
 
 
+@pytest.mark.parametrize("falsey", ["0", "no", "off", "f", "n"])
+async def test_falsey_string_dry_run_still_requires_a_consent_token(falsey: str) -> None:
+    """Pydantic accepts these as False; the gates must see the same False."""
+    conn = FakeAddonConnection(_responder)
+    config = ServerConfig(consent_secret="test-secret")
+    bridge = Bridge(config.bridge, connector=connector_for(conn))
+    server = create_server(config, bridge=bridge)
+    async with Client(server, mode="legacy") as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        result = await client.call_tool(
+            "godot_scene_edit_delete_node",
+            {"node_path": "Root/Gone", "confirm": True, "dry_run": falsey},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["error"] == "CONSENT_MISMATCH"
+    assert "cmd_delete_node" not in _sent(conn)
+
+
 async def test_string_dry_run_false_is_still_gated_on_readiness() -> None:
     conn = FakeAddonConnection(_responder)
     config = ServerConfig()

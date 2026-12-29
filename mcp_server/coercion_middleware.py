@@ -27,6 +27,22 @@ import json
 from typing import Any
 
 _BOOLS = {"true": True, "false": False}
+# Pydantic's bool parser accepts more string spellings than the generic untyped
+# repair path; declared boolean params must normalize every one the same way.
+_TYPED_BOOLS = {
+    "true": True,
+    "1": True,
+    "t": True,
+    "yes": True,
+    "y": True,
+    "on": True,
+    "false": False,
+    "0": False,
+    "f": False,
+    "no": False,
+    "n": False,
+    "off": False,
+}
 
 
 def _resolve(schema: Any, root: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -85,8 +101,8 @@ def _parse_typed(s: str, types: set[str]) -> tuple[bool, Any]:
     stripped = s.strip()
     if "boolean" in types:
         low = stripped.lower()
-        if low in _BOOLS:
-            return True, _BOOLS[low]
+        if low in _TYPED_BOOLS:
+            return True, _TYPED_BOOLS[low]
     if "object" in types and stripped.startswith("{"):
         try:
             parsed = json.loads(stripped)
