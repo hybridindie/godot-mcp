@@ -10,15 +10,19 @@ Gated ``asset_import`` toolset.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
+import socket
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urljoin, urlparse
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import ASSET_IMPORT_TAG
 from mcp_server.constraints import TimeoutMs
@@ -28,7 +32,7 @@ from mcp_server.models.import_asset import (
     ImportOptions,
     ImportStatusResult,
 )
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, ensure_res_path
 from mcp_server.safety import MUTATING, READ_ONLY
 from mcp_server.tools._route import route
 
@@ -98,7 +102,10 @@ async def _validate_material_params(bridge: Bridge, params: dict[str, Any]) -> N
         value = str(params.get(channel, ""))
         if not value or _is_scalar(value):
             continue  # empty or scalar — nothing filesystem-backed to validate
-        _require_res_path(value, field=channel)
+        try:
+            ensure_res_path(value)
+        except ValueError as exc:
+            raise AgentToolError("VALIDATION_ERROR", f"'{channel}' {exc}") from None
         rel = value.removeprefix("res://")
         probe = await route(
             bridge,
@@ -114,11 +121,54 @@ def _is_url(source: str) -> bool:
     return source.startswith("http://") or source.startswith("https://")
 
 
+_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+_MAX_REDIRECTS = 5
+
+
+async def _require_public_url(url: str) -> None:
+    """Refuse non-http(s) URLs and hosts resolving to non-global addresses."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise AgentToolError("VALIDATION_ERROR", f"source URL must be http(s): '{url}'.")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        raise AgentToolError(
+            "VALIDATION_ERROR", f"source URL has an invalid port: '{url}'."
+        ) from None
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo, parsed.hostname, port, type=socket.SOCK_STREAM
+        )
+    except OSError as exc:
+        raise ToolError(f"DOWNLOAD_FAILED: cannot resolve '{parsed.hostname}': {exc}.") from None
+    for info in infos:
+        address = str(info[4][0]).split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        if not ip.is_global:
+            raise AgentToolError(
+                "VALIDATION_ERROR",
+                f"refusing to download from a private/local address ({address}) for '{url}'.",
+            )
+
+
+def _download_suffix(url: str) -> str:
+    suffix = Path(urlparse(url).path).suffix.lower()
+    if suffix and len(suffix) <= 12 and suffix[1:].isalnum():
+        return suffix
+    return ".tmp"
+
+
 async def _download_url(url: str) -> str:
     """Download ``url`` to a temporary file and return its absolute path.
 
     Streams the response to disk in 64 KiB chunks to avoid buffering the
-    entire payload in memory. Raises ``ToolError`` on network or HTTP failure.
+    entire payload in memory. Refuses private/local hosts and redirects to them,
+    caps the download size, and bounds redirects. Raises ``ToolError`` on
+    network, HTTP, or validation failure.
     """
     try:
         import httpx2 as httpx
@@ -127,20 +177,44 @@ async def _download_url(url: str) -> str:
             "INTERNAL_ERROR: httpx2 is not installed. Install it to enable URL download support."
         ) from exc
 
+    current = url
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            async with client.stream("GET", url, follow_redirects=True) as response:
-                response.raise_for_status()
-                suffix = Path(url.split("?")[0]).suffix or ".tmp"
-                fd, tmp_path = tempfile.mkstemp(suffix=suffix)
-                try:
-                    with os.fdopen(fd, "wb") as tmp:
-                        async for chunk in response.aiter_bytes(chunk_size=65536):
-                            tmp.write(chunk)
-                    return tmp_path
-                except Exception:
-                    os.close(fd)
-                    raise
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+            for redirects in range(_MAX_REDIRECTS + 1):
+                await _require_public_url(current)
+                async with client.stream("GET", current) as response:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        location = response.headers.get("location")
+                        if not location or redirects == _MAX_REDIRECTS:
+                            raise ToolError(f"DOWNLOAD_FAILED: too many redirects for '{url}'.")
+                        current = urljoin(current, location)
+                        continue
+                    response.raise_for_status()
+                    fd, tmp_path = tempfile.mkstemp(suffix=_download_suffix(current))
+                    try:
+                        try:
+                            tmp = os.fdopen(fd, "wb")
+                        except Exception:
+                            os.close(fd)
+                            raise
+                        with tmp:
+                            total = 0
+                            async for chunk in response.aiter_bytes(chunk_size=65536):
+                                total += len(chunk)
+                                if total > _MAX_DOWNLOAD_BYTES:
+                                    raise AgentToolError(
+                                        "VALIDATION_ERROR",
+                                        f"source download exceeds {_MAX_DOWNLOAD_BYTES} bytes.",
+                                    )
+                                tmp.write(chunk)
+                        return tmp_path
+                    except BaseException:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
+                        raise
+            raise ToolError(f"DOWNLOAD_FAILED: too many redirects for '{url}'.")
     except httpx.HTTPStatusError as exc:
         raise ToolError(f"DOWNLOAD_FAILED: HTTP {exc.response.status_code} for '{url}'.") from exc
     except httpx.RequestError as exc:
@@ -185,6 +259,7 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
         source: str,
         target_path: ResPath,
         options: ImportOptions | None = None,
+        confirm: bool = False,
         dry_run: bool = False,
         wait_for_scan: bool = False,
         timeout_ms: TimeoutMs = _SCAN_TIMEOUT_MS_DEFAULT,
@@ -214,6 +289,19 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
         )
         if dry_run:
             return preview
+
+        if source.startswith("res://"):
+            try:
+                ensure_res_path(source)
+            except ValueError as exc:
+                raise AgentToolError("VALIDATION_ERROR", f"'source' {exc}") from None
+        elif not _is_url(source) and not confirm:
+            raise AgentToolError(
+                "PRECONDITION_FAILED",
+                "importing a local filesystem source outside res:// requires confirm=True. "
+                "Pass confirm=True to acknowledge the local file copy.",
+                required="confirm",
+            )
 
         local_source = source
         downloaded_tmp: str | None = None
