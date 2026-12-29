@@ -1674,7 +1674,7 @@ On the first exchange with a connected editor the server fetches the addon's sel
 
 The addon sends a hello immediately after connecting — `cmd_peer_hello` `{project_path, godot_version, addon_version}` — a control envelope the server consumes without replying. The identity is exposed as `godot_get_server_info.bridge.peer_identity`, so the connected editor's project path is visible even before any command round-trip, and a second editor instance is diagnosable: the server logs a structured `bridge peer replaced` entry naming the previous peer's project path (or `unknown` for a pre-hello addon) when a new peer takes over. A pre-hello addon (older release) is marked identity-unknown (`peer_identity: None`), never refused.
 
-`godot_debug_workflow` aggregates multiple read-only checks — parse errors across all `.gd` files, active scene tree, headless run capture, and bridge state — into a unified report with actionable findings and suggestions.
+`godot_debug_workflow` aggregates diagnostics — parse errors across all `.gd` files, active scene tree, headless run capture, and bridge state — into a unified report with actionable findings and suggestions. It is `runtime` with `executes_code` because the headless run executes project code (approval-gated under `ask`/`auto`/webhook).
 
 ### Class discovery — `read_only` (category: `core`)
 

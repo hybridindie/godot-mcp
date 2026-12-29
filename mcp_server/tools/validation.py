@@ -21,7 +21,7 @@ from mcp_server.config import ServerConfig
 from mcp_server.models.validation import ValidateProjectResult
 from mcp_server.paths import ResPath
 from mcp_server.runtime import find_godot_binary, resolve_project_dir
-from mcp_server.safety import READ_ONLY, PreconditionError, enforce_preconditions
+from mcp_server.safety import RUNTIME_EXECUTES_CODE, PreconditionError, enforce_preconditions
 
 ANALYSIS = {ANALYSIS_TAG}
 _MARKER = "GODOT_MCP_VALIDATION "
@@ -42,7 +42,7 @@ def _find_runner(project_dir: Path) -> str | None:
 def register_validation(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
     """Register ``validate_project`` in the analysis toolset."""
 
-    @mcp.tool(meta=READ_ONLY, tags=ANALYSIS)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=ANALYSIS)
     @enforce_preconditions
     async def validate_project(
         include_warnings: bool = False, paths: list[ResPath] | None = None
