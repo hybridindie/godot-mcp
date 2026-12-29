@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from mcp_server.bridge import Bridge
 from mcp_server.config import BridgeConfig
 from mcp_server.models.envelope import CommandEnvelope, ResponseEnvelope
@@ -50,12 +52,11 @@ def test_script_path_rejects_non_res_path() -> None:
     asyncio.run(go())
 
 
-def test_script_path_rejects_non_string() -> None:
+@pytest.mark.parametrize("bad", [["res://x.gd"], {}, [], 0, None, False])
+def test_script_path_rejects_non_string(bad: object) -> None:
     async def go() -> None:
         bridge = await _bridge()
-        fail = await _validate_script_path(
-            bridge, "cmd_write_script", {"script_path": ["res://x.gd"]}
-        )
+        fail = await _validate_script_path(bridge, "cmd_write_script", {"script_path": bad})
         assert fail is not None and fail["required"] == "script_path"
         assert "string" in fail["hint"]
         await bridge.close()

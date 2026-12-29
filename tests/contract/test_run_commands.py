@@ -468,7 +468,7 @@ async def test_run_commands_import_asset_numeric_source_still_needs_confirm() ->
                 "commands": [
                     {
                         "command": "cmd_import_asset",
-                        "params": {"source": "123", "target_path": "res://a.png"},
+                        "params": {"source": 123, "target_path": "res://a.png"},
                     }
                 ]
             },

@@ -67,7 +67,7 @@ def _guard_export_output(project_dir: str, output_path: str, confirm: bool) -> N
     if _has_windows_alias_segment(output_path):
         raise ToolError(
             f"VALIDATION_ERROR: output_path '{output_path}' contains a Windows path alias "
-            "segment (trailing dot/space or colon)."
+            "segment (trailing dot/space, colon, or Windows reserved device name)."
         )
     root = Path(project_dir).expanduser().resolve(strict=False)
     candidate = Path(output_path) if os.path.isabs(output_path) else root / output_path

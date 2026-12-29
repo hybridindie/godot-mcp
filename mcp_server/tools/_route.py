@@ -72,7 +72,7 @@ async def _validate_script_path(
     the addon returns its own RESOURCE_NOT_FOUND if the file is missing.
     """
     script_path = params.get("script_path", "")
-    if command not in _SCRIPT_MUTATIONS or not script_path:
+    if command not in _SCRIPT_MUTATIONS or script_path == "":
         return None
     if not isinstance(script_path, str):
         return {
@@ -196,10 +196,9 @@ async def _validate_res_contained(
             return failure
     if command == "cmd_import_asset":
         source = params.get("source", "")
-        if source != "" and not (isinstance(source, str) and source.startswith("res://")):
-            if not isinstance(source, str):
-                return _containment_failure(source, "source")
-        elif source != "":
+        if source != "" and not isinstance(source, str):
+            return _containment_failure(source, "source")
+        if isinstance(source, str) and source.startswith("res://"):
             failure = _containment_failure(source, "source")
             if failure is not None:
                 return failure

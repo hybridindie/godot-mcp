@@ -92,7 +92,8 @@ def test_check_shader_passes_path_as_user_arg_not_source(tmp_path: Path) -> None
     assert "OS.get_cmdline_user_args()" in source
     assert "--" in cmd
     assert cmd[cmd.index("--") + 1 :] == [payload]
-    assert seen["mode"] == 0o600
+    if sys.platform != "win32":
+        assert seen["mode"] == 0o600
     assert not list(project.glob(".mcp_shader_check_*"))
 
 
