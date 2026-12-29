@@ -41,8 +41,9 @@ def escapes_res_root(path: str) -> bool:
 
     Strips the scheme and normalizes: a result that climbs above root (``..``) or
     is absolute (``res:///etc/...``) escapes. A backslash separator (``\\``), a
-    NUL byte, any colon component (Windows drive/ADS), and a component ending in
-    a dot or space (Win32 strips them, so ``.. `` aliases ``..``) are rejected —
+    NUL byte, any colon component (Windows drive/ADS), a component ending in a
+    dot or space (Win32 strips them, so ``.. `` aliases ``..``), and a Windows
+    reserved device name (``CON``, ``NUL``, ``COM1.txt``, ...) are rejected —
     ``posixpath`` treats none of them as an escape, but Windows can. The exact
     ``.`` and ``..`` components stay allowed when the root walk stays contained.
     This is the single containment predicate shared by the annotated types and

@@ -19,7 +19,8 @@ const WINDOWS_RESERVED := [
 ## "" when `path` is a res:// path contained in the project root, else a hint
 ## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
 ## any colon component (Windows drive/ADS), a component ending in a dot/space
-## (Win32 strips them, so `.. ` aliases `..`), an absolute rest (`res:///abs`),
+## (Win32 strips them, so `.. ` aliases `..`), a Windows reserved device name
+## (`CON`, `NUL`, `COM1.txt`, ...), an absolute rest (`res:///abs`),
 ## any `..` that climbs above root at any depth, and any symlinked component
 ## inside the project (a symlink can point outside the project root).
 ## `res://a/../b.gd` stays inside. NUL needs no branch here: Godot's
