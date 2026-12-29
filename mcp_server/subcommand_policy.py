@@ -133,6 +133,14 @@ async def guard_batch(
             )
         if not dry_run and plan.safety_class == SafetyClass.DESTRUCTIVE.value:
             require_confirmation(confirm, f"run_commands (contains destructive '{command}')")
+        if (
+            not dry_run
+            and command == "cmd_import_asset"
+            and isinstance(params.get("source"), str)
+            and params["source"]
+            and not params["source"].startswith("res://")
+        ):
+            require_confirmation(confirm, "run_commands (contains local import_asset)")
         await validate_or_raise(bridge, command, params)
         plans.append(plan)
     return plans
