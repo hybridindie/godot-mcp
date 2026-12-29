@@ -12,7 +12,7 @@ const SCHEME := "res://"
 
 
 ## "" when `path` is a res:// path contained in the project root, else a hint
-## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
+## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash, a NUL byte,
 ## any colon component (Windows drive/ADS), a component ending in a dot/space
 ## (Win32 strips them, so `.. ` aliases `..`), an absolute rest (`res:///abs`),
 ## and any `..` that climbs above root at any depth. `res://a/../b.gd` stays
@@ -27,6 +27,9 @@ static func res_path_error(path: String) -> String:
 		return "'%s' must be a res:// path inside the project." % path
 	if path.contains("\\"):
 		return "'%s' escapes the project root (res://): use '/' separators, not backslashes." % path
+	for i in path.length():
+		if path.unicode_at(i) == 0:
+			return "'%s' escapes the project root (res://): NUL is not allowed." % path
 	var rest := path.substr(SCHEME.length())
 	if rest.contains(":"):
 		return "'%s' escapes the project root (res://): a Windows drive or colon is not allowed." % path

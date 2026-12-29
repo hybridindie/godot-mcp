@@ -34,7 +34,8 @@ Every `@mcp.tool()`:
   (issue #221). Pass-through geometry/identifiers (coordinates, node/port ids) stay unbounded.
 - **Confines file paths** (issue #637): every `res://` file/directory parameter is typed
   `mcp_server.paths.ResPath`, which rejects a missing scheme, an absolute filesystem path,
-  and a `res://../` escape at the schema boundary. `run_commands` sub-commands (which bypass
+  a `res://../` escape, backslashes, NUL bytes, colons (Windows drive/ADS), and
+  trailing-dot/space components at the schema boundary. `run_commands` sub-commands (which bypass
   the argument schema) are re-checked by the same predicate in `tools/_route.py`. Node paths
   (`Player/Gun`) are **not** `res://` paths and are exempt. `export_project.output_path` is
   confined to the project dir — a target outside it is refused unless `confirm=True`. An
