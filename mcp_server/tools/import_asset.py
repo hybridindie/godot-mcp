@@ -16,7 +16,7 @@ import socket
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunsplit
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -125,8 +125,8 @@ _MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 _MAX_REDIRECTS = 5
 
 
-async def _require_public_url(url: str) -> None:
-    """Refuse non-http(s) URLs and hosts resolving to non-global addresses."""
+async def _resolve_public_address(url: str) -> str:
+    """Return a validated global IP for ``url``; refuse private/local hosts."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise AgentToolError("VALIDATION_ERROR", f"source URL must be http(s): '{url}'.")
@@ -142,6 +142,7 @@ async def _require_public_url(url: str) -> None:
         )
     except OSError as exc:
         raise ToolError(f"DOWNLOAD_FAILED: cannot resolve '{parsed.hostname}': {exc}.") from None
+    addresses: list[str] = []
     for info in infos:
         address = str(info[4][0]).split("%", 1)[0]
         try:
@@ -153,6 +154,31 @@ async def _require_public_url(url: str) -> None:
                 "VALIDATION_ERROR",
                 f"refusing to download from a private/local address ({address}) for '{url}'.",
             )
+        addresses.append(address)
+    if not addresses:
+        raise ToolError(f"DOWNLOAD_FAILED: no usable address for '{parsed.hostname}'.")
+    return addresses[0]
+
+
+def _pinned_request(url: str, address: str) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Connect to ``address`` while preserving the URL host for Host/SNI."""
+    parsed = urlparse(url)
+    assert parsed.hostname is not None
+    default_port = 443 if parsed.scheme == "https" else 80
+    port = parsed.port or default_port
+    host_literal = f"[{address}]" if ":" in address else address
+    host_port = host_literal if port == default_port else f"{host_literal}:{port}"
+    userinfo = ""
+    host_header = parsed.netloc
+    if "@" in parsed.netloc:
+        userinfo_part, host_header = parsed.netloc.rsplit("@", 1)
+        userinfo = userinfo_part + "@"
+    pinned = urlunsplit((parsed.scheme, userinfo + host_port, parsed.path or "/", parsed.query, ""))
+    headers = {"Host": host_header}
+    extensions: dict[str, str] = {}
+    if parsed.scheme == "https":
+        extensions["sni_hostname"] = parsed.hostname
+    return pinned, headers, extensions
 
 
 def _download_suffix(url: str) -> str:
@@ -181,8 +207,11 @@ async def _download_url(url: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
             for redirects in range(_MAX_REDIRECTS + 1):
-                await _require_public_url(current)
-                async with client.stream("GET", current) as response:
+                address = await _resolve_public_address(current)
+                target, headers, extensions = _pinned_request(current, address)
+                async with client.stream(
+                    "GET", target, headers=headers, extensions=extensions
+                ) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location or redirects == _MAX_REDIRECTS:
