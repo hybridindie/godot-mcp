@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,10 @@ def test_export_guard_rejects_windows_alias_segments(tmp_path: Path, alias: str)
         _guard_export_output(str(project), alias, confirm=False)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
 def test_export_guard_resolves_symlinks_inside_the_project(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     project.mkdir()
