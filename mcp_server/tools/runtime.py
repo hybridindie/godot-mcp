@@ -20,7 +20,7 @@ from mcp_server.models.runtime import RunCaptureResult
 from mcp_server.paths import ResPath
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.safety import (
-    RUNTIME,
+    RUNTIME_EXECUTES_CODE,
     enforce_preconditions,
     require_godot_binary,
 )
@@ -30,7 +30,7 @@ from mcp_server.tools._progress import safe_info, safe_progress
 def register_runtime(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: Runner) -> None:
     """Register the runtime-loop tool."""
 
-    @mcp.tool(meta=RUNTIME, tags={RUNTIME_TAG}, task=True)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags={RUNTIME_TAG}, task=True)
     @enforce_preconditions
     async def run_and_capture(
         scene: ResPath | None = None,

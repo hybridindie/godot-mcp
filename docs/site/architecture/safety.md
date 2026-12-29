@@ -138,7 +138,9 @@ oversight is the **approval stage**, whose friction the mode sets (see
 guard (`GODOT_MCP_APPROVAL_REQUIRE`, or the `ask`/`auto` modes).
 `mutating`/`destructive` calls — and
 `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
-`evaluate_expression`) — are routed to it. With a webhook
+`evaluate_expression`, and project-executing runtime tools such as
+`run_and_capture`, `run_tests`, `play_scene`, `debug_workflow`,
+`validate_project`, `validate_shader`) — are routed to it. With a webhook
 configured, an **unreachable** webhook now fails **closed** (denies) by default
 (issue #638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true` to opt into fail-open.
 

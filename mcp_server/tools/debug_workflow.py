@@ -1,6 +1,7 @@
 """Debug workflow tool: thin delegator to the debug-workflow service.
 
-Aggregates several read-only diagnostics into one call. All logic lives in
+Aggregates diagnostics into one call (including a headless project run that
+executes project code). All logic lives in
 ``mcp_server.debug_workflow`` (per .claude/rules/architecture.md — tool bodies
 are delegation only); this module just registers and wires the tool.
 """
@@ -17,7 +18,7 @@ from mcp_server.debug_workflow import run_debug_workflow
 from mcp_server.models.debug_workflow import DebugWorkflowResult
 from mcp_server.paths import ResPath
 from mcp_server.runtime import Runner
-from mcp_server.safety import READ_ONLY
+from mcp_server.safety import RUNTIME_EXECUTES_CODE
 
 
 def register_debug_workflow(
@@ -25,7 +26,7 @@ def register_debug_workflow(
 ) -> None:
     """Register the debug_workflow aggregator tool."""
 
-    @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags={CORE_TAG})
     async def debug_workflow(
         scene: ResPath = "",
         timeout_seconds: TimeoutSeconds = 5.0,

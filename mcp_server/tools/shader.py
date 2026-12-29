@@ -2,8 +2,9 @@
 
 Author shaders over the bridge: create/read ``.gdshader`` files, assign a
 ShaderMaterial to a node, and set shader uniform parameters. Gated `shader` toolset.
-``read_shader`` is `read_only`; the others are `mutating` (UndoRedo-wrapped addon-side)
-with `dry_run`.
+``read_shader`` is `read_only`; the write tools are `mutating` (UndoRedo-wrapped
+addon-side) with `dry_run`; ``validate_shader`` is `runtime` (spawns headless
+Godot with a throwaway runner script).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
     MUTATING,
     READ_ONLY,
+    RUNTIME_EXECUTES_CODE,
     enforce_preconditions,
     require_godot_binary,
     require_node_exists,
@@ -164,7 +166,7 @@ def register_shader(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: 
         params = {"shader_path": shader_path}
         return ShaderReadResult(**await route(bridge, "cmd_read_shader", params))
 
-    @mcp.tool(meta=READ_ONLY, tags=SHADER)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=SHADER)
     @enforce_preconditions
     async def validate_shader(shader_path: ResPath) -> ShaderValidateResult:
         """Compile-check the ``.gdshader`` at ``shader_path`` and return structured

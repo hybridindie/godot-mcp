@@ -45,7 +45,7 @@ from mcp_server.qa import ImageCompareError, compare_images, evaluate_assertion,
 from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
     READ_ONLY,
-    RUNTIME,
+    RUNTIME_EXECUTES_CODE,
     PreconditionError,
     enforce_preconditions,
     require_godot_binary,
@@ -177,7 +177,7 @@ def _gut_present(project_dir: str) -> bool:
 def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: Runner) -> None:
     """Register the testing / QA tools."""
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     @enforce_preconditions
     async def run_tests(
         test_dir: ResPath = "res://test",
@@ -241,7 +241,7 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
             timeout_ms,
         )
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     async def run_test_scenario(
         scene: ResPath = "",
         events: list[dict[str, Any]] | None = None,
@@ -279,7 +279,7 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
             assertions=results,
         )
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     async def run_stress_test(
         iterations: StressIterations = DEFAULT_STRESS_ITERATIONS,
         actions: list[str] | None = None,
