@@ -246,6 +246,15 @@ async def test_snapshot_neutralizes_filter_names_containing_equals(tmp_path: Pat
     assert not marker.exists(), "filter name containing '=' bypassed neutralization"
 
 
+def test_git_version_floor_detects_env_config_support() -> None:
+    from mcp_server.tools.vcs import _git_version_supported
+
+    assert _git_version_supported("git version 2.31.0")
+    assert _git_version_supported("git version 2.39.5 (Apple Git-154)")
+    assert not _git_version_supported("git version 2.30.9")
+    assert not _git_version_supported("unknown")
+
+
 @pytest.mark.asyncio
 async def test_vcs_tools_are_flagged_as_executing_code(tmp_path: Path) -> None:
     async with Client(_server(_repo(tmp_path))) as client:

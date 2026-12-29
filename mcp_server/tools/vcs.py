@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -36,6 +37,41 @@ from mcp_server.safety import (
 
 _MAX_SNAPSHOTS = 50
 _GIT_TIMEOUT = 30.0
+_GIT_MIN_VERSION = (2, 31)
+_git_version_checked = False
+
+
+def _git_version_supported(version_output: str) -> bool:
+    """True when `git --version` reports at least 2.31 (env-config floor)."""
+    match = re.search(r"(\d+)\.(\d+)", version_output)
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= _GIT_MIN_VERSION
+
+
+async def _ensure_git_version() -> None:
+    """Fail loudly on git < 2.31, where GIT_CONFIG_COUNT overrides are ignored."""
+    global _git_version_checked
+    if _git_version_checked:
+        return
+    proc = await asyncio.create_subprocess_exec(
+        "git", "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise PreconditionError(
+            "git --version timed out; git >= 2.31 is required for secure filter neutralization.",
+            required="git",
+        ) from None
+    if proc.returncode != 0 or not _git_version_supported(out.decode(errors="replace")):
+        raise PreconditionError(
+            "git >= 2.31 is required for secure filter neutralization (VCS snapshots).",
+            required="git",
+        )
+    _git_version_checked = True
 
 
 class _GitError(PreconditionError):
@@ -54,6 +90,7 @@ async def _run_git(
             "git is not installed; the VCS backstop needs git on PATH.",
             required="git",
         )
+    await _ensure_git_version()
     # Do not execute repository-controlled git hooks/fsmonitor/attributes, and
     # do not let inherited Git environment variables redirect the repository or
     # inject config.
