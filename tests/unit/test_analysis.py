@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from mcp_server import analysis
 
@@ -32,6 +36,20 @@ def _make_project(root: Path) -> None:
     (root / "a.gd").write_text('extends Node\nconst B = preload("res://b.gd")\n', encoding="utf-8")
     (root / "b.gd").write_text('extends Node\nconst A = preload("res://a.gd")\n', encoding="utf-8")
     (root / "lonely.gd").write_text("extends Node\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+def test_scan_skips_symlinks_outside_the_project(tmp_path: Path) -> None:
+    _make_project(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside.gd"
+    outside.write_text('extends Node\nconst X = preload("res://a.gd")\n', encoding="utf-8")
+    os.symlink(outside, tmp_path / "leak.gd")
+    index = analysis.scan(tmp_path)
+    assert "res://leak.gd" not in index.resources
+    assert "res://leak.gd" not in index.texts
 
 
 def test_find_unused_resources(tmp_path: Path) -> None:

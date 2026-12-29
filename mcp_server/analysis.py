@@ -83,9 +83,12 @@ def scan(project_dir: Path) -> ProjectIndex:
     ``res://`` reference, uid mappings, and entry points.
     """
     index = ProjectIndex(project_dir=project_dir)
+    root = project_dir.resolve(strict=False)
     for path in sorted(project_dir.rglob("*")):
         if not path.is_file():
             continue
+        if not path.resolve(strict=False).is_relative_to(root):
+            continue  # symlink escape
         if any(part in _SKIP_DIRS for part in path.relative_to(project_dir).parts):
             continue
         res = _to_res(project_dir, path)

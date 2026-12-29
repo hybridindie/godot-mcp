@@ -40,7 +40,7 @@ from mcp_server.models.testing import (
     ScreenshotDiffResult,
     StressTestResult,
 )
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.qa import ImageCompareError, compare_images, evaluate_assertion, random_input_events
 from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
@@ -119,7 +119,14 @@ def _require_test_folder(project_dir: str, test_dir: str, required: str) -> None
     ``required`` names the argument the caller actually used (``test_path`` vs
     ``test_dir``), so the recovery hint points at the right parameter (#798).
     """
-    folder = Path(project_dir) / test_dir.removeprefix("res://")
+    try:
+        folder = contained_project_path(project_dir, test_dir)
+    except ValueError as exc:
+        raise PreconditionError(
+            str(exc),
+            required=required,
+            error=ErrorCode.VALIDATION_ERROR,
+        ) from None
     if not folder.is_dir():
         raise PreconditionError(
             f"No test folder at '{test_dir}'.",
@@ -157,7 +164,15 @@ def _resolve_test_target(
     if mode == "file":
         if not (target.startswith("res://") and target.endswith(".gd")):
             raise PreconditionError(f"{required} must be a res:// .gd path.", required=required)
-        if not (Path(project_dir) / target.removeprefix("res://")).is_file():
+        try:
+            target_path = contained_project_path(project_dir, target)
+        except ValueError as exc:
+            raise PreconditionError(
+                str(exc),
+                required=required,
+                error=ErrorCode.VALIDATION_ERROR,
+            ) from None
+        if not target_path.is_file():
             raise PreconditionError(
                 f"No test file at '{target}'.",
                 required=required,

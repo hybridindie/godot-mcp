@@ -12,7 +12,9 @@ exception.
 from __future__ import annotations
 
 import ast
+import os
 import pathlib
+import sys
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -350,6 +352,28 @@ async def test_testing_test_file_rejects_uncontained_path(tmp_path: pathlib.Path
             "godot_testing_run_tests", {"test_file": bad}, raise_on_error=False
         )
     assert result.is_error
+    assert runner.run_tests_calls == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+async def test_testing_test_file_rejects_symlink_escape(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    _gut_stub(project)
+    outside = tmp_path / "evil.gd"
+    outside.write_text("extends GutTest\n", encoding="utf-8")
+    os.symlink(outside, project / "leak.gd")
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_tests", {"test_file": "res://leak.gd"}, raise_on_error=False
+        )
+    assert result.is_error
+    assert "symlink" in str(result.content)
     assert runner.run_tests_calls == []
 
 

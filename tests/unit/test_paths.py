@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 import pytest
 
-from mcp_server.paths import ensure_export_path, ensure_res_path, escapes_res_root
+from mcp_server.paths import (
+    contained_project_path,
+    ensure_export_path,
+    ensure_res_path,
+    escapes_res_root,
+)
 
 
 @pytest.mark.parametrize(
@@ -60,6 +69,34 @@ def test_escapes_res_root_matches_route_predicate() -> None:
     assert escapes_res_root("res://.. /x") is True  # Win32 '..' alias
     assert escapes_res_root("res://a/../b") is False
     assert escapes_res_root("res://scenes/main.tscn") is False
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+def test_contained_project_path_rejects_symlink_escape(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    outside = tmp_path / "outside.gd"
+    outside.write_text("extends Node\n", encoding="utf-8")
+    os.symlink(outside, project / "leak.gd")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    os.symlink(outside_dir, project / "link", target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        contained_project_path(str(project), "res://leak.gd")
+    with pytest.raises(ValueError, match="symlink"):
+        contained_project_path(str(project), "res://link/x.gd")
+    (project / "real.gd").write_text("extends Node\n", encoding="utf-8")
+    assert contained_project_path(str(project), "res://real.gd").is_file()
+
+
+def test_contained_project_path_accepts_contained_relative_paths(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    (project / "sub").mkdir(parents=True)
+    (project / "a.gd").write_text("", encoding="utf-8")
+    assert contained_project_path(str(project), "res://sub/../a.gd") == (project.resolve() / "a.gd")
 
 
 def test_ensure_export_path_allows_absolute_but_rejects_empty() -> None:

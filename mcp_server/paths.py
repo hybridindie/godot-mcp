@@ -13,6 +13,7 @@ types — they are exempt in the enumerating contract test.
 from __future__ import annotations
 
 import posixpath
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import AfterValidator
@@ -70,6 +71,22 @@ def ensure_res_path(value: str) -> str:
     return value
 
 
+def contained_project_path(project_dir: str, value: str) -> Path:
+    """Resolve a ``res://`` path and refuse a symlink escape outside the project.
+
+    The lexical :func:`ensure_res_path` cannot see filesystem symlinks; callers
+    that read/write the project directly use this with the known project root.
+    """
+    root = Path(project_dir).expanduser().resolve(strict=False)
+    if value == "":
+        return root
+    ensure_res_path(value)
+    candidate = (root / value[len(RES_SCHEME) :]).resolve(strict=False)
+    if not candidate.is_relative_to(root):
+        raise ValueError(f"'{value}' escapes the project root (res://) through a symlink")
+    return candidate
+
+
 def ensure_export_path(value: str) -> str:
     """Validate an export output path; return it unchanged.
 
@@ -90,4 +107,11 @@ ResPath = Annotated[str, AfterValidator(ensure_res_path)]
 # An export output path (see ensure_export_path).
 ExportPath = Annotated[str, AfterValidator(ensure_export_path)]
 
-__all__ = ["ExportPath", "ResPath", "ensure_export_path", "ensure_res_path", "escapes_res_root"]
+__all__ = [
+    "ExportPath",
+    "ResPath",
+    "contained_project_path",
+    "ensure_export_path",
+    "ensure_res_path",
+    "escapes_res_root",
+]

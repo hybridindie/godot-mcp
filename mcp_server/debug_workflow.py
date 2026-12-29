@@ -19,6 +19,7 @@ from mcp_server.config import ServerConfig
 from mcp_server.models.debug_workflow import DebugWorkflowResult
 from mcp_server.models.runtime import RunCaptureResult
 from mcp_server.models.scripts import ParseError
+from mcp_server.paths import contained_project_path
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.scripts_parse import parse_check_errors
 from mcp_server.tools._route import route
@@ -37,6 +38,7 @@ async def collect_parse_errors(
         if scripts_response.ok and scripts_response.result:
             for script_path in scripts_response.result.get("scripts", []):
                 try:
+                    contained_project_path(project_dir, script_path)
                     output = await runner.check_script(project_dir, script_path, timeout=15.0)
                     parse_errors.extend(parse_check_errors(output.stdout + "\n" + output.stderr))
                 except Exception:
@@ -69,6 +71,8 @@ async def collect_run(
         return None, None
     try:
         project_dir = await resolve_project_dir(bridge, config)
+        if scene:
+            contained_project_path(project_dir, scene)
         output = await runner.run(project_dir, scene or None, float(timeout_seconds))
         return summarize_run(output), None
     except Exception as exc:
