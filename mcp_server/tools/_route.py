@@ -72,8 +72,15 @@ async def _validate_script_path(
     the addon returns its own RESOURCE_NOT_FOUND if the file is missing.
     """
     script_path = params.get("script_path", "")
-    if not (script_path and command in _SCRIPT_MUTATIONS):
+    if command not in _SCRIPT_MUTATIONS or not script_path:
         return None
+    if not isinstance(script_path, str):
+        return {
+            "ok": False,
+            "error": "PARAM_ERROR",
+            "hint": "script_path must be a string.",
+            "required": "script_path",
+        }
     if not script_path.startswith("res://"):
         return {
             "ok": False,
@@ -102,8 +109,15 @@ async def _validate_delete_resource_path(
     return _containment_failure(path, "path")
 
 
-def _containment_failure(path: str, field: str) -> dict[str, Any] | None:
+def _containment_failure(path: Any, field: str) -> dict[str, Any] | None:
     """A ``PARAM_ERROR`` dict when ``path`` isn't a contained ``res://`` path, else None."""
+    if not isinstance(path, str):
+        return {
+            "ok": False,
+            "error": "PARAM_ERROR",
+            "hint": f"{field} must be a string.",
+            "required": field,
+        }
     if not path.startswith("res://"):
         return {
             "ok": False,
@@ -175,13 +189,17 @@ async def _validate_res_contained(
     """
     for field in _RES_CONTAINED_PARAMS.get(command, ()):
         value = params.get(field, "")
-        if isinstance(value, str) and value:
-            failure = _containment_failure(value, field)
-            if failure is not None:
-                return failure
+        if value == "":
+            continue
+        failure = _containment_failure(value, field)
+        if failure is not None:
+            return failure
     if command == "cmd_import_asset":
         source = params.get("source", "")
-        if isinstance(source, str) and source.startswith("res://"):
+        if source != "" and not (isinstance(source, str) and source.startswith("res://")):
+            if not isinstance(source, str):
+                return _containment_failure(source, "source")
+        elif source != "":
             failure = _containment_failure(source, "source")
             if failure is not None:
                 return failure

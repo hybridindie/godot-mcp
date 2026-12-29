@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from pathlib import Path
 from typing import Any
 
 from fastmcp import Context, FastMCP
@@ -186,7 +185,11 @@ def _resolve_test_target(
 
 def _gut_present(project_dir: str) -> bool:
     """True when the project has GUT installed (its command-line runner exists)."""
-    return (Path(project_dir) / "addons" / "gut" / "gut_cmdln.gd").is_file()
+    try:
+        runner = contained_project_path(project_dir, "res://addons/gut/gut_cmdln.gd")
+    except ValueError:
+        return False
+    return runner.is_file()
 
 
 def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: Runner) -> None:

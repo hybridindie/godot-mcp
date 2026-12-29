@@ -76,7 +76,9 @@ def test_check_shader_passes_path_as_user_arg_not_source(tmp_path: Path) -> None
         cmd = [c for c in command if c is not None]
         runner_name = cmd[cmd.index("--script") + 1]
         seen["command"] = cmd
-        seen["source"] = (project / runner_name).read_text(encoding="utf-8")
+        runner_path = project / runner_name
+        seen["mode"] = runner_path.stat().st_mode & 0o777
+        seen["source"] = runner_path.read_text(encoding="utf-8")
         return RunOutput(command=cmd)
 
     runner._exec = fake_exec  # type: ignore[method-assign]
@@ -90,6 +92,7 @@ def test_check_shader_passes_path_as_user_arg_not_source(tmp_path: Path) -> None
     assert "OS.get_cmdline_user_args()" in source
     assert "--" in cmd
     assert cmd[cmd.index("--") + 1 :] == [payload]
+    assert seen["mode"] == 0o600
     assert not list(project.glob(".mcp_shader_check_*"))
 
 

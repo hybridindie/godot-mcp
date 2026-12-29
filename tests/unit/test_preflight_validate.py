@@ -50,6 +50,19 @@ def test_script_path_rejects_non_res_path() -> None:
     asyncio.run(go())
 
 
+def test_script_path_rejects_non_string() -> None:
+    async def go() -> None:
+        bridge = await _bridge()
+        fail = await _validate_script_path(
+            bridge, "cmd_write_script", {"script_path": ["res://x.gd"]}
+        )
+        assert fail is not None and fail["required"] == "script_path"
+        assert "string" in fail["hint"]
+        await bridge.close()
+
+    asyncio.run(go())
+
+
 def test_preflight_rejects_bad_script_path() -> None:
     async def go() -> None:
         bridge = await _bridge()

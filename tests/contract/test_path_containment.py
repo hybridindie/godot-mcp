@@ -377,6 +377,27 @@ async def test_testing_test_file_rejects_symlink_escape(tmp_path: pathlib.Path) 
     assert runner.run_tests_calls == []
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+async def test_testing_gut_runner_symlink_escape_is_not_used(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    outside = tmp_path / "outside_gut"
+    outside.mkdir()
+    (outside / "gut_cmdln.gd").write_text("# outside runner\n")
+    (project / "addons").mkdir()
+    os.symlink(outside, project / "addons" / "gut", target_is_directory=True)
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool("godot_testing_run_tests", {})
+    assert result.is_error is False
+    assert result.structured_content["framework_absent"] is True
+    assert runner.run_tests_calls == []
+
+
 @pytest.mark.parametrize("bad", ["res://..", "res://..\\"])
 async def test_testing_test_dir_rejects_uncontained_path(tmp_path: pathlib.Path, bad: str) -> None:
     project = tmp_path / "proj"

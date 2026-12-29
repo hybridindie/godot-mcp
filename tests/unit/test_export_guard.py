@@ -21,6 +21,7 @@ from mcp_server.tools.export import _guard_export_output
         "build\\game.exe:stream",  # ADS
         "project.godot.",  # trailing dot alias
         "build /game.exe",  # trailing space alias
+        "CON.exe",  # Windows reserved device name
     ],
 )
 def test_export_guard_rejects_windows_alias_segments(tmp_path: Path, alias: str) -> None:

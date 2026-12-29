@@ -45,6 +45,9 @@ const HELPER_ESCAPING := [
 	"RES://x",
 	"res://a//..//../x",
 	"res://./../x",
+	"res://CON.gd",
+	"res://sub/nul",
+	"res://COM1.txt",
 ]
 const HELPER_CONTAINED := [
 	"res://",

@@ -458,6 +458,27 @@ async def test_run_commands_import_asset_local_source_needs_confirm() -> None:
     assert "cmd_run_commands" in _commands(conn)
 
 
+async def test_run_commands_import_asset_numeric_source_still_needs_confirm() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await _enable(client, "composite", "asset_import")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_import_asset",
+                        "params": {"source": "123", "target_path": "res://a.png"},
+                    }
+                ]
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["required"] == "confirm"
+    assert "cmd_run_commands" not in _commands(conn)
+
+
 async def test_run_commands_import_asset_res_source_is_contained() -> None:
     server, conn = _build()
     async with Client(server) as client:
