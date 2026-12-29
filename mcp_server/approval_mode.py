@@ -151,8 +151,9 @@ class ApprovalPolicy:
         if self.mode is ApprovalMode.ASK:
             return True
         if self.mode is ApprovalMode.AUTO:
-            # acceptEdits: reversible edits flow; destructive and gated runtime ask.
-            return safety_class != "mutating"
+            # acceptEdits: reversible edits flow; destructive, gated runtime, and
+            # code-executing mutating tools (e.g. project tools) ask.
+            return safety_class != "mutating" or bool((meta or {}).get("executes_code"))
         if self.mode is ApprovalMode.DEFAULT:
             return self.webhook or self.guard
         return False
