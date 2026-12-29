@@ -12,7 +12,9 @@ import time
 from typing import Any
 
 from fastmcp import Client
+from fastmcp.client.elicitation import ElicitResult
 
+from mcp_server.approval_mode import ApprovalMode
 from mcp_server.bridge import Bridge
 from mcp_server.config import ServerConfig
 from mcp_server.models.envelope import CommandEnvelope, ResponseEnvelope
@@ -168,12 +170,43 @@ async def test_mutating_project_tool_schema_gets_dry_run_and_confirm_only_where_
     escalated_props = escalated.input_schema["properties"]
     assert "dry_run" in escalated_props and "confirm" not in escalated_props
     assert escalated.meta["safety_class"] == "mutating"
+    assert escalated.meta["executes_code"] == "true"
     props = destructive.input_schema["properties"]
     assert "dry_run" in props and "confirm" in props
     # #879: the derived surface follows dynamic registration too.
     assert "consent" in props
     assert destructive.meta["safety_class"] == "destructive"
+    assert destructive.meta["executes_code"] == "true"
     assert "confirm=True" in destructive.description
+
+
+async def test_auto_mode_asks_for_a_project_tool() -> None:
+    def responder(command: CommandEnvelope) -> ResponseEnvelope | None:
+        if command.command == "cmd_scan_project_tools":
+            return ResponseEnvelope.success(command.id, SCAN_PAYLOAD)
+        if command.command == "cmd_run_project_tool":
+            return ResponseEnvelope.success(command.id, {"result": {}})
+        return ping_responder(command)
+
+    fake = FakeAddonConnection(responder)
+    config = ServerConfig(godot_project_dir="/tmp/project", approval_mode=ApprovalMode.AUTO)
+    bridge = Bridge(config.bridge, connector=connector_for(fake))
+    server = create_server(config, bridge=bridge)
+    asked: list[str] = []
+
+    async def handler(message: str, response_type: Any, params: Any, ctx: Any) -> ElicitResult:
+        asked.append(message)
+        return ElicitResult(action="accept", content=response_type(approve=False))
+
+    async with Client(server, mode="auto", elicitation_handler=handler) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "project"})
+        await client.call_tool("godot_project_scan_tools", {})
+        result = await client.call_tool(
+            "godot_project_waves_spawn_wave", {"count": 1}, raise_on_error=False
+        )
+    assert asked and "mutating" in asked[0]
+    assert result.is_error
+    assert "cmd_run_project_tool" not in _sent_commands(fake)
 
 
 async def test_project_tool_cannot_shadow_an_existing_tool() -> None:

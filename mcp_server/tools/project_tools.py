@@ -139,7 +139,7 @@ def _build_tool(bridge: Bridge, entry: dict[str, Any]) -> FunctionTool:
         description=_description(entry, safety),
         parameters=_with_safety_params(entry, safety),
         tags=PROJECT,
-        meta=_SAFETY_META[safety],
+        meta={**_SAFETY_META[safety], "executes_code": "true"},
         annotations=annotations_for_safety_class(safety),
     )
 
