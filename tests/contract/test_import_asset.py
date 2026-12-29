@@ -176,6 +176,63 @@ async def test_import_asset_with_url_download_cleanup() -> None:
     assert last.params.get("source") == tmp
 
 
+async def test_import_asset_external_local_source_requires_confirm(tmp_path: object) -> None:
+    from pathlib import Path
+
+    asset = Path(str(tmp_path)) / "asset.png"
+    asset.write_bytes(b"\x89PNG\r\n\x1a\n")
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "asset_import"})
+        refused = await client.call_tool(
+            "godot_asset_import_asset",
+            {"source": str(asset), "target_path": "res://assets/asset.png"},
+            raise_on_error=False,
+        )
+        assert refused.is_error
+        assert "confirm" in refused.structured_content["hint"].lower()
+        assert "cmd_import_asset" not in _commands(conn)
+        ok = await client.call_tool(
+            "godot_asset_import_asset",
+            {"source": str(asset), "target_path": "res://assets/asset.png", "confirm": True},
+        )
+    assert ok.structured_content["imported"] is True
+    assert "cmd_import_asset" in _commands(conn)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1/x.png", "http://169.254.169.254/latest/meta-data"],
+)
+async def test_import_asset_refuses_private_url(url: str) -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "asset_import"})
+        result = await client.call_tool(
+            "godot_asset_import_asset",
+            {"source": url, "target_path": "res://assets/x.png"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert "private/local" in str(result.content)
+    assert "cmd_import_asset" not in _commands(conn)
+
+
+async def test_create_material_rejects_escaping_texture_path() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "asset_import"})
+        result = await client.call_tool(
+            "godot_asset_import_create_material_from_textures",
+            {"albedo": "res://../evil.png"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert "VALIDATION_ERROR" in str(result.content)
+    assert "cmd_search_files" not in _commands(conn)
+    assert "cmd_create_material_from_textures" not in _commands(conn)
+
+
 async def test_import_asset_dry_run() -> None:
     server, conn = _build()
     async with Client(server) as client:
