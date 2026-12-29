@@ -29,14 +29,11 @@ _TIMEOUT = 120.0
 
 
 def _find_runner(project_dir: Path) -> str | None:
-    """Res:// path of the addon's headless validation runner, whatever the install path."""
-    candidates = sorted(project_dir.rglob("addons/godot_mcp/validation_runner.gd"))
-    if not candidates:
+    """Res:// path of the canonical addon validation runner, or None."""
+    runner = project_dir / "addons" / "godot_mcp" / "validation_runner.gd"
+    if not runner.is_file():
         return None
-    default = project_dir / "addons" / "godot_mcp" / "validation_runner.gd"
-    preferred = [p for p in candidates if p == default]
-    chosen = (preferred or candidates)[0]
-    return "res://" + chosen.relative_to(project_dir).as_posix()
+    return "res://addons/godot_mcp/validation_runner.gd"
 
 
 def register_validation(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:

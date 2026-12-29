@@ -50,14 +50,24 @@ async def _git(
             "git is not installed; the VCS backstop needs git on PATH.",
             required="git",
         )
+    # Do not execute repository-controlled git hooks/fsmonitor; filters remain
+    # a documented trust boundary for untrusted repositories.
+    git_env = os.environ.copy() if env is None else dict(env)
+    git_env.setdefault("GIT_CONFIG_NOSYSTEM", "1")
+    git_env.setdefault("GIT_CONFIG_GLOBAL", os.devnull)
+    git_env.setdefault("GIT_TERMINAL_PROMPT", "0")
     proc = await asyncio.create_subprocess_exec(
         "git",
         "-C",
         str(project),
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        f"core.hooksPath={os.devnull}",
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=env,
+        env=git_env,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=_GIT_TIMEOUT)
