@@ -100,6 +100,17 @@ async def test_missing_addon_runner_is_a_precondition(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_nested_noncanonical_runner_is_not_used(tmp_path: Path) -> None:
+    nested = tmp_path / "nested" / "addons" / "godot_mcp" / "validation_runner.gd"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("# planted runner\n", encoding="utf-8")
+    result = await _call(_server(str(tmp_path)))
+    assert result.is_error
+    assert result.structured_content["error"] == "PRECONDITION_FAILED"
+    assert result.structured_content["required"] == "addon_installed"
+
+
+@pytest.mark.asyncio
 async def test_missing_godot_binary_is_a_precondition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

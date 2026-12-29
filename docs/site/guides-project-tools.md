@@ -50,7 +50,10 @@ The tool name is `godot_project_<script stem>_<function>` — `waves.gd` +
 - The `## @mcp_tool` tag must sit directly above the `func`; a blank line or
   another statement detaches it.
 - The `##` lines above the tag become the tool description.
-- `safety=` is `read_only`, `mutating` (the default), or `destructive`.
+- `safety=` is `mutating` (the default) or `destructive`. **`read_only` project
+  tools are escalated to `mutating`** because project code executes in the
+  editor process and cannot be trusted to be side-effect-free; the schema still
+  gets `dry_run` and the approval modes treat it as a change.
 - Every parameter must be statically typed — the schema is derived from the type.
 
 ### Supported types
@@ -75,8 +78,7 @@ parameters (`= default`) carry their default and must be trailing.
 
 | Tag | Extra parameters | Gate |
 |-----|------------------|------|
-| `read_only` | — | none |
-| `mutating` | `dry_run` | `dry_run=True` previews without changing anything |
+| `mutating` (also `read_only`, escalated) | `dry_run` | `dry_run=True` previews without changing anything |
 | `destructive` | `dry_run`, `confirm` | requires `confirm=True` |
 
 All of it is enforced **server-side before any bridge call**, exactly like the

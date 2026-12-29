@@ -94,11 +94,22 @@ def _description(entry: dict[str, Any], safety: str) -> str:
     return text
 
 
+def _project_tool_safety(entry: dict[str, Any]) -> str:
+    """Project-declared safety, never trusting a project tool as read-only.
+
+    A project tool executes arbitrary GDScript in the editor process, so the
+    annotation is advisory at best; read_only is escalated to mutating so the
+    approval modes, dry_run, and the tool schema still treat it as a change.
+    """
+    safety = str(entry.get("safety_class") or "mutating")
+    if safety not in _SAFETY_META or safety == "read_only":
+        return "mutating"
+    return safety
+
+
 def _build_tool(bridge: Bridge, entry: dict[str, Any]) -> FunctionTool:
     """Turn one addon descriptor into a callable, appropriately-tagged tool."""
-    safety = str(entry.get("safety_class") or "mutating")
-    if safety not in _SAFETY_META:
-        safety = "mutating"
+    safety = _project_tool_safety(entry)
     name = _public_name(entry)
     script = str(entry.get("script", ""))
     function = str(entry.get("function", ""))
@@ -212,6 +223,19 @@ class ProjectToolRegistrar:
                 )
                 continue
             seen.add(name)
+            try:
+                existing = await self._mcp.get_tool(name)
+            except Exception:
+                existing = None
+            if existing is not None:
+                rejected.append(
+                    ProjectToolRejection(
+                        script=str(entry.get("script", "")),
+                        function=entry.get("function"),
+                        reason=f"tool name '{name}' collides with an existing tool",
+                    )
+                )
+                continue
             tool = _build_tool(self._bridge, entry)
             self._mcp.add_tool(tool)
             self._registered.add(name)
@@ -222,7 +246,7 @@ class ProjectToolRegistrar:
                     function=str(entry.get("function", "")),
                     safety_class=cast(
                         "Literal['read_only', 'mutating', 'destructive']",
-                        str(entry.get("safety_class") or "mutating"),
+                        _project_tool_safety(entry),
                     ),
                     description=str(entry.get("description") or ""),
                 )

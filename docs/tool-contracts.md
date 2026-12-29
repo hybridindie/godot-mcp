@@ -790,10 +790,13 @@ parameter, or a non-default parameter after a default one is rejected with a
 reason and line number. Optional parameters carry their default in the schema and
 must be trailing.
 
-Safety is per function: `safety=read_only|mutating|destructive` in the tag
-(default `mutating`). `mutating`/`destructive` gain `dry_run`; `destructive` also
-requires `confirm=True` — enforced **server-side** before any bridge call, like
-every other tool. Execution is `load(script).new()` + `callv`, so project tool
+Safety is per function: `safety=mutating|destructive` in the tag (default
+`mutating`). A project-declared `read_only` is escalated to `mutating`: project
+code executes in the editor process and cannot be trusted to be side-effect-free.
+`mutating`/`destructive` gain `dry_run`; `destructive` also requires
+`confirm=True` — enforced **server-side** before any bridge call, like every
+other tool. A tool name colliding with an existing tool is rejected instead of
+shadowing it. Execution is `load(script).new()` + `callv`, so project tool
 scripts should extend `RefCounted`; **each function owns its own undo behavior**
 (the addon does not wrap project-tool calls in `EditorUndoRedoManager`), so a
 mutating project tool should make its edits undoable itself or report
