@@ -49,7 +49,7 @@ from mcp_server.result_validation_middleware import (
     model_name,
 )
 from mcp_server.safety import ApprovalGate, PreconditionError
-from mcp_server.subcommand_policy import effective_safety_class
+from mcp_server.subcommand_policy import effective_policy
 from mcp_server.suggestions import suggest
 from mcp_server.tools.consent import DESCRIBE_TOOL
 from mcp_server.toolset_middleware import ToolsetMiddleware
@@ -86,6 +86,7 @@ class CallPlan:
     args: dict[str, Any]
     safety_class: str | None
     effective_safety_class: str | None = None
+    effective_meta: dict[str, Any] | None = None
     # A consent token already carries the human approval for this exact call.
     precleared: bool = False
     # yolo bypassed approval for this call (audit line + receipt flag).
@@ -184,9 +185,12 @@ async def coerce_stage(run: CallRun) -> None:
     if fastmcp is None:
         return
     try:
-        plan.effective_safety_class = await effective_safety_class(fastmcp, plan.tool, plan.args)
+        effective, effective_meta = await effective_policy(fastmcp, plan.tool, plan.args)
+        plan.effective_safety_class = effective
+        plan.effective_meta = effective_meta
     except Exception:
         plan.effective_safety_class = plan.safety_class
+        plan.effective_meta = dict(getattr(plan.tool, "meta", None) or {})
 
 
 async def gate_toolset_stage(run: CallRun) -> None:
@@ -324,7 +328,9 @@ async def gate_approval_stage(run: CallRun) -> None:
         return
 
     safety_class = plan.effective_safety_class or plan.safety_class or ""
-    meta = getattr(plan.tool, "meta", None)
+    meta = (
+        plan.effective_meta if plan.effective_meta is not None else getattr(plan.tool, "meta", None)
+    )
     policy = run.services.policy
 
     if policy.auto_approves(safety_class, meta):

@@ -118,6 +118,29 @@ async def test_auto_runs_mutating_without_asking() -> None:
     assert result.structured_content["created"] is True
 
 
+@pytest.mark.parametrize(
+    ("command", "params", "toolset"),
+    [
+        ("cmd_evaluate_expression", {"expression": "1 + 1"}, "debugger"),
+        ("cmd_play_scene", {"scene_path": "res://main.tscn"}, "runtime"),
+    ],
+)
+async def test_auto_asks_for_runtime_executes_code_batch_entries(
+    command: str, params: dict[str, Any], toolset: str
+) -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
+    asked: list[str] = []
+    async with Client(server, mode="auto", elicitation_handler=_handler(asked)) as client:
+        await _enable(client, "composite", toolset)
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {"commands": [{"command": command, "params": params}]},
+        )
+    assert asked and "runtime" in asked[0]
+    assert result.structured_content["ok_all"] is True
+    assert "cmd_run_commands" in _commands(conn)
+
+
 async def test_auto_asks_for_destructive() -> None:
     server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
     asked: list[str] = []
