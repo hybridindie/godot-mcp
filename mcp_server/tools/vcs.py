@@ -47,22 +47,38 @@ async def _run_git(
     args: tuple[str, ...],
     *,
     env: dict[str, str] | None = None,
-    config: tuple[str, ...] = (),
+    config: tuple[tuple[str, str], ...] = (),
 ) -> tuple[int, str, str]:
     if shutil.which("git") is None:
         raise PreconditionError(
             "git is not installed; the VCS backstop needs git on PATH.",
             required="git",
         )
-    # Do not execute repository-controlled git hooks/fsmonitor/attributes.
+    # Do not execute repository-controlled git hooks/fsmonitor/attributes, and
+    # do not let inherited Git environment variables redirect the repository or
+    # inject config.
     git_env = os.environ.copy() if env is None else dict(env)
-    git_env.setdefault("GIT_CONFIG_NOSYSTEM", "1")
-    git_env.setdefault("GIT_CONFIG_GLOBAL", os.devnull)
-    git_env.setdefault("GIT_TERMINAL_PROMPT", "0")
-    git_env.setdefault("GIT_ATTR_NOSYSTEM", "1")
-    config_args: list[str] = []
-    for item in config:
-        config_args.extend(["-c", item])
+    for key in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ):
+        git_env.pop(key, None)
+    for key in list(git_env):
+        if key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            git_env.pop(key, None)
+    git_env["GIT_CONFIG_NOSYSTEM"] = "1"
+    git_env["GIT_CONFIG_GLOBAL"] = os.devnull
+    git_env["GIT_TERMINAL_PROMPT"] = "0"
+    git_env["GIT_ATTR_NOSYSTEM"] = "1"
+    if config:
+        git_env["GIT_CONFIG_COUNT"] = str(len(config))
+        for index, (key, value) in enumerate(config):
+            git_env[f"GIT_CONFIG_KEY_{index}"] = key
+            git_env[f"GIT_CONFIG_VALUE_{index}"] = value
     proc = await asyncio.create_subprocess_exec(
         "git",
         "-C",
@@ -71,7 +87,6 @@ async def _run_git(
         "core.fsmonitor=false",
         "-c",
         f"core.hooksPath={os.devnull}",
-        *config_args,
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -90,12 +105,15 @@ async def _run_git(
     return code, out.decode(errors="replace"), err.decode(errors="replace")
 
 
-async def _filter_overrides(project: Path, env: dict[str, str] | None = None) -> tuple[str, ...]:
+async def _filter_overrides(
+    project: Path, env: dict[str, str] | None = None
+) -> tuple[tuple[str, str], ...]:
     """Neutralise every repository-configured filter driver (clean/smudge/process).
 
-    ``git add`` and ``git checkout-index`` execute ``filter.*`` commands named by
-    the project's ``.gitattributes``. Reading the config is side-effect free; the
-    returned ``-c`` overrides take highest precedence for the actual command.
+    ``git add``, ``write-tree``, and ``git checkout-index`` execute ``filter.*``
+    commands named by the project's ``.gitattributes``. Reading the config is
+    side-effect free; overrides are passed through Git's env-config protocol so
+    filter subsection names containing ``=`` cannot split the ``-c`` key.
     """
     code, out, _ = await _run_git(
         project,
@@ -112,11 +130,11 @@ async def _filter_overrides(project: Path, env: dict[str, str] | None = None) ->
         name, sep, variable = key[len("filter.") :].rpartition(".")
         if sep and name and variable in {"clean", "smudge", "process", "required"}:
             names.add(name)
-    overrides: list[str] = []
+    overrides: list[tuple[str, str]] = []
     for name in sorted(names):
         for variable in ("clean", "smudge", "process"):
-            overrides.append(f"filter.{name}.{variable}=")
-        overrides.append(f"filter.{name}.required=false")
+            overrides.append((f"filter.{name}.{variable}", ""))
+        overrides.append((f"filter.{name}.required", "false"))
     return tuple(overrides)
 
 
@@ -219,7 +237,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
     async def _project() -> Path:
         return await _repo_root(await resolve_project_dir(bridge, config))
 
-    @mcp.tool(meta=MUTATING, tags={CORE_TAG})
+    @mcp.tool(meta={**MUTATING, "executes_code": "true"}, tags={CORE_TAG})
     @enforce_preconditions
     async def vcs_snapshot(label: str = "", dry_run: bool = False) -> VcsSnapshotResult:
         """Snapshot the project's tracked and untracked files on a private git ref.
@@ -276,7 +294,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
             files_snapshotted=len(files),
         )
 
-    @mcp.tool(meta=DESTRUCTIVE, tags={CORE_TAG})
+    @mcp.tool(meta={**DESTRUCTIVE, "executes_code": "true"}, tags={CORE_TAG})
     @enforce_preconditions
     async def vcs_restore(
         snapshot_id: str, confirm: bool = False, dry_run: bool = False

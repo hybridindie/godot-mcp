@@ -219,6 +219,50 @@ async def test_snapshot_and_restore_do_not_execute_repo_filters(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_snapshot_neutralizes_filter_names_containing_equals(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    marker = tmp_path / "eq-filter-marker"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "config",
+            "filter.x=y.clean",
+            f"printf x > '{marker}'; cat",
+        ],
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "filter.x=y.required", "true"],
+        check=True,
+        timeout=30,
+    )
+    (repo / ".gitattributes").write_text("*.gd filter=x=y\n", encoding="utf-8")
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+    assert snap.is_error is False, snap
+    assert not marker.exists(), "filter name containing '=' bypassed neutralization"
+
+
+@pytest.mark.asyncio
+async def test_vcs_tools_are_flagged_as_executing_code(tmp_path: Path) -> None:
+    async with Client(_server(_repo(tmp_path))) as client:
+        tools = {
+            t.name: t
+            for t in await client.list_tools()
+            if t.name
+            in {
+                "godot_vcs_snapshot",
+                "godot_vcs_restore",
+            }
+        }
+    assert tools["godot_vcs_snapshot"].meta.get("executes_code") == "true"
+    assert tools["godot_vcs_restore"].meta.get("executes_code") == "true"
+
+
+@pytest.mark.asyncio
 async def test_missing_git_binary_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
