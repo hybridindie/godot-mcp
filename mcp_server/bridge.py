@@ -34,6 +34,7 @@ from mcp_server.bridge_helpers import (
     Server,
     bind_target,
     default_serve,
+    redact_url,
     supplied_token,
 )
 from mcp_server.config import BridgeConfig
@@ -163,8 +164,6 @@ class Bridge:
         of sending the agent to check an editor that cannot connect.
         """
         if self.bind_error:
-            from mcp_server.bridge_helpers import redact_url
-
             return (
                 f"The bridge listener could not bind {redact_url(self.url)}: {self.bind_error}. "
                 "Another godot-mcp server or process may own that port. Run one "

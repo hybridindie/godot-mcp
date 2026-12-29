@@ -42,6 +42,9 @@ def test_redact_url_strips_credentials_and_query() -> None:
         redact_url("ws://user:secret@example.test:9080/path?token=abc#frag")
         == "ws://example.test:9080/path"
     )
+    assert redact_url("ws://user:secret@example.test:70000/path?token=abc") == (
+        "ws://example.test/path"
+    )
 
 
 def test_supplied_token_reads_a_valid_auth_envelope() -> None:
