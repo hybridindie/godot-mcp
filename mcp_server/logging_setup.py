@@ -69,6 +69,9 @@ def configure_logging(level: str = "INFO") -> None:
         root.addHandler(handler)
 
     root.setLevel(level.upper())
+    # httpx2 logs every request URL at INFO; webhook URLs can embed credentials
+    # or query tokens, so keep those off the root JSON stream by default.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 
 # --- #572: benign Windows proactor ConnectionResetError demotion -------------
