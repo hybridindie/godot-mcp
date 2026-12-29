@@ -169,12 +169,14 @@ async def coerce_stage(run: CallRun) -> None:
     try:
         coerced = coerce_arguments(getattr(plan.tool, "parameters", None), plan.args)
     except Exception:
-        # Fail-open: leave the original arguments for normal validation.
+        # Fail-open for coercion itself, but never skip the effective-class
+        # escalation below: a coercion failure must not turn a destructive
+        # batch into a mutating one.
         logger.debug("argument coercion skipped for %s", plan.name, exc_info=True)
-        return
-    if coerced != plan.args:
-        plan.args = coerced
-        run.context.message.arguments = coerced
+    else:
+        if coerced != plan.args:
+            plan.args = coerced
+            run.context.message.arguments = coerced
 
     # The batch tool's effective class depends on its (now canonical) entries.
     fctx = getattr(run.context, "fastmcp_context", None)

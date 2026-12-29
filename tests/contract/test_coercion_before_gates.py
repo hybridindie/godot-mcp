@@ -123,3 +123,68 @@ def test_coercion_runs_before_every_argument_reading_gate() -> None:
     coerce = order.index("coerce_stage")
     for gate in ("gate_readiness_stage", "gate_consent_stage", "gate_approval_stage"):
         assert coerce < order.index(gate), f"{gate} reads raw arguments"
+
+
+async def test_coercion_failure_still_escalates_a_destructive_batch() -> None:
+    """A recursion error while coercing untyped params must not skip escalation."""
+    conn = FakeAddonConnection(_responder)
+    config = ServerConfig(consent_secret="test-secret")
+    bridge = Bridge(config.bridge, connector=connector_for(conn))
+    server = create_server(config, bridge=bridge)
+    deep = "[" * 5000 + "]" * 5000
+    async with Client(server, mode="legacy") as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        await client.call_tool("godot_enable_toolset", {"category": "composite"})
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_delete_node",
+                        "params": {"node_path": "Root/Gone", "junk": deep},
+                    }
+                ],
+                "confirm": True,
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["error"] == "CONSENT_MISMATCH"
+    assert "cmd_run_commands" not in _sent(conn)
+
+
+async def test_coercion_failure_still_asks_for_a_destructive_batch_in_auto() -> None:
+    from fastmcp.client.elicitation import ElicitResult
+
+    from mcp_server.approval_mode import ApprovalMode
+
+    asked: list[str] = []
+
+    async def handler(message: str, response_type: Any, params: Any, ctx: Any) -> ElicitResult:
+        asked.append(message)
+        return ElicitResult(action="accept", content=response_type(approve=False))
+
+    conn = FakeAddonConnection(_responder)
+    config = ServerConfig(approval_mode=ApprovalMode.AUTO)
+    bridge = Bridge(config.bridge, connector=connector_for(conn))
+    server = create_server(config, bridge=bridge)
+    deep = "[" * 5000 + "]" * 5000
+    async with Client(server, mode="auto", elicitation_handler=handler) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "scene_edit"})
+        await client.call_tool("godot_enable_toolset", {"category": "composite"})
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_delete_node",
+                        "params": {"node_path": "Root/Gone", "junk": deep},
+                    }
+                ],
+                "confirm": True,
+            },
+            raise_on_error=False,
+        )
+    assert asked and "destructive" in asked[0]
+    assert result.is_error
+    assert "cmd_run_commands" not in _sent(conn)
