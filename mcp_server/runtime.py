@@ -145,8 +145,13 @@ class GodotRunner:
         runner.write_text(
             "extends SceneTree\n"
             "func _init() -> void:\n"
-            f"\tvar shader := Shader.new()\n"
-            f'\tshader.code = FileAccess.get_file_as_string("{shader_path}")\n'
+            "\tvar args := OS.get_cmdline_user_args()\n"
+            "\tif args.is_empty():\n"
+            '\t\tpush_error("shader check: missing shader_path")\n'
+            "\t\tquit(1)\n"
+            "\t\treturn\n"
+            "\tvar shader := Shader.new()\n"
+            "\tshader.code = FileAccess.get_file_as_string(args[0])\n"
             "\tvar material := ShaderMaterial.new()\n"
             "\tmaterial.shader = shader\n"
             "\tquit()\n",
@@ -160,6 +165,8 @@ class GodotRunner:
                 project_dir,
                 "--script",
                 runner.name,
+                "--",
+                shader_path,
             ]
             return await self._exec(command, timeout)
         finally:
