@@ -116,6 +116,9 @@ async def test_webhook_failure_log_redacts_url(caplog: pytest.LogCaptureFixture)
             await gate.require(
                 action="godot_scene_edit_delete_node", safety_class="destructive", params={}
             )
+    assert any("approval webhook unreachable" in r.getMessage() for r in caplog.records), (
+        "expected the 'approval webhook unreachable' warning to be captured"
+    )
     joined = " ".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
     assert "secret-token" not in joined
     assert "hook.example" not in joined
