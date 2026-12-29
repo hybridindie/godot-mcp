@@ -103,6 +103,7 @@ def main() -> None:
     configure_logging(config.log_level)
     try:
         config.validate_http_auth()
+        config.bridge.validate_auth()
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None

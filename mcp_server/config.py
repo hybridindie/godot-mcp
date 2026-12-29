@@ -10,10 +10,12 @@ from __future__ import annotations
 import math
 import os
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
 from mcp_server.approval_mode import ApprovalMode, parse_approval_mode
+from mcp_server.bridge_helpers import redact_url
 
 DEFAULT_BRIDGE_URL = "ws://localhost:9080"
 DEFAULT_REQUEST_TIMEOUT = 10.0
@@ -119,6 +121,22 @@ class BridgeConfig(BaseModel):
         return cls(
             url=os.environ.get(BRIDGE_URL_ENV, DEFAULT_BRIDGE_URL),
             auth_token=os.environ.get(BRIDGE_TOKEN_ENV) or None,
+        )
+
+    def validate_auth(self) -> None:
+        """Refuse a non-loopback bridge bind without a shared token.
+
+        The bridge is a command/control channel; anything that can connect as the
+        editor can spoof responses and push approval-mode changes. Loopback is
+        allowed without a token; any other bind requires GODOT_MCP_BRIDGE_TOKEN.
+        """
+        host = urlparse(self.url).hostname or ""
+        if host in LOOPBACK_HOSTS or self.auth_token:
+            return
+        raise ValueError(
+            f"Bridge URL '{redact_url(self.url)}' is non-loopback without "
+            "GODOT_MCP_BRIDGE_TOKEN. Set a shared GODOT_MCP_BRIDGE_TOKEN on both "
+            "server and editor, or bind a loopback host (127.0.0.1/localhost/::1)."
         )
 
 
@@ -260,7 +278,9 @@ class ServerConfig(BaseModel):
         exposes ``http_app()`` / ``run(transport="http")`` to embedders, so a
         non-loopback host must never be left unauthenticated.
         """
-        if bool(self.http_tls_cert) != bool(self.http_tls_key):
+        if (self.transport == "http" or not self.http_bind_is_loopback) and bool(
+            self.http_tls_cert
+        ) != bool(self.http_tls_key):
             raise ValueError(
                 "Set both GODOT_MCP_HTTP_TLS_CERT and GODOT_MCP_HTTP_TLS_KEY (or neither)."
             )

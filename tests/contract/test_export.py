@@ -118,6 +118,44 @@ async def test_export_project_runs_known_preset() -> None:
     assert runner.exports == [("/tmp/proj", "Linux", "build/game.x86_64", False)]
 
 
+async def test_export_project_rejects_flag_like_preset() -> None:
+    def responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
+        if cmd.command == "cmd_list_export_presets":
+            return ResponseEnvelope.success(
+                cmd.id,
+                {
+                    "has_config": True,
+                    "presets": [
+                        {
+                            "index": 0,
+                            "name": "--version",
+                            "platform": "Linux",
+                            "runnable": True,
+                            "export_path": "",
+                        }
+                    ],
+                },
+            )
+        return _responder(cmd)
+
+    conn = FakeAddonConnection(responder=responder)
+    config = ServerConfig(godot_project_dir="/tmp/proj")
+    runner = FakeRunner(RunOutput(command=["fake"]))
+    server = create_server(
+        config, bridge=Bridge(config.bridge, connector=connector_for(conn)), runner=runner
+    )
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "export"})
+        result = await client.call_tool(
+            "godot_export_project",
+            {"preset": "--version", "output_path": "build/game.x86_64"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert "starts with '-'" in str(result.content)
+    assert runner.exports == []
+
+
 async def test_export_project_rejects_unknown_preset() -> None:
     server, _ = _build(FakeRunner(RunOutput(command=["fake"])))
     async with Client(server) as client:

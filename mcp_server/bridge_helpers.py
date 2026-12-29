@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 DEFAULT_BRIDGE_PORT = 9080
 
@@ -32,6 +32,19 @@ class Server(Protocol):
 
     def close(self) -> None: ...
     async def wait_closed(self) -> None: ...
+
+
+def redact_url(url: str) -> str:
+    """Strip URL userinfo, query and fragment so logs/diagnostics don't leak secrets."""
+    parsed = urlsplit(url)
+    if not parsed.username and not parsed.password and not parsed.query and not parsed.fragment:
+        return url
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    if parsed.port is not None:
+        host = f"{host}:{parsed.port}"
+    return urlunsplit((parsed.scheme, host, parsed.path, "", ""))
 
 
 def bind_target(url: str) -> tuple[str, int]:

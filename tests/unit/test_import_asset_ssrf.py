@@ -34,9 +34,10 @@ class _FakeResponse:
 
 class _FakeClient:
     requests: list[tuple[str, str, dict[str, Any]]] = []
+    init_kwargs: dict[str, Any] = {}
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
+        _FakeClient.init_kwargs = dict(kwargs)
 
     async def __aenter__(self) -> _FakeClient:
         return self
@@ -64,6 +65,7 @@ async def test_download_connects_to_the_validated_ip_with_original_host(
 
     path = await _download_url("https://cdn.example.com/assets/a.png")
     try:
+        assert _FakeClient.init_kwargs.get("trust_env") is False
         assert [method for method, _url, _kwargs in _FakeClient.requests] == ["GET"]
         _method, url, kwargs = _FakeClient.requests[0]
         assert url == "https://93.184.216.34/assets/a.png"
