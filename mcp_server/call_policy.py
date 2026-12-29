@@ -60,6 +60,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _READY_MUTATING = ("mutating", "destructive")
+_DRY_RUN_TRUE = {"1", "t", "true", "y", "yes", "on"}
+
+
+def _is_dry_run(args: dict[str, Any]) -> bool:
+    """Whether a call is a preview, matching Pydantic's bool coercion.
+
+    Gates run before FastMCP validates/coerces arguments, so a raw falsey
+    string (``"0"``/``"no"``/``"off"``) must not read as truthy and skip
+    approval. Unknown strings are treated as non-preview (fail closed) so the
+    normal validation error still follows the gates.
+    """
+    value = args.get("dry_run")
+    if isinstance(value, str):
+        return value.strip().lower() in _DRY_RUN_TRUE
+    return bool(value)
 
 
 @dataclass
@@ -222,7 +237,7 @@ async def gate_readiness_stage(run: CallRun) -> None:
     plan = _plan(run)
     if plan.tool is None or plan.safety_class not in _READY_MUTATING:
         return
-    if plan.args.get("dry_run"):
+    if _is_dry_run(plan.args):
         return
     status = run.services.bridge.editor_status
     if status == "stale":
@@ -254,7 +269,8 @@ async def gate_readiness_stage(run: CallRun) -> None:
 async def gate_consent_stage(run: CallRun) -> None:
     """Stage 6a: verify a consent token, or require one (#759, ADR 0002)."""
     plan = _plan(run)
-    if plan.tool is None or plan.safety_class != "destructive":
+    safety_class = plan.effective_safety_class or plan.safety_class
+    if plan.tool is None or safety_class != "destructive":
         return
 
     policy = run.services.policy
@@ -265,7 +281,7 @@ async def gate_consent_stage(run: CallRun) -> None:
         run.context.message.arguments = plan.args
         return
 
-    if plan.args.get("dry_run"):
+    if _is_dry_run(plan.args):
         # Previews never mutate; the approval gate short-circuits them too.
         plan.args.pop("consent", None)
         run.context.message.arguments = plan.args
@@ -302,7 +318,7 @@ async def gate_consent_stage(run: CallRun) -> None:
 async def gate_approval_stage(run: CallRun) -> None:
     """Stage 6b: route the call through the configured approver (ADR 0002)."""
     plan = _plan(run)
-    if plan.tool is None or plan.precleared or plan.args.get("dry_run"):
+    if plan.tool is None or plan.precleared or _is_dry_run(plan.args):
         return
 
     safety_class = plan.effective_safety_class or plan.safety_class or ""
@@ -387,7 +403,7 @@ async def notify_stage(run: CallRun) -> None:
     resources = run.services.resources
     if resources is None or plan.safety_class not in ("mutating", "destructive"):
         return
-    if plan.args.get("dry_run") or getattr(run.result, "is_error", False):
+    if _is_dry_run(plan.args) or getattr(run.result, "is_error", False):
         return
     for uri in (SCENE_CURRENT_URI, SCENE_TREE_URI):
         await resources.publish_resource_updated(uri)

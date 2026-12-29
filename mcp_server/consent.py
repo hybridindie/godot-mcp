@@ -159,11 +159,16 @@ class ConsentManager:
         self._spend(grant)
 
     def _spend(self, grant: ConsentGrant) -> None:
+        now = self._clock()
+        self._prune(now)
+        if len(self._used) >= self._MAX_USED:
+            # Fail closed: evicting a still-live nonce would reopen its replay
+            # window (parity with GuardApprover's nonce cap).
+            raise ConsentError(
+                "capacity",
+                "Consent token store is full; try again after in-flight tokens expire.",
+            )
         self._used[grant.nonce] = grant.expires_at
-        self._prune(self._clock())
-        while len(self._used) > self._MAX_USED:
-            # Remove the oldest-inserted entry; it expires soonest/oldest.
-            self._used.pop(next(iter(self._used)))
 
     def _prune(self, now: float) -> None:
         """Drop replay entries whose token has expired."""

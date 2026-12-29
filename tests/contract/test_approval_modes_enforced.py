@@ -210,6 +210,58 @@ async def test_default_does_not_let_a_secret_token_skip_the_guard() -> None:
     assert "cmd_delete_node" in _commands(conn)
 
 
+async def test_falsey_string_dry_run_still_asks_in_ask_mode() -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.ASK))
+    asked: list[str] = []
+    async with Client(
+        server, mode="auto", elicitation_handler=_handler(asked, approve=False)
+    ) as client:
+        await _enable(client, "scene_edit")
+        result = await client.call_tool(
+            _DELETE,
+            {"node_path": "Player", "confirm": True, "dry_run": "0"},
+            raise_on_error=False,
+        )
+    assert asked and "destructive" in asked[0]
+    assert result.is_error
+    assert "cmd_delete_node" not in _commands(conn)
+
+
+async def test_destructive_run_commands_needs_consent_token() -> None:
+    server, conn = _build(ServerConfig(consent_secret="test-secret"))
+    async with Client(server, mode="legacy") as client:
+        await _enable(client, "scene_edit", "composite")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}],
+                "confirm": True,
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["error"] == "CONSENT_MISMATCH"
+    assert "cmd_run_commands" not in _commands(conn)
+
+
+async def test_destructive_run_commands_describe_mints_a_token() -> None:
+    server, conn = _build(ServerConfig(consent_secret="test-secret"))
+    async with Client(server, mode="legacy") as client:
+        await _enable(client, "scene_edit", "composite")
+        args = {"commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}]}
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_composite_run_commands", "args": args},
+        )
+        payload = described.structured_content
+        assert payload["consent_required"] is True
+        token = payload["token"]
+        assert token
+        result = await client.call_tool("godot_composite_run_commands", {**args, "consent": token})
+    assert result.structured_content["ok_all"] is True
+    assert "cmd_run_commands" in _commands(conn)
+
+
 async def test_auto_with_a_consent_secret_rejects_bare_confirm() -> None:
     config = ServerConfig(approval_mode=ApprovalMode.AUTO, consent_secret="test-secret")
     server, conn = _build(config)

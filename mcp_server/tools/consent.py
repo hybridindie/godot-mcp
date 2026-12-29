@@ -61,9 +61,13 @@ def register_consent_tool(
                     tool="godot_list_toolsets", args={}, reason="discover the tool surface"
                 ),
             )
-        safety = (target.meta or {}).get("safety_class")
         call_args = dict(args or {})
-        if safety != "destructive":
+        # A batch is mutating itself but can contain destructive subcommands;
+        # consent follows the same effective class the approval stages use.
+        from mcp_server.subcommand_policy import effective_safety_class
+
+        effective = await effective_safety_class(mcp, target, call_args)
+        if effective != "destructive":
             return ConsentToken(
                 tool=tool,
                 consent_required=False,
@@ -91,7 +95,7 @@ def register_consent_tool(
         # carries the human's approval for these exact args.
         if approval.webhook_url:
             try:
-                await approval.require(tool, safety, call_args)
+                await approval.require(tool, effective, call_args)
             except PreconditionError as exc:
                 raise exc.as_tool_error() from exc
         try:
