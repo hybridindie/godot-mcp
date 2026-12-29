@@ -81,9 +81,12 @@ default (#636):
   (`GODOT_MCP_HTTP_HOST_ORIGIN_PROTECTION=auto`; foreign `Host` → `421`, foreign
   `Origin` → `403`).
 - **Another local process.** Any local process can connect. The bridge is
-  localhost-only; for shared/remote setups the opt-in token (#538) is the gate,
-  and a bad/missing token is refused **before** it can displace the authenticated
-  editor (#635). A non-loopback HTTP bind still requires `GODOT_MCP_AUTH_TOKEN`
+  localhost-only by default; for shared/remote setups the opt-in token (#538) is
+  the gate, and a bad/missing token is refused **before** it can displace the
+  authenticated editor (#635). A non-loopback `GODOT_MCP_BRIDGE_URL` is an
+  explicit operator choice on a trusted network (the server does not refuse it
+  automatically); always set `GODOT_MCP_BRIDGE_TOKEN` on both sides when binding
+  off-loopback. A non-loopback HTTP bind still requires `GODOT_MCP_AUTH_TOKEN`
   **and** TLS (#226/#882).
 
 ## Timeouts, everywhere

@@ -124,6 +124,9 @@ def create_server(
 ) -> FastMCP:
     """Create the FastMCP server, wiring the bridge and registering tools."""
     config = config or ServerConfig()
+    # #1022: enforce the remote-HTTP token+TLS rule at server construction, not
+    # only in main.py, so embedders cannot serve an unsafe HTTP config.
+    config.validate_http_auth()
     # #636: default the HTTP Host/Origin guard on before any HTTP app is built.
     _apply_http_host_origin_protection(config)
     bridge = bridge or Bridge(config.bridge)

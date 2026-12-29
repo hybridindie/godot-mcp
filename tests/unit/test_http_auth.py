@@ -25,6 +25,13 @@ def test_http_bind_is_loopback_recognizes_the_four_hosts() -> None:
     assert ServerConfig(host="0.0.0.0").http_bind_is_loopback is False
 
 
+def test_create_server_enforces_valid_http_auth() -> None:
+    from mcp_server.server import create_server
+
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        create_server(ServerConfig(transport="http", host="0.0.0.0"))
+
+
 def test_non_loopback_http_without_token_raises() -> None:
     """Non-loopback HTTP without a token is refused — unauthenticated RCE surface."""
     config = ServerConfig(transport="http", host="0.0.0.0")
