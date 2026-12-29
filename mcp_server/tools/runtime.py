@@ -17,6 +17,7 @@ from mcp_server.defaults import (
     DEFAULT_RUN_TIMEOUT_SECONDS,
 )
 from mcp_server.models.runtime import RunCaptureResult
+from mcp_server.paths import ResPath
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.safety import (
     RUNTIME,
@@ -32,7 +33,7 @@ def register_runtime(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
     @mcp.tool(meta=RUNTIME, tags={RUNTIME_TAG}, task=True)
     @enforce_preconditions
     async def run_and_capture(
-        scene: str | None = None,
+        scene: ResPath | None = None,
         timeout_seconds: TimeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS,
         *,
         ctx: Context,

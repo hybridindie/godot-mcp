@@ -180,8 +180,8 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
     @mcp.tool(meta=RUNTIME, tags=TESTING)
     @enforce_preconditions
     async def run_tests(
-        test_dir: str = "res://test",
-        test_file: str = "",
+        test_dir: ResPath = "res://test",
+        test_file: ResPath = "",
         test_path: ResPath = "",
         timeout_seconds: TimeoutSeconds = DEFAULT_TEST_RUN_TIMEOUT_SECONDS,
         *,
@@ -243,7 +243,7 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
 
     @mcp.tool(meta=RUNTIME, tags=TESTING)
     async def run_test_scenario(
-        scene: str = "",
+        scene: ResPath = "",
         events: list[dict[str, Any]] | None = None,
         assertions: list[dict[str, Any]] | None = None,
         setup_ms: DelayMs = DEFAULT_TEST_SETUP_MS,

@@ -15,6 +15,7 @@ from mcp_server.config import ServerConfig
 from mcp_server.constraints import TimeoutSeconds
 from mcp_server.debug_workflow import run_debug_workflow
 from mcp_server.models.debug_workflow import DebugWorkflowResult
+from mcp_server.paths import ResPath
 from mcp_server.runtime import Runner
 from mcp_server.safety import READ_ONLY
 
@@ -26,7 +27,7 @@ def register_debug_workflow(
 
     @mcp.tool(meta=READ_ONLY, tags={CORE_TAG})
     async def debug_workflow(
-        scene: str = "",
+        scene: ResPath = "",
         timeout_seconds: TimeoutSeconds = 5.0,
         expected_timeout: bool = False,
     ) -> DebugWorkflowResult:

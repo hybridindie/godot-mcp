@@ -181,7 +181,8 @@ async def test_run_tests_rejects_a_missing_or_invalid_file(tmp_path: Path) -> No
             "godot_testing_run_tests", {"test_file": "test/one.gd"}, raise_on_error=False
         )
     assert missing.structured_content["error"] == "RESOURCE_NOT_FOUND"
-    assert invalid.structured_content["error"] == "PRECONDITION_FAILED"
+    assert invalid.is_error
+    assert "res://" in str(invalid.content)
     assert runner.run_tests_calls == []
 
 
