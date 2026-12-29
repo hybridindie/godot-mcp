@@ -205,7 +205,9 @@ async def _download_url(url: str) -> str:
 
     current = url
     try:
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=60.0, follow_redirects=False, trust_env=False
+        ) as client:
             for redirects in range(_MAX_REDIRECTS + 1):
                 address = await _resolve_public_address(current)
                 target, headers, extensions = _pinned_request(current, address)

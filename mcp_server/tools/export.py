@@ -119,6 +119,11 @@ def register_export(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: 
         names = [p.name for p in presets.presets]
         if preset not in names:
             raise ToolError(f"No export preset named '{preset}'. Available: {names}.")
+        if preset.startswith("-"):
+            raise ToolError(
+                f"VALIDATION_ERROR: preset name '{preset}' starts with '-' and cannot be "
+                "passed to Godot as a CLI argument."
+            )
         project_dir = await resolve_project_dir(bridge, config)
         _guard_export_output(project_dir, output_path, confirm)
         await safe_info(

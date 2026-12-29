@@ -11,6 +11,7 @@ from fastmcp import FastMCP
 
 from mcp_server import __version__
 from mcp_server.bridge import Bridge
+from mcp_server.bridge_helpers import redact_url
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
 from mcp_server.godot_support import classify_godot_version
@@ -34,7 +35,7 @@ def build_health(
         server="godot-mcp",
         version=__version__,
         transport=config.transport,
-        bridge_url=config.bridge.url,
+        bridge_url=redact_url(config.bridge.url),
         bridge_connected=bridge.connected,
         godot_version=godot_version,
         godot_support=classify_godot_version(godot_version).model_dump(),

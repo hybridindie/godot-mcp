@@ -10,7 +10,12 @@ import json
 
 import pytest
 
-from mcp_server.bridge_helpers import DEFAULT_BRIDGE_PORT, bind_target, supplied_token
+from mcp_server.bridge_helpers import (
+    DEFAULT_BRIDGE_PORT,
+    bind_target,
+    redact_url,
+    supplied_token,
+)
 
 
 @pytest.mark.parametrize(
@@ -29,6 +34,17 @@ def test_bind_target(url: str, expected: tuple[str, int]) -> None:
 
 def _auth(token: str) -> str:
     return json.dumps({"id": "auth", "command": "cmd_auth", "params": {"token": token}})
+
+
+def test_redact_url_strips_credentials_and_query() -> None:
+    assert redact_url("ws://localhost:9080") == "ws://localhost:9080"
+    assert (
+        redact_url("ws://user:secret@example.test:9080/path?token=abc#frag")
+        == "ws://example.test:9080/path"
+    )
+    assert redact_url("ws://user:secret@example.test:70000/path?token=abc") == (
+        "ws://example.test/path"
+    )
 
 
 def test_supplied_token_reads_a_valid_auth_envelope() -> None:
