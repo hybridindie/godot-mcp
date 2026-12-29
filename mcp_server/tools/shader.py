@@ -13,6 +13,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import SHADER_TAG
 from mcp_server.config import ServerConfig
@@ -27,7 +28,7 @@ from mcp_server.models.shader import (
     ShaderResult,
     ShaderValidateResult,
 )
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
     MUTATING,
@@ -180,6 +181,10 @@ def register_shader(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: 
         """
         require_godot_binary(runner.binary)
         project_dir = await resolve_project_dir(bridge, config)
+        try:
+            contained_project_path(project_dir, shader_path)
+        except ValueError as exc:
+            raise AgentToolError("VALIDATION_ERROR", str(exc)) from None
         output = await runner.check_shader(project_dir, shader_path, timeout=30.0)
         errors = parse_shader_errors(output.stdout + "\n" + output.stderr)
         return ShaderValidateResult(shader_path=shader_path, ok=not errors, errors=errors)

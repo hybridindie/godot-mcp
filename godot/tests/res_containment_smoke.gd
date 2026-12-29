@@ -166,6 +166,7 @@ func _initialize() -> void:
 	_test_assign_shader_extension(router, failures)
 	_test_optional_passthrough(router, failures)
 	_test_object_from_json(failures)
+	_test_symlinks(router, failures)
 	_cleanup(failures)
 
 	if failures.is_empty():
@@ -429,6 +430,47 @@ func _test_object_from_json(failures: Array[String]) -> void:
 			if FileAccess.get_file_as_string(probe) != PROBE_RESOURCE:
 				failures.append("%s: touched a file outside the project" % label)
 			DirAccess.remove_absolute(probe)
+
+
+## A symlink inside the project can point outside it; the helper must refuse
+## the path (and every handler that routes through it).
+func _test_symlinks(router: RefCounted, failures: Array[String]) -> void:
+	var target_name := "symlink_target.gd"
+	var target_abs := _probe_dir.path_join(target_name)
+	_write(target_abs, PROBE_TEXT)
+	var suffix := "%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var file_link_name := "mcp_containment_link_%s.gd" % suffix
+	var dir_link_name := "mcp_containment_link_dir_%s" % suffix
+	var root_dir := DirAccess.open("res://")
+	if root_dir == null:
+		failures.append("symlink: could not open res://")
+		return
+	var file_created := root_dir.create_link(target_abs, file_link_name) == OK
+	var dir_created := root_dir.create_link(_probe_dir, dir_link_name) == OK
+	if file_created:
+		var file_path := "res://" + file_link_name
+		var hint := MCPPaths.res_path_error(file_path)
+		if hint.is_empty() or not hint.contains("res://"):
+			failures.append("symlink file '%s': expected refusal, got '%s'" % [file_path, hint])
+		var body: Dictionary = router.call("handle", {
+			"id": "9", "command": "cmd_read_script", "params": {"script_path": file_path},
+		})
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("symlink file '%s': expected VALIDATION_ERROR, got %s" % [file_path, str(body)])
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(file_path))
+	if dir_created:
+		var dir_path := "res://" + dir_link_name
+		var child_path := dir_path + "/" + target_name
+		var hint_dir := MCPPaths.res_path_error(child_path)
+		if hint_dir.is_empty() or not hint_dir.contains("res://"):
+			failures.append("symlink dir '%s': expected refusal, got '%s'" % [dir_path, hint_dir])
+		var body: Dictionary = router.call("handle", {
+			"id": "10", "command": "cmd_search_files",
+			"params": {"directory": dir_path, "pattern": "*"},
+		})
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("symlink dir '%s': expected VALIDATION_ERROR, got %s" % [dir_path, str(body)])
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dir_path))
 
 
 func _cleanup(failures: Array[String]) -> void:

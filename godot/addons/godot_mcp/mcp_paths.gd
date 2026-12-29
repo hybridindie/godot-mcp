@@ -15,12 +15,13 @@ const SCHEME := "res://"
 ## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
 ## any colon component (Windows drive/ADS), a component ending in a dot/space
 ## (Win32 strips them, so `.. ` aliases `..`), an absolute rest (`res:///abs`),
-## and any `..` that climbs above root at any depth. `res://a/../b.gd` stays
-## inside. NUL needs no branch here: Godot's String/JSON parsing replaces it
-## with U+FFFD before a path reaches the addon (the server predicate still
-## rejects it at the schema boundary).
+## any `..` that climbs above root at any depth, and any symlinked component
+## inside the project (a symlink can point outside the project root).
+## `res://a/../b.gd` stays inside. NUL needs no branch here: Godot's
+## String/JSON parsing replaces it with U+FFFD before a path reaches the addon
+## (the server predicate still rejects it at the schema boundary).
 ##
-## The normaliser is a hand-rolled component walk rather than
+## The lexical normaliser is a hand-rolled component walk rather than
 ## String.simplify_path(): how that collapses repeated leading `..` differs
 ## across engine versions, and on an older engine `res://../../x` could
 ## collapse to a contained-looking `x`. The walk matches posixpath.normpath.
@@ -34,18 +35,29 @@ static func res_path_error(path: String) -> String:
 		return "'%s' escapes the project root (res://): a Windows drive or colon is not allowed." % path
 	if rest.begins_with("/"):
 		return "'%s' escapes the project root (res://): the path after res:// is absolute." % path
-	var depth := 0
+	var parts: Array[String] = []
 	for part: String in rest.split("/"):
 		if part.is_empty() or part == ".":
 			continue
 		if part == "..":
-			if depth == 0:
+			if parts.is_empty():
 				return "'%s' escapes the project root (res://)." % path
-			depth -= 1
+			parts.pop_back()
 			continue
 		if part.ends_with(".") or part.ends_with(" "):
 			return "'%s' escapes the project root (res://): Windows ignores trailing dots/spaces." % path
-		depth += 1
+		parts.append(part)
+	var current := ProjectSettings.globalize_path(SCHEME)
+	for part: String in parts:
+		var dir := DirAccess.open(current)
+		if dir == null:
+			break
+		if dir.is_link(part):
+			return (
+				"'%s' escapes the project root (res://): symlinked path components are not allowed."
+				% path
+			)
+		current = current.path_join(part)
 	return ""
 
 
