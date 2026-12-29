@@ -29,6 +29,14 @@ const HELPER_ESCAPING := [
 	"res://C:x.gd",
 	"res://c:x.gd",
 	"res://a:b.gd",
+	"res://ab:c.gd",
+	"res://./C:/x.gd",
+	"res://a/../C:/x.gd",
+	"res://a/C:/x.gd",
+	"res://.. /x.gd",
+	"res://a/.. /x.gd",
+	"res://project.godot.",
+	"res://dir /x.gd",
 	"res://a\\..\\..\\x.gd",
 	"user://x.gd",
 	"/etc/x",
@@ -46,7 +54,6 @@ const HELPER_CONTAINED := [
 	"res://./x.gd",
 	"res://a//b.gd",
 	"res://a/b/../../c.gd",
-	"res://ab:c.gd",
 	"res://a/..",
 ]
 

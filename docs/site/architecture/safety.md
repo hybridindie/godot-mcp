@@ -206,8 +206,10 @@ injected, exactly like any other gated call.
 ### Path containment
 
 Every file-path parameter is a `ResPath` (a contained `res://` path) — the
-server rejects a missing scheme, an absolute filesystem path, or a `res://../`
-escape at the schema boundary, before the bridge round-trip (#637). The addon's
+server rejects a missing scheme, an absolute filesystem path, a `res://../`
+escape, backslashes, NUL bytes, colons (Windows drives/ADS), and
+trailing-dot/space components at the schema boundary, before the bridge
+round-trip (#637). The addon's
 own `begins_with("res://")` check is not trusted for this. `run_commands`
 sub-commands, which bypass the argument schema, are re-checked by the same
 preflight predicate. Node paths (`Player/Gun`) are not `res://` paths and are
