@@ -32,6 +32,14 @@ def test_create_server_enforces_valid_http_auth() -> None:
         create_server(ServerConfig(transport="http", host="0.0.0.0"))
 
 
+def test_create_server_validates_http_auth_regardless_of_configured_transport() -> None:
+    """Embedders can serve create_server() over HTTP even with transport='stdio'."""
+    from mcp_server.server import create_server
+
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        create_server(ServerConfig(host="0.0.0.0"))
+
+
 def test_non_loopback_http_without_token_raises() -> None:
     """Non-loopback HTTP without a token is refused — unauthenticated RCE surface."""
     config = ServerConfig(transport="http", host="0.0.0.0")
@@ -80,9 +88,15 @@ def test_a_half_configured_tls_pair_is_a_configuration_error() -> None:
         config.validate_http_auth()
 
 
-def test_stdio_transport_never_requires_token_or_tls() -> None:
-    """stdio never needs auth — it's a local subprocess."""
+def test_non_loopback_bind_requires_auth_even_with_stdio_transport() -> None:
+    """HTTP auth rules apply to the config because http_app() can still be served."""
     config = ServerConfig(transport="stdio", host="0.0.0.0")
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        config.validate_http_auth()
+
+
+def test_stdio_loopback_default_needs_no_auth() -> None:
+    config = ServerConfig(transport="stdio")
     config.validate_http_auth()  # should not raise
 
 
