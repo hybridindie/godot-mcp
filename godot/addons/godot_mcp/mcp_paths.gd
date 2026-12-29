@@ -35,7 +35,12 @@ static func res_path_error(path: String) -> String:
 		return "'%s' escapes the project root (res://): a Windows drive or colon is not allowed." % path
 	if rest.begins_with("/"):
 		return "'%s' escapes the project root (res://): the path after res:// is absolute." % path
+	var root := ProjectSettings.globalize_path(SCHEME)
 	var parts: Array[String] = []
+	var current := root
+	# Check symlinks in the original component order BEFORE collapsing `..`:
+	# a symlinked component canceled by a later `..` still affects OS path
+	# resolution (`link/..` resolves the link target's parent, not the project).
 	for part: String in rest.split("/"):
 		if part.is_empty() or part == ".":
 			continue
@@ -43,28 +48,33 @@ static func res_path_error(path: String) -> String:
 			if parts.is_empty():
 				return "'%s' escapes the project root (res://)." % path
 			parts.pop_back()
+			current = root
+			for kept: String in parts:
+				current = current.path_join(kept)
 			continue
 		if part.ends_with(".") or part.ends_with(" "):
 			return "'%s' escapes the project root (res://): Windows ignores trailing dots/spaces." % path
-		parts.append(part)
-	var current := ProjectSettings.globalize_path(SCHEME)
-	for part: String in parts:
 		var dir := DirAccess.open(current)
-		if dir == null:
-			break
-		if dir.is_link(part):
+		if dir != null and dir.is_link(part):
 			return (
 				"'%s' escapes the project root (res://): symlinked path components are not allowed."
 				% path
 			)
+		parts.append(part)
 		current = current.path_join(part)
 	return ""
 
 
 ## res_path_error for an optional path-or-UID param: "" also for an empty value
-## ("not specified") and a uid:// reference, which the UID database resolves
-## to a project path and cannot traverse.
+## ("not specified"). A uid:// reference is resolved through the UID database
+## and its target path is containment-checked like any other res:// path; an
+## unknown uid passes through so the handler's existence check reports it.
 static func optional_res_path_error(path: String) -> String:
-	if path.is_empty() or path.begins_with("uid://"):
+	if path.is_empty():
 		return ""
+	if path.begins_with("uid://"):
+		var id := ResourceUID.text_to_id(path)
+		if id == -1 or not ResourceUID.has_id(id):
+			return ""
+		return res_path_error(ResourceUID.get_id_path(id))
 	return res_path_error(path)

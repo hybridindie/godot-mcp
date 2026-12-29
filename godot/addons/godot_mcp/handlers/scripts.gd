@@ -202,12 +202,13 @@ func _collect_scripts(directory: String, out: Array, language: String) -> void:
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
-		var full := directory.path_join(name)
-		if dir.current_is_dir():
-			if not name.begins_with("."):
-				_collect_scripts(full, out, language)
-		elif name.ends_with(extension):
-			out.append(full)
+		if not dir.is_link(name):
+			var full := directory.path_join(name)
+			if dir.current_is_dir():
+				if not name.begins_with("."):
+					_collect_scripts(full, out, language)
+			elif name.ends_with(extension):
+				out.append(full)
 		name = dir.get_next()
 	dir.list_dir_end()
 

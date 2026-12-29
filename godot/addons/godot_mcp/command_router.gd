@@ -712,7 +712,7 @@ func _csproj_path() -> String:
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
-		if name.ends_with(".csproj"):
+		if name.ends_with(".csproj") and not dir.is_link(name):
 			dir.list_dir_end()
 			return "res://" + name
 		name = dir.get_next()

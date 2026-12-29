@@ -157,7 +157,7 @@ static func _files(dir: String) -> Array:
 	handle.list_dir_begin()
 	var name := handle.get_next()
 	while name != "":
-		if name.begins_with(".") or SKIP_DIRS.has(name):
+		if name.begins_with(".") or SKIP_DIRS.has(name) or handle.is_link(name):
 			name = handle.get_next()
 			continue
 		var full := dir.path_join(name)

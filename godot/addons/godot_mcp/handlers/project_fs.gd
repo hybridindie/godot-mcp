@@ -33,7 +33,7 @@ func _search(dir_path: String, name_glob: String, content: String, max_results: 
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
-		if not name.begins_with("."):
+		if not name.begins_with(".") and not dir.is_link(name):
 			var full := dir_path.path_join(name)
 			if dir.current_is_dir():
 				if _search(full, name_glob, content, max_results, out):
@@ -66,7 +66,7 @@ func _fs_node(dir_path: String, max_depth: int) -> Dictionary:
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
-		if not name.begins_with("."):
+		if not name.begins_with(".") and not dir.is_link(name):
 			var full := dir_path.path_join(name)
 			if dir.current_is_dir():
 				node["children"].append(_fs_node(full, child_depth))
