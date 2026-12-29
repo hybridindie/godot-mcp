@@ -13,32 +13,35 @@ types — they are exempt in the enumerating contract test.
 from __future__ import annotations
 
 import posixpath
-import re
 from typing import Annotated
 
 from pydantic import AfterValidator
 
 RES_SCHEME = "res://"
-# A Windows drive prefix (``C:``/``c:``) — ``posixpath`` doesn't see it as
-# absolute, but a backslash path on Windows can escape the project.
-_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 
 
 def escapes_res_root(path: str) -> bool:
     """True when a ``res://`` path escapes the project root (path traversal).
 
     Strips the scheme and normalizes: a result that climbs above root (``..``) or
-    is absolute (``res:///etc/...``) escapes. A backslash separator (``\\``) or a
-    Windows drive prefix (``C:``) is also rejected — ``posixpath`` treats neither
-    as an escape, but both can traverse on Windows. ``res://a/../b.gd`` stays
-    inside and is fine. This is the single containment predicate shared by the
-    annotated types and the ``_route`` preflight validators (#205, #217, #637).
+    is absolute (``res:///etc/...``) escapes. A backslash separator (``\\``), a
+    NUL byte, any colon component (Windows drive/ADS), and a component ending in
+    a dot or space (Win32 strips them, so ``.. `` aliases ``..``) are rejected —
+    ``posixpath`` treats none of them as an escape, but Windows can. The exact
+    ``.`` and ``..`` components stay allowed when the root walk stays contained.
+    This is the single containment predicate shared by the annotated types and
+    the ``_route`` preflight validators (#205, #217, #637, #1012).
     """
-    if "\\" in path:
+    if "\\" in path or "\x00" in path:
         return True
     rest = path[len(RES_SCHEME) :]
-    if _WINDOWS_DRIVE.match(rest):
+    if ":" in rest:
         return True
+    for part in rest.split("/"):
+        if part in {"", ".", ".."}:
+            continue
+        if part.endswith((".", " ")):
+            return True
     norm = posixpath.normpath(rest)
     return norm == ".." or norm.startswith("../") or posixpath.isabs(norm)
 

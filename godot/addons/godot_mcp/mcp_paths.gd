@@ -9,13 +9,14 @@ extends RefCounted
 ## Defense in depth — the server's ResPath rejects these paths first.
 
 const SCHEME := "res://"
-const _DRIVE_LETTERS := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 ## "" when `path` is a res:// path contained in the project root, else a hint
-## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash, a Windows
-## drive (`C:`), an absolute rest (`res:///abs`), and any `..` that climbs above
-## root at any depth. `res://a/../b.gd` stays inside.
+## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
+## any colon component (Windows drive/ADS), a component ending in a dot/space
+## (Win32 strips them, so `.. ` aliases `..`), an absolute rest (`res:///abs`),
+## and any `..` that climbs above root at any depth. `res://a/../b.gd` stays
+## inside.
 ##
 ## The normaliser is a hand-rolled component walk rather than
 ## String.simplify_path(): how that collapses repeated leading `..` differs
@@ -27,8 +28,8 @@ static func res_path_error(path: String) -> String:
 	if path.contains("\\"):
 		return "'%s' escapes the project root (res://): use '/' separators, not backslashes." % path
 	var rest := path.substr(SCHEME.length())
-	if rest.length() >= 2 and rest[1] == ":" and _DRIVE_LETTERS.contains(rest[0]):
-		return "'%s' escapes the project root (res://): a Windows drive is not allowed." % path
+	if rest.contains(":"):
+		return "'%s' escapes the project root (res://): a Windows drive or colon is not allowed." % path
 	if rest.begins_with("/"):
 		return "'%s' escapes the project root (res://): the path after res:// is absolute." % path
 	var depth := 0
@@ -39,8 +40,10 @@ static func res_path_error(path: String) -> String:
 			if depth == 0:
 				return "'%s' escapes the project root (res://)." % path
 			depth -= 1
-		else:
-			depth += 1
+			continue
+		if part.ends_with(".") or part.ends_with(" "):
+			return "'%s' escapes the project root (res://): Windows ignores trailing dots/spaces." % path
+		depth += 1
 	return ""
 
 
