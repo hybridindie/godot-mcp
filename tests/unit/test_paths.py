@@ -37,6 +37,9 @@ from mcp_server.paths import (
         "res://project.godot.",  # trailing dot alias
         "res://dir /evil.gd",  # trailing space alias
         "res://a\x00b.gd",  # NUL byte
+        "res://CON.gd",  # Windows reserved device name
+        "res://sub/NUL",  # Windows reserved device name
+        "res://com1.txt",  # Windows reserved device name (case-insensitive)
     ],
 )
 def test_ensure_res_path_rejects_non_contained(bad: str) -> None:

@@ -115,17 +115,20 @@ class ConsentManager:
         """
         try:
             body, signature = token.rsplit(".", 1)
-        except ValueError as exc:
+            body_bytes = body.encode("ascii")
+        except (ValueError, UnicodeEncodeError) as exc:
             raise ConsentError("malformed", _MALFORMED) from exc
-        expected = _b64(hmac.new(self._secret, body.encode("ascii"), hashlib.sha256).digest())
-        if not hmac.compare_digest(signature, expected):
+        expected = _b64(hmac.new(self._secret, body_bytes, hashlib.sha256).digest())
+        if not hmac.compare_digest(
+            signature.encode("utf-8", "surrogatepass"), expected.encode("ascii")
+        ):
             raise ConsentError(
                 "signature",
                 "Consent token signature is invalid; call describe_tool again.",
             )
         try:
             payload = json.loads(_unb64(body))
-        except (ValueError, json.JSONDecodeError) as exc:
+        except (ValueError, UnicodeEncodeError, json.JSONDecodeError) as exc:
             raise ConsentError("malformed", _MALFORMED) from exc
         now = self._clock()
         if payload.get("tool") != tool:

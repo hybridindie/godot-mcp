@@ -19,6 +19,21 @@ from typing import Annotated
 from pydantic import AfterValidator
 
 RES_SCHEME = "res://"
+_WINDOWS_RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def is_windows_reserved_part(part: str) -> bool:
+    """True for a Windows reserved device name (`CON`, `NUL`, `COM1.txt`, ...)."""
+    if not part or part in {".", ".."}:
+        return False
+    return part.rstrip(" ").split(".", 1)[0].upper() in _WINDOWS_RESERVED
 
 
 def escapes_res_root(path: str) -> bool:
@@ -26,8 +41,9 @@ def escapes_res_root(path: str) -> bool:
 
     Strips the scheme and normalizes: a result that climbs above root (``..``) or
     is absolute (``res:///etc/...``) escapes. A backslash separator (``\\``), a
-    NUL byte, any colon component (Windows drive/ADS), and a component ending in
-    a dot or space (Win32 strips them, so ``.. `` aliases ``..``) are rejected —
+    NUL byte, any colon component (Windows drive/ADS), a component ending in a
+    dot or space (Win32 strips them, so ``.. `` aliases ``..``), and a Windows
+    reserved device name (``CON``, ``NUL``, ``COM1.txt``, ...) are rejected —
     ``posixpath`` treats none of them as an escape, but Windows can. The exact
     ``.`` and ``..`` components stay allowed when the root walk stays contained.
     This is the single containment predicate shared by the annotated types and
@@ -41,7 +57,7 @@ def escapes_res_root(path: str) -> bool:
     for part in rest.split("/"):
         if part in {"", ".", ".."}:
             continue
-        if part.endswith((".", " ")):
+        if part.endswith((".", " ")) or is_windows_reserved_part(part):
             return True
     norm = posixpath.normpath(rest)
     return norm == ".." or norm.startswith("../") or posixpath.isabs(norm)
@@ -114,4 +130,5 @@ __all__ = [
     "ensure_export_path",
     "ensure_res_path",
     "escapes_res_root",
+    "is_windows_reserved_part",
 ]

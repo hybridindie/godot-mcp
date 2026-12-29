@@ -9,12 +9,18 @@ extends RefCounted
 ## Defense in depth — the server's ResPath rejects these paths first.
 
 const SCHEME := "res://"
+const WINDOWS_RESERVED := [
+	"CON", "PRN", "AUX", "NUL",
+	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]
 
 
 ## "" when `path` is a res:// path contained in the project root, else a hint
 ## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
 ## any colon component (Windows drive/ADS), a component ending in a dot/space
-## (Win32 strips them, so `.. ` aliases `..`), an absolute rest (`res:///abs`),
+## (Win32 strips them, so `.. ` aliases `..`), a Windows reserved device name
+## (`CON`, `NUL`, `COM1.txt`, ...), an absolute rest (`res:///abs`),
 ## any `..` that climbs above root at any depth, and any symlinked component
 ## inside the project (a symlink can point outside the project root).
 ## `res://a/../b.gd` stays inside. NUL needs no branch here: Godot's
@@ -54,6 +60,8 @@ static func res_path_error(path: String) -> String:
 			continue
 		if part.ends_with(".") or part.ends_with(" "):
 			return "'%s' escapes the project root (res://): Windows ignores trailing dots/spaces." % path
+		if WINDOWS_RESERVED.has(part.get_slice(".", 0).to_upper()):
+			return "'%s' escapes the project root (res://): Windows reserved device names are not allowed." % path
 		var dir := DirAccess.open(current)
 		if dir != null and dir.is_link(part):
 			return (

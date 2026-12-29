@@ -72,6 +72,17 @@ def test_tampered_token_is_refused() -> None:
     assert exc.value.reason == "signature"
 
 
+def test_non_ascii_token_is_refused_without_raising() -> None:
+    clock = [1_000.0]
+    manager = _manager(clock)
+    token, _ = manager.mint("godot_scene_edit_delete_node", {"node_path": "A"})
+    body, _signature = token.rsplit(".", 1)
+    with pytest.raises(ConsentError):
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "A"}, body + ".sécrét")
+    with pytest.raises(ConsentError):
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "A"}, "sécrét.token")
+
+
 def test_replay_cap_fails_closed_without_evicting_live_nonces() -> None:
     clock = [1_000.0]
     manager = _manager(clock)

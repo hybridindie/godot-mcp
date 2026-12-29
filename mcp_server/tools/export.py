@@ -23,7 +23,7 @@ from mcp_server.defaults import (
     DEFAULT_EXPORT_TIMEOUT_SECONDS,
 )
 from mcp_server.models.export import ExportInfoResult, ExportPresetsResult, ExportResult
-from mcp_server.paths import ExportPath
+from mcp_server.paths import ExportPath, is_windows_reserved_part
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.safety import (
     READ_ONLY,
@@ -47,7 +47,9 @@ def _has_windows_alias_segment(output_path: str) -> bool:
             if index == 0 and len(part) == 2 and part[0].isalpha() and part[1] == ":":
                 continue  # normal Windows drive prefix
             return True
-        if part not in {".", ".."} and part.endswith((".", " ")):
+        if part not in {".", ".."} and (
+            part.endswith((".", " ")) or is_windows_reserved_part(part)
+        ):
             return True
     return False
 
@@ -65,7 +67,7 @@ def _guard_export_output(project_dir: str, output_path: str, confirm: bool) -> N
     if _has_windows_alias_segment(output_path):
         raise ToolError(
             f"VALIDATION_ERROR: output_path '{output_path}' contains a Windows path alias "
-            "segment (trailing dot/space or colon)."
+            "segment (trailing dot/space, colon, or Windows reserved device name)."
         )
     root = Path(project_dir).expanduser().resolve(strict=False)
     candidate = Path(output_path) if os.path.isabs(output_path) else root / output_path

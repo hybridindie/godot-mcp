@@ -482,7 +482,10 @@ class Bridge:
             if not is_auth:
                 skipped.append(raw)  # replay after adoption (identity, etc.)
                 continue
-            if not hmac.compare_digest(supplied, expected):
+            if not hmac.compare_digest(
+                supplied.encode("utf-8", "surrogatepass"),
+                expected.encode("utf-8", "surrogatepass"),
+            ):
                 # Structured refusal at the handshake (never per-command, never
                 # silent). The token itself is never logged.
                 logger.warning("bridge auth: token mismatch; refusing peer")
