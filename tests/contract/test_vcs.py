@@ -169,6 +169,56 @@ async def test_project_must_be_the_repository_root(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_snapshot_and_restore_do_not_execute_repo_filters(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    clean_marker = tmp_path / "clean-marker"
+    smudge_marker = tmp_path / "smudge-marker"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "config",
+            "filter.evil.clean",
+            f"printf x > '{clean_marker}'; cat",
+        ],
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "config",
+            "filter.evil.smudge",
+            f"printf x > '{smudge_marker}'; cat",
+        ],
+        check=True,
+        timeout=30,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "filter.evil.required", "true"],
+        check=True,
+        timeout=30,
+    )
+    (repo / ".gitattributes").write_text("*.gd filter=evil\n", encoding="utf-8")
+
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        assert snap.is_error is False, snap
+        assert not clean_marker.exists(), "snapshot ran a repository clean filter"
+        snapshot_id = snap.structured_content["snapshot_id"]
+
+        (repo / "game.gd").write_text("v2\n", encoding="utf-8")
+        restored = await _call(client, "godot_vcs_restore", snapshot_id=snapshot_id, confirm=True)
+
+    assert restored.is_error is False, restored
+    assert not smudge_marker.exists(), "restore ran a repository smudge filter"
+    assert (repo / "game.gd").read_text(encoding="utf-8") == "v1\n"
+
+
+@pytest.mark.asyncio
 async def test_missing_git_binary_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

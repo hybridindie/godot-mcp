@@ -42,20 +42,27 @@ class _GitError(PreconditionError):
     pass
 
 
-async def _git(
-    project: Path, *args: str, env: dict[str, str] | None = None
+async def _run_git(
+    project: Path,
+    args: tuple[str, ...],
+    *,
+    env: dict[str, str] | None = None,
+    config: tuple[str, ...] = (),
 ) -> tuple[int, str, str]:
     if shutil.which("git") is None:
         raise PreconditionError(
             "git is not installed; the VCS backstop needs git on PATH.",
             required="git",
         )
-    # Do not execute repository-controlled git hooks/fsmonitor; filters remain
-    # a documented trust boundary for untrusted repositories.
+    # Do not execute repository-controlled git hooks/fsmonitor/attributes.
     git_env = os.environ.copy() if env is None else dict(env)
     git_env.setdefault("GIT_CONFIG_NOSYSTEM", "1")
     git_env.setdefault("GIT_CONFIG_GLOBAL", os.devnull)
     git_env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    git_env.setdefault("GIT_ATTR_NOSYSTEM", "1")
+    config_args: list[str] = []
+    for item in config:
+        config_args.extend(["-c", item])
     proc = await asyncio.create_subprocess_exec(
         "git",
         "-C",
@@ -64,6 +71,7 @@ async def _git(
         "core.fsmonitor=false",
         "-c",
         f"core.hooksPath={os.devnull}",
+        *config_args,
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -80,6 +88,45 @@ async def _git(
         ) from None
     code = proc.returncode if proc.returncode is not None else 1
     return code, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+async def _filter_overrides(project: Path, env: dict[str, str] | None = None) -> tuple[str, ...]:
+    """Neutralise every repository-configured filter driver (clean/smudge/process).
+
+    ``git add`` and ``git checkout-index`` execute ``filter.*`` commands named by
+    the project's ``.gitattributes``. Reading the config is side-effect free; the
+    returned ``-c`` overrides take highest precedence for the actual command.
+    """
+    code, out, _ = await _run_git(
+        project,
+        ("config", "--includes", "--name-only", "--get-regexp", r"^filter\."),
+        env=env,
+    )
+    if code != 0:
+        return ()
+    names: set[str] = set()
+    for line in out.splitlines():
+        key = line.strip()
+        if not key.startswith("filter."):
+            continue
+        name, sep, variable = key[len("filter.") :].rpartition(".")
+        if sep and name and variable in {"clean", "smudge", "process", "required"}:
+            names.add(name)
+    overrides: list[str] = []
+    for name in sorted(names):
+        for variable in ("clean", "smudge", "process"):
+            overrides.append(f"filter.{name}.{variable}=")
+        overrides.append(f"filter.{name}.required=false")
+    return tuple(overrides)
+
+
+async def _git(
+    project: Path, *args: str, env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
+    # Neutralise filters on every command: git can invoke them on add,
+    # write-tree, and checkout-index alike.
+    overrides = await _filter_overrides(project, env)
+    return await _run_git(project, args, env=env, config=overrides)
 
 
 async def _repo_root(project: str) -> Path:
