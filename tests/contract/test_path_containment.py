@@ -124,7 +124,7 @@ NODE_PATH_PARAMS: frozenset[tuple[str, str]] = frozenset(
 
 
 def _is_path_param(name: str) -> bool:
-    return name in {"directory", "scene", "test_file", "test_dir"} or "path" in name
+    return name in {"directory", "scene", "test_file"} or "path" in name or name.endswith("_dir")
 
 
 def _tool_path_params() -> list[tuple[str, str, str]]:
@@ -394,3 +394,15 @@ async def test_debug_workflow_scene_rejects_uncontained_path(tmp_path: pathlib.P
         )
     assert result.is_error
     assert runner.runs == []
+
+
+async def test_analysis_scan_dir_rejects_uncontained_path() -> None:
+    server, _ = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "analysis"})
+        result = await client.call_tool(
+            "godot_analysis_find_orphaned_resources",
+            {"scan_dir": "res://../outside"},
+            raise_on_error=False,
+        )
+    assert result.is_error
