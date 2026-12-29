@@ -124,7 +124,7 @@ NODE_PATH_PARAMS: frozenset[tuple[str, str]] = frozenset(
 
 
 def _is_path_param(name: str) -> bool:
-    return name == "directory" or "path" in name
+    return name in {"directory", "scene", "test_file"} or "path" in name or name.endswith("_dir")
 
 
 def _tool_path_params() -> list[tuple[str, str, str]]:
@@ -221,8 +221,11 @@ class _FakeExportRunner:
 
     def __init__(self) -> None:
         self.exports: list[str] = []
+        self.runs: list[tuple[str, str | None]] = []
+        self.run_tests_calls: list[tuple[str, str, str]] = []
 
     async def run(self, project_dir: str, scene: str | None, timeout: float) -> RunOutput:
+        self.runs.append((project_dir, scene))
         return RunOutput(command=["fake"], exit_code=0)
 
     async def check_shader(self, project_dir: str, shader_path: str, timeout: float) -> RunOutput:
@@ -240,6 +243,7 @@ class _FakeExportRunner:
     async def run_tests(
         self, project_dir: str, test_dir: str, timeout: float, test_file: str = ""
     ) -> RunOutput:
+        self.run_tests_calls.append((project_dir, test_dir, test_file))
         return RunOutput(command=["fake"], exit_code=0)
 
 
@@ -317,3 +321,92 @@ async def test_run_commands_subcommand_path_is_contained() -> None:
         )
     assert result.is_error
     assert "cmd_run_commands" not in _commands(conn)
+
+
+def _project_server(project_dir: pathlib.Path) -> tuple[FastMCP, _FakeExportRunner]:
+    conn = FakeAddonConnection()
+    config = ServerConfig(godot_project_dir=str(project_dir))
+    bridge = Bridge(config.bridge, connector=connector_for(conn))
+    runner = _FakeExportRunner()
+    return create_server(config, bridge=bridge, runner=runner), runner
+
+
+def _gut_stub(project_dir: pathlib.Path) -> None:
+    gut = project_dir / "addons" / "gut"
+    gut.mkdir(parents=True)
+    (gut / "gut_cmdln.gd").write_text("# gut runner stub\n")
+
+
+@pytest.mark.parametrize("bad", ["res://../evil.gd", "res://..\\evil.gd"])
+async def test_testing_test_file_rejects_uncontained_path(tmp_path: pathlib.Path, bad: str) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    _gut_stub(project)
+    (tmp_path / "evil.gd").write_text("extends GutTest\n")
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_tests", {"test_file": bad}, raise_on_error=False
+        )
+    assert result.is_error
+    assert runner.run_tests_calls == []
+
+
+@pytest.mark.parametrize("bad", ["res://..", "res://..\\"])
+async def test_testing_test_dir_rejects_uncontained_path(tmp_path: pathlib.Path, bad: str) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    _gut_stub(project)
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_tests", {"test_dir": bad}, raise_on_error=False
+        )
+    assert result.is_error
+    assert runner.run_tests_calls == []
+
+
+@pytest.mark.parametrize("bad", ["res://../evil.tscn", "res://..\\evil.tscn", "/etc/evil.tscn"])
+async def test_runtime_scene_rejects_uncontained_path(tmp_path: pathlib.Path, bad: str) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (tmp_path / "evil.tscn").write_text("[gd_scene format=3]\n")
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "runtime"})
+        result = await client.call_tool(
+            "godot_runtime_run_and_capture", {"scene": bad}, raise_on_error=False
+        )
+    assert result.is_error
+    assert runner.runs == []
+
+
+async def test_debug_workflow_scene_rejects_uncontained_path(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (tmp_path / "evil.tscn").write_text("[gd_scene format=3]\n")
+    server, runner = _project_server(project)
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "godot_debug_workflow", {"scene": "res://../evil.tscn"}, raise_on_error=False
+        )
+    assert result.is_error
+    assert runner.runs == []
+
+
+async def test_analysis_scan_dir_rejects_uncontained_path(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "project.godot").write_text("config_version=5\n")
+    server, _ = _project_server(project)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "analysis"})
+        result = await client.call_tool(
+            "godot_analysis_find_orphaned_resources",
+            {"scan_dir": "res://../outside"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert "escapes the project root" in str(result.content)

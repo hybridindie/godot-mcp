@@ -63,7 +63,7 @@ def register_analysis(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> Non
 
     @mcp.tool(meta=READ_ONLY, tags=ANALYSIS)
     @enforce_preconditions
-    async def analyze_signal_flow(scene: str = "") -> SignalFlowResult:
+    async def analyze_signal_flow(scene: ResPath = "") -> SignalFlowResult:
         """Map signal connections declared in scene files (``[connection ...]``): each
         ``{scene, signal, from, to, method}``. Limit to one ``scene`` (a ``res://*.tscn``)
         or omit for the whole project.
@@ -110,7 +110,7 @@ def register_analysis(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> Non
     @mcp.tool(meta=READ_ONLY, tags=ANALYSIS)
     @enforce_preconditions
     async def find_orphaned_resources(
-        scan_dir: str = "res://", resource_types: list[str] | None = None
+        scan_dir: ResPath = "res://", resource_types: list[str] | None = None
     ) -> FindOrphanedResult:
         """Find resource files not referenced by any project file, excluding entry points
         and the ``.godot/`` cache. Optionally filter by Godot type (e.g. ``["Texture2D"]``).
