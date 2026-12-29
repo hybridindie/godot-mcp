@@ -396,8 +396,11 @@ async def test_debug_workflow_scene_rejects_uncontained_path(tmp_path: pathlib.P
     assert runner.runs == []
 
 
-async def test_analysis_scan_dir_rejects_uncontained_path() -> None:
-    server, _ = _build()
+async def test_analysis_scan_dir_rejects_uncontained_path(tmp_path: pathlib.Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "project.godot").write_text("config_version=5\n")
+    server, _ = _project_server(project)
     async with Client(server) as client:
         await client.call_tool("godot_enable_toolset", {"category": "analysis"})
         result = await client.call_tool(
@@ -406,3 +409,4 @@ async def test_analysis_scan_dir_rejects_uncontained_path() -> None:
             raise_on_error=False,
         )
     assert result.is_error
+    assert "escapes the project root" in str(result.content)
