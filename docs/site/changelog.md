@@ -3,10 +3,20 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-12-28
+updated: 2026-12-30
 ---
 
 # Changelog
+
+## 2026.12.30 — Security hardening release
+
+Security hardening across tool gates, filesystem containment, transport, and save/play honesty. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29 categories**; `CONTRACT_VERSION` stays `1`.
+
+- **Containment:** strict link/junction and hardlink policy for VCS snapshots/restores and Python project paths; analysis scans no longer follow links or loop; addon symlink+`..`, recursive walks, scaffold targets, and `uid://` mappings are containment-checked; Windows reserved device names rejected.
+- **Call policy:** coercion failures keep batch escalation; runtime/`executes_code` subcommands escalate approval; project tools and VCS are code-execution flagged; import-asset confirm guard hardened; batch preflight rejects non-string paths.
+- **Network/transport:** non-loopback bridge requires a token; HTTP auth validation applies regardless of transport; import-asset downloads pin validated IPs with proxy env disabled; webhook/bridge URLs redacted from logs/health; export presets cannot start with `-`.
+- **Save & play honesty:** scene saves validate targets and referenced resources before writing, verify writes after saving, report remaining unsaved scripts/resources, make `save_all_scenes` counts truthful, detect post-save redirects, and `run_test_scenario` distinguishes launched/loaded/unconfirmed/failed instead of returning false `played: true`.
+- **VCS:** Git filter names containing `=` neutralized via env-config protocol; Git ≥ 2.31 required; inherited Git env sanitized.
 
 Full release notes live on
 [GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
