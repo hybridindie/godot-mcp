@@ -6,6 +6,12 @@ over-threshold batches). Snapshots are commits on a private
 user's HEAD, branch, index and working tree are untouched by *snapshotting*.
 Restore overwrites the snapshot's files in the worktree (extra files created
 afterwards are left in place and reported).
+
+Both directions enforce the strict project filesystem policy
+(:mod:`mcp_server.fs_policy`): symlinks and Windows junctions anywhere in the
+project tree (internal, external, broken or cyclic) and hardlinked regular files
+are rejected before staging or writing, and restore validates every snapshot
+target and existing path component (including for ``dry_run``).
 """
 
 from __future__ import annotations
@@ -24,6 +30,11 @@ from fastmcp import FastMCP
 from mcp_server.bridge import Bridge
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
+from mcp_server.fs_policy import (
+    FsPolicyError,
+    collect_project_files_strict,
+    validate_existing_target,
+)
 from mcp_server.models.envelope import ErrorCode
 from mcp_server.models.vcs import VcsRestoreResult, VcsSnapshotResult
 from mcp_server.runtime import resolve_project_dir
@@ -220,16 +231,78 @@ async def _tree_files(root: Path, commit: str) -> set[str]:
     return {p for p in out.split("\0") if p}
 
 
-async def _make_snapshot(root: Path, label: str) -> tuple[str, set[str]]:
+def _policy_error(exc: FsPolicyError) -> PreconditionError:
+    return PreconditionError(str(exc), required="fs_policy")
+
+
+async def _validate_project_tree(root: Path) -> set[str]:
+    """Validate every project entry before Git staging (issues #1054/#1055/#1058)."""
+    try:
+        return await asyncio.to_thread(collect_project_files_strict, root)
+    except FsPolicyError as exc:
+        raise _policy_error(exc) from None
+
+
+async def _validate_restore_targets(root: Path, files: set[str]) -> None:
+    """Validate every snapshot target and existing component before any write."""
+
+    def _check() -> None:
+        for rel_path in sorted(files):
+            validate_existing_target(root, rel_path, require_file=True)
+
+    try:
+        await asyncio.to_thread(_check)
+    except FsPolicyError as exc:
+        raise _policy_error(exc) from None
+
+
+async def _make_snapshot(root: Path, label: str, validated: set[str]) -> tuple[str, set[str]]:
     fd, index_path = tempfile.mkstemp(prefix="godot-mcp-index-")
     os.close(fd)
     os.unlink(index_path)
     env = os.environ.copy()
     env["GIT_INDEX_FILE"] = index_path
     try:
+        # With an empty temporary index, this is Git's exact view of the files it
+        # would stage (tracked+untracked minus ignored) without writing anything.
+        rc, out, err = await _git(root, "ls-files", "-z", "-o", "--exclude-standard", env=env)
+        if rc != 0:
+            raise _GitError(f"git ls-files failed: {err.strip()}", required="git")
+        expected = {p for p in out.split("\0") if p}
+        unexpected = expected - validated
+        if unexpected:
+            raise PreconditionError(
+                "Refusing snapshot: Git candidate tree does not match the validated "
+                f"project files ({len(unexpected)} unexpected path(s)): "
+                f"{', '.join(sorted(unexpected)[:5])}.",
+                required="fs_policy",
+            )
         rc, _, err = await _git(root, "add", "-A", "--", ".", env=env)
         if rc != 0:
             raise _GitError(f"git add failed: {err.strip()}", required="git")
+        rc, staged_out, err = await _git(root, "ls-files", "-z", "--cached", env=env)
+        if rc != 0:
+            raise _GitError(f"git ls-files failed: {err.strip()}", required="git")
+        staged = {p for p in staged_out.split("\0") if p}
+        if staged != expected:
+            extra_all = sorted(staged - expected)
+            missing_all = sorted(expected - staged)
+            raise PreconditionError(
+                "Refusing snapshot: staged tree does not match the validated project "
+                f"files (extra={len(extra_all)}: {', '.join(extra_all[:5])}; "
+                f"missing={len(missing_all)}: {', '.join(missing_all[:5])}).",
+                required="fs_policy",
+            )
+        rc, mode_out, err = await _git(root, "ls-files", "-s", "-z", env=env)
+        if rc != 0:
+            raise _GitError(f"git ls-files failed: {err.strip()}", required="git")
+        for record in mode_out.split("\0"):
+            if record.startswith("120000 "):
+                path = record.split("\t", 1)[-1]
+                raise PreconditionError(
+                    f"Refusing snapshot: staged entry '{path}' is a symbolic link.",
+                    required="fs_policy",
+                )
         rc, tree, err = await _git(root, "write-tree", env=env)
         if rc != 0:
             raise _GitError(f"git write-tree failed: {err.strip()}", required="git")
@@ -250,7 +323,14 @@ async def _make_snapshot(root: Path, label: str) -> tuple[str, set[str]]:
         )
         if rc != 0:
             raise _GitError(f"git commit-tree failed: {err.strip()}", required="git")
-        return commit.strip(), await _tree_files(root, commit.strip())
+        tree_files = await _tree_files(root, commit.strip())
+        if tree_files != staged:
+            raise PreconditionError(
+                "Refusing snapshot: committed tree does not match the validated "
+                f"candidate set (tree has {len(tree_files)}, staged {len(staged)}).",
+                required="fs_policy",
+            )
+        return commit.strip(), tree_files
     finally:
         try:
             os.unlink(index_path)
@@ -298,6 +378,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
                     if r.rsplit("/v", 1)[-1].isdigit()
                 ]
                 counter = max(ids, default=0)
+        validated = await _validate_project_tree(root)
         if dry_run:
             files = await _current_files(root)
             return VcsSnapshotResult(
@@ -305,7 +386,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
                 files_snapshotted=len(files),
                 dry_run=True,
             )
-        commit, files = await _make_snapshot(root, label)
+        commit, files = await _make_snapshot(root, label, validated)
         counter += 1
         snapshot_id = f"v{counter}"
         ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
@@ -358,6 +439,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
                 "files": await _tree_files(root, commit),
                 "created_at": None,
             }
+        await _validate_restore_targets(root, set(entry["files"]))
         current = await _current_files(root)
         extra = current - set(entry["files"])
         if dry_run:
@@ -378,9 +460,20 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
             rc, _, err = await _git(root, "read-tree", str(entry["commit"]), env=env)
             if rc != 0:
                 raise _GitError(f"git read-tree failed: {err.strip()}", required="git")
-            rc, _, err = await _git(root, "checkout-index", "-a", "-f", env=env)
+            try:
+                rc, _, err = await _git(root, "checkout-index", "-a", "-f", env=env)
+            except PreconditionError as exc:
+                raise PreconditionError(
+                    "git checkout-index failed after writing began; the working tree may "
+                    f"be partially modified: {exc}",
+                    required="git",
+                ) from None
             if rc != 0:
-                raise _GitError(f"git checkout-index failed: {err.strip()}", required="git")
+                raise _GitError(
+                    "git checkout-index failed after writing began; the working tree may "
+                    f"be partially modified: {err.strip()}",
+                    required="git",
+                )
         finally:
             try:
                 os.unlink(index_path)

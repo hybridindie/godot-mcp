@@ -8,17 +8,32 @@ project dir comes from config and the bridge is a fake.
 
 from __future__ import annotations
 
+import importlib
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastmcp import Client, FastMCP
 
+import mcp_server.tools.vcs as vcs_module
 from mcp_server.bridge import Bridge
 from mcp_server.config import ServerConfig
+from mcp_server.fs_policy import is_link
 from mcp_server.server import create_server
 from tests.fakes import FakeAddonConnection, connector_for
+
+
+def _make_dir_link(link: Path, target: Path) -> None:
+    """Create a directory symlink (POSIX) or a junction (Windows, no privilege)."""
+    if sys.platform == "win32":
+        winapi = importlib.import_module("_winapi")
+        winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -283,3 +298,240 @@ async def test_missing_git_binary_is_refused(
     assert result.is_error
     assert result.structured_content["error"] == "PRECONDITION_FAILED"
     assert result.structured_content["required"] == "git"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_refuses_linked_directory_before_staging(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside_linked"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("external secret", encoding="utf-8")
+    _make_dir_link(repo / "linked", outside)
+
+    async with Client(_server(repo)) as client:
+        for arguments in ({}, {"dry_run": True}):
+            result = await _call(client, "godot_vcs_snapshot", **arguments)
+            assert result.is_error
+            assert result.structured_content["error"] == "PRECONDITION_FAILED"
+            assert result.structured_content["required"] == "fs_policy"
+            hint = result.structured_content["hint"]
+            assert "linked" in hint
+            assert "link" in hint.lower()
+
+    assert _snapshot_refs(repo) == []
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating file symlinks requires elevated privileges or Developer Mode on Windows",
+)
+@pytest.mark.parametrize("kind", ["internal", "broken", "cycle"])
+@pytest.mark.asyncio
+async def test_snapshot_refuses_file_links(tmp_path: Path, kind: str) -> None:
+    repo = _repo(tmp_path)
+    if kind == "internal":
+        os.symlink(repo / "game.gd", repo / "alias.gd")
+        expected = "alias.gd"
+    elif kind == "broken":
+        os.symlink(repo / "missing.gd", repo / "broken.gd")
+        expected = "broken.gd"
+    else:
+        os.symlink(repo / "cycle_b.gd", repo / "cycle_a.gd")
+        os.symlink(repo / "cycle_a.gd", repo / "cycle_b.gd")
+        expected = "cycle_a.gd"
+
+    async with Client(_server(repo)) as client:
+        for arguments in ({}, {"dry_run": True}):
+            result = await _call(client, "godot_vcs_snapshot", **arguments)
+            assert result.is_error
+            assert result.structured_content["required"] == "fs_policy"
+            assert expected in result.structured_content["hint"]
+    assert _snapshot_refs(repo) == []
+
+
+@pytest.mark.asyncio
+async def test_restore_refuses_linked_target_before_writing(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "data").mkdir()
+    (repo / "data" / "file.txt").write_text("v1\n", encoding="utf-8")
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        (repo / "game.gd").write_text("v2\n", encoding="utf-8")
+        outside = tmp_path.parent / f"{tmp_path.name}_outside_data"
+        outside.mkdir()
+        external_file = outside / "file.txt"
+        external_file.write_text("EXTERNAL\n", encoding="utf-8")
+        shutil.rmtree(repo / "data")
+        _make_dir_link(repo / "data", outside)
+
+        for dry_run in (True, False):
+            result = await _call(
+                client,
+                "godot_vcs_restore",
+                snapshot_id=snapshot_id,
+                confirm=True,
+                dry_run=dry_run,
+            )
+            assert result.is_error
+            assert result.structured_content["error"] == "PRECONDITION_FAILED"
+            assert result.structured_content["required"] == "fs_policy"
+            hint = result.structured_content["hint"]
+            assert "data" in hint
+            assert "link" in hint.lower()
+            assert external_file.read_text(encoding="utf-8") == "EXTERNAL\n"
+            assert is_link(repo / "data")
+            assert (repo / "game.gd").read_text(encoding="utf-8") == "v2\n"
+
+
+@pytest.mark.asyncio
+async def test_restore_refuses_directory_replacing_snapshot_file(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "slot").write_text("snapshot content\n", encoding="utf-8")
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        (repo / "slot").unlink()
+        (repo / "slot").mkdir()
+        outside = tmp_path.parent / f"{tmp_path.name}_outside_slot"
+        outside.mkdir()
+        (outside / "a.txt").write_text("keep a", encoding="utf-8")
+        (outside / "b.txt").write_text("keep b", encoding="utf-8")
+        _make_dir_link(repo / "slot" / "ext", outside)
+
+        for dry_run in (True, False):
+            result = await _call(
+                client,
+                "godot_vcs_restore",
+                snapshot_id=snapshot_id,
+                confirm=True,
+                dry_run=dry_run,
+            )
+            assert result.is_error
+            assert result.structured_content["required"] == "fs_policy"
+            assert "slot" in result.structured_content["hint"]
+            assert (outside / "a.txt").read_text(encoding="utf-8") == "keep a"
+            assert (outside / "b.txt").read_text(encoding="utf-8") == "keep b"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating file symlinks requires elevated privileges or Developer Mode on Windows",
+)
+@pytest.mark.parametrize("kind", ["broken", "cycle"])
+@pytest.mark.asyncio
+async def test_restore_refuses_broken_and_cyclic_target_links(tmp_path: Path, kind: str) -> None:
+    repo = _repo(tmp_path)
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        (repo / "game.gd").unlink()
+        if kind == "broken":
+            os.symlink(repo / "missing.gd", repo / "game.gd")
+        else:
+            os.symlink(repo / "cycle_b.gd", repo / "game.gd")
+            os.symlink(repo / "game.gd", repo / "cycle_b.gd")
+
+        for dry_run in (True, False):
+            result = await _call(
+                client,
+                "godot_vcs_restore",
+                snapshot_id=snapshot_id,
+                confirm=True,
+                dry_run=dry_run,
+            )
+            assert result.is_error
+            assert result.structured_content["required"] == "fs_policy"
+            hint = result.structured_content["hint"]
+            assert "game.gd" in hint
+            assert "symbolic link" in hint
+
+
+@pytest.mark.asyncio
+async def test_snapshot_and_restore_refuse_hardlinked_files(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    repo = _repo(project)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("external\n", encoding="utf-8")
+    os.link(outside, repo / "hard.txt")
+
+    async with Client(_server(repo)) as client:
+        for dry_run in (False, True):
+            result = await _call(client, "godot_vcs_snapshot", dry_run=dry_run)
+            assert result.is_error
+            assert result.structured_content["required"] == "fs_policy"
+            hint = result.structured_content["hint"]
+            assert "hardlink" in hint
+            assert "hard.txt" in hint
+    assert _snapshot_refs(repo) == []
+
+    (repo / "hard.txt").unlink()
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        (repo / "game.gd").unlink()
+        os.link(outside, repo / "game.gd")
+        for dry_run in (True, False):
+            result = await _call(
+                client,
+                "godot_vcs_restore",
+                snapshot_id=snapshot_id,
+                confirm=True,
+                dry_run=dry_run,
+            )
+            assert result.is_error
+            assert result.structured_content["required"] == "fs_policy"
+            hint = result.structured_content["hint"]
+            assert "hardlink" in hint
+            assert "game.gd" in hint
+            assert outside.read_text(encoding="utf-8") == "external\n"
+
+
+@pytest.mark.asyncio
+async def test_restore_reports_possible_partial_modification_after_checkout_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        real_git = vcs_module._git
+
+        async def failing_git(
+            project: Path, *args: str, env: dict[str, str] | None = None
+        ) -> tuple[int, str, str]:
+            if args and args[0] == "checkout-index":
+                return 1, "", "simulated I/O error"
+            return await real_git(project, *args, env=env)
+
+        monkeypatch.setattr(vcs_module, "_git", failing_git)
+        result = await _call(client, "godot_vcs_restore", snapshot_id=snapshot_id, confirm=True)
+    assert result.is_error
+    assert result.structured_content["error"] == "PRECONDITION_FAILED"
+    hint = result.structured_content["hint"]
+    assert "checkout-index" in hint
+    assert "partially modified" in hint
+
+
+@pytest.mark.asyncio
+async def test_snapshot_checks_git_view_against_validated_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    real_git = vcs_module._git
+
+    async def sneaky_git(
+        project: Path, *args: str, env: dict[str, str] | None = None
+    ) -> tuple[int, str, str]:
+        if args == ("ls-files", "-z", "-o", "--exclude-standard"):
+            return 0, "game.gd\0sneaky.txt\0", ""
+        return await real_git(project, *args, env=env)
+
+    monkeypatch.setattr(vcs_module, "_git", sneaky_git)
+    async with Client(_server(repo)) as client:
+        result = await _call(client, "godot_vcs_snapshot")
+    assert result.is_error
+    assert result.structured_content["required"] == "fs_policy"
+    assert "sneaky.txt" in result.structured_content["hint"]
+    assert _snapshot_refs(repo) == []
