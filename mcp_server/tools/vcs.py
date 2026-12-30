@@ -273,7 +273,8 @@ async def _make_snapshot(root: Path, label: str, validated: set[str]) -> tuple[s
         if unexpected:
             raise PreconditionError(
                 "Refusing snapshot: Git candidate tree does not match the validated "
-                f"project files ({len(unexpected)} unexpected path(s)).",
+                f"project files ({len(unexpected)} unexpected path(s)): "
+                f"{', '.join(sorted(unexpected)[:5])}.",
                 required="fs_policy",
             )
         rc, _, err = await _git(root, "add", "-A", "--", ".", env=env)
@@ -284,9 +285,11 @@ async def _make_snapshot(root: Path, label: str, validated: set[str]) -> tuple[s
             raise _GitError(f"git ls-files failed: {err.strip()}", required="git")
         staged = {p for p in staged_out.split("\0") if p}
         if staged != expected:
+            extra = sorted(staged - expected)[:5]
+            missing = sorted(expected - staged)[:5]
             raise PreconditionError(
                 "Refusing snapshot: staged tree does not match the validated project "
-                f"files (extra={len(staged - expected)}, missing={len(expected - staged)}).",
+                f"files (extra={extra}, missing={missing}).",
                 required="fs_policy",
             )
         rc, mode_out, err = await _git(root, "ls-files", "-s", "-z", env=env)
