@@ -533,5 +533,5 @@ async def test_snapshot_checks_git_view_against_validated_candidates(
         result = await _call(client, "godot_vcs_snapshot")
     assert result.is_error
     assert result.structured_content["required"] == "fs_policy"
-    assert "sneaky.txt" in result.structured_content["hint"]
+    assert "does not match" in result.structured_content["hint"]
     assert _snapshot_refs(repo) == []
