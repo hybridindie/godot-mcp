@@ -29,6 +29,14 @@ const HELPER_ESCAPING := [
 	"res://C:x.gd",
 	"res://c:x.gd",
 	"res://a:b.gd",
+	"res://ab:c.gd",
+	"res://./C:/x.gd",
+	"res://a/../C:/x.gd",
+	"res://a/C:/x.gd",
+	"res://.. /x.gd",
+	"res://a/.. /x.gd",
+	"res://project.godot.",
+	"res://dir /x.gd",
 	"res://a\\..\\..\\x.gd",
 	"user://x.gd",
 	"/etc/x",
@@ -37,6 +45,9 @@ const HELPER_ESCAPING := [
 	"RES://x",
 	"res://a//..//../x",
 	"res://./../x",
+	"res://CON.gd",
+	"res://sub/nul",
+	"res://COM1.txt",
 ]
 const HELPER_CONTAINED := [
 	"res://",
@@ -46,7 +57,6 @@ const HELPER_CONTAINED := [
 	"res://./x.gd",
 	"res://a//b.gd",
 	"res://a/b/../../c.gd",
-	"res://ab:c.gd",
 	"res://a/..",
 ]
 
@@ -159,6 +169,7 @@ func _initialize() -> void:
 	_test_assign_shader_extension(router, failures)
 	_test_optional_passthrough(router, failures)
 	_test_object_from_json(failures)
+	_test_symlinks(router, failures)
 	_cleanup(failures)
 
 	if failures.is_empty():
@@ -422,6 +433,95 @@ func _test_object_from_json(failures: Array[String]) -> void:
 			if FileAccess.get_file_as_string(probe) != PROBE_RESOURCE:
 				failures.append("%s: touched a file outside the project" % label)
 			DirAccess.remove_absolute(probe)
+
+
+## A symlink inside the project can point outside it; the helper must refuse
+## the path (and every handler that routes through it).
+func _test_symlinks(router: RefCounted, failures: Array[String]) -> void:
+	var target_name := "symlink_target.gd"
+	var target_abs := _probe_dir.path_join(target_name)
+	_write(target_abs, PROBE_TEXT)
+	var suffix := "%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var file_link_name := "mcp_containment_link_%s.gd" % suffix
+	var dir_link_name := "mcp_containment_link_dir_%s" % suffix
+	var root_dir := DirAccess.open("res://")
+	if root_dir == null:
+		failures.append("symlink: could not open res://")
+		return
+	var file_created := root_dir.create_link(target_abs, file_link_name) == OK
+	var dir_created := root_dir.create_link(_probe_dir, dir_link_name) == OK
+	if file_created:
+		var file_path := "res://" + file_link_name
+		var hint := MCPPaths.res_path_error(file_path)
+		if hint.is_empty() or not hint.contains("res://"):
+			failures.append("symlink file '%s': expected refusal, got '%s'" % [file_path, hint])
+		var body: Dictionary = router.call("handle", {
+			"id": "9", "command": "cmd_read_script", "params": {"script_path": file_path},
+		})
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("symlink file '%s': expected VALIDATION_ERROR, got %s" % [file_path, str(body)])
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(file_path))
+	if dir_created:
+		var dir_path := "res://" + dir_link_name
+		var child_path := dir_path + "/" + target_name
+		var hint_dir := MCPPaths.res_path_error(child_path)
+		if hint_dir.is_empty() or not hint_dir.contains("res://"):
+			failures.append("symlink dir '%s': expected refusal, got '%s'" % [dir_path, hint_dir])
+		var hint_dotdot := MCPPaths.res_path_error(dir_path + "/../escape.gd")
+		if hint_dotdot.is_empty() or not hint_dotdot.contains("res://"):
+			failures.append(
+				"symlink dir '%s/../': expected refusal before .. collapse, got '%s'"
+				% [dir_path, hint_dotdot]
+			)
+		var body: Dictionary = router.call("handle", {
+			"id": "10", "command": "cmd_search_files",
+			"params": {"directory": dir_path, "pattern": "*"},
+		})
+		if body.get("ok") != false or str(body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append("symlink dir '%s': expected VALIDATION_ERROR, got %s" % [dir_path, str(body)])
+		var escaping_source := dir_path + "/../" + _probe_dir.get_file() + "/" + target_name
+		var import_target := "res://mcp_containment_uid_import_%s.png" % suffix
+		var import_body: Dictionary = router.call("handle", {
+			"id": "12", "command": "cmd_import_asset",
+			"params": {"source": escaping_source, "target_path": import_target, "overwrite": true},
+		})
+		if import_body.get("ok") != false or str(import_body.get("error", "")) != "VALIDATION_ERROR":
+			failures.append(
+				"symlink+.. import source '%s': expected VALIDATION_ERROR, got %s"
+				% [escaping_source, str(import_body)]
+			)
+		if FileAccess.file_exists(import_target):
+			failures.append("symlink+.. import source copied an outside file into the project")
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(import_target))
+		var tree_body: Dictionary = router.call("handle", {
+			"id": "11", "command": "cmd_get_filesystem_tree",
+			"params": {"directory": "res://", "max_depth": 1},
+		})
+		var tree: Dictionary = tree_body.get("result", {}).get("tree", {}) if tree_body.get("result") is Dictionary else {}
+		for child in tree.get("children", []):
+			if child is Dictionary and str(child.get("path", "")) == dir_path:
+				failures.append("symlink dir '%s' appeared in filesystem tree" % dir_path)
+		var external_ref := _probe_dir.path_join("external_ref.gd")
+		_write(external_ref, "const A = \"res://moved_probe.gd\"\n")
+		var remap: Script = load("res://addons/godot_mcp/mcp_fs_remap.gd")
+		var refs: Array = remap.call("find_referencing_files", "res://moved_probe.gd", "")
+		for ref in refs:
+			if str(ref).contains(dir_link_name):
+				failures.append("symlink dir '%s' leaked into referencing files: %s" % [dir_path, str(ref)])
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(dir_path))
+	# uid:// must resolve through the UID database and be containment-checked.
+	var outside_id := ResourceUID.create_id()
+	ResourceUID.add_id(outside_id, target_abs)
+	var outside_uid := ResourceUID.id_to_text(outside_id)
+	var uid_hint := MCPPaths.optional_res_path_error(outside_uid)
+	if uid_hint.is_empty() or not uid_hint.contains("res://"):
+		failures.append("uid mapping outside project '%s': expected refusal, got '%s'" % [outside_uid, uid_hint])
+	var inside_id := ResourceUID.create_id()
+	ResourceUID.add_id(inside_id, PROJECT_FILE)
+	var inside_uid := ResourceUID.id_to_text(inside_id)
+	var inside_hint := MCPPaths.optional_res_path_error(inside_uid)
+	if not inside_hint.is_empty():
+		failures.append("uid mapping inside project '%s': expected acceptance, got '%s'" % [inside_uid, inside_hint])
 
 
 func _cleanup(failures: Array[String]) -> void:

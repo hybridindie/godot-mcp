@@ -72,6 +72,35 @@ def test_tampered_token_is_refused() -> None:
     assert exc.value.reason == "signature"
 
 
+def test_non_ascii_token_is_refused_without_raising() -> None:
+    clock = [1_000.0]
+    manager = _manager(clock)
+    token, _ = manager.mint("godot_scene_edit_delete_node", {"node_path": "A"})
+    body, _signature = token.rsplit(".", 1)
+    with pytest.raises(ConsentError):
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "A"}, body + ".sécrét")
+    with pytest.raises(ConsentError):
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "A"}, "sécrét.token")
+
+
+def test_replay_cap_fails_closed_without_evicting_live_nonces() -> None:
+    clock = [1_000.0]
+    manager = _manager(clock)
+    manager._MAX_USED = 2
+    tokens = [
+        manager.mint("godot_scene_edit_delete_node", {"node_path": f"N{i}"})[0] for i in range(3)
+    ]
+    for i in range(2):
+        manager.verify("godot_scene_edit_delete_node", {"node_path": f"N{i}"}, tokens[i])
+    with pytest.raises(ConsentError) as exc:
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "N2"}, tokens[2])
+    assert exc.value.reason == "capacity"
+    # The first nonce is still spent; eviction must not reopen its replay window.
+    with pytest.raises(ConsentError) as replay:
+        manager.verify("godot_scene_edit_delete_node", {"node_path": "N0"}, tokens[0])
+    assert replay.value.reason == "replayed"
+
+
 def test_canonical_args_is_stable() -> None:
     assert canonical_args({"b": 2, "a": 1}) == canonical_args({"a": 1, "b": 2})
     assert canonical_args({"a": 1, "confirm": True}) == canonical_args({"a": 1})

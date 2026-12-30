@@ -138,7 +138,9 @@ oversight is the **approval stage**, whose friction the mode sets (see
 guard (`GODOT_MCP_APPROVAL_REQUIRE`, or the `ask`/`auto` modes).
 `mutating`/`destructive` calls — and
 `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
-`evaluate_expression`) — are routed to it. With a webhook
+`evaluate_expression`, and project-executing runtime tools such as
+`run_and_capture`, `run_tests`, `play_scene`, `debug_workflow`,
+`validate_project`, `validate_shader`) — are routed to it. With a webhook
 configured, an **unreachable** webhook now fails **closed** (denies) by default
 (issue #638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true` to opt into fail-open.
 
@@ -206,13 +208,82 @@ injected, exactly like any other gated call.
 ### Path containment
 
 Every file-path parameter is a `ResPath` (a contained `res://` path) — the
-server rejects a missing scheme, an absolute filesystem path, or a `res://../`
-escape at the schema boundary, before the bridge round-trip (#637). The addon's
+server rejects a missing scheme, an absolute filesystem path, a `res://../`
+escape, backslashes, NUL bytes, colons (Windows drives/ADS), and
+trailing-dot/space components at the schema boundary, before the bridge
+round-trip (#637). The addon's
 own `begins_with("res://")` check is not trusted for this. `run_commands`
 sub-commands, which bypass the argument schema, are re-checked by the same
 preflight predicate. Node paths (`Player/Gun`) are not `res://` paths and are
 exempt. `export_project`'s `output_path` is confined to the project dir: a target
 outside it is refused unless `confirm=True`.
+
+### Link and hardlink policy
+
+The project filesystem policy is strict and fail-closed (#1054, #1055, #1058,
+#1059):
+
+- **Links are never followed.** VCS snapshot and restore reject every symlink or
+  Windows junction in the project tree (internal, external, broken and cyclic)
+  with a path-specific error before staging or writing; restore validates every
+  snapshot target and existing component, including for `dry_run`. The static
+  analysis scan skips links instead of following them, indexes each real file
+  once under its canonical `res://` path in deterministic order, and never
+  enters a junction or loop. Windows junction detection works on Python 3.11
+  via reparse-point `lstat` metadata and `Path.is_junction()` on 3.12+.
+- **Hardlinked regular files (`st_nlink > 1`) are rejected** (and skipped by
+  analysis) because a hardlink can alias content reachable outside the project
+  even though its path canonicalizes inside. The Python containment helper
+  refuses them for both reads and writes. Godot's `FileAccess` cannot expose
+  `st_nlink`, so addon-side operations carry that residual limitation; every
+  Python path that touches the project filesystem applies the policy.
+### Scene save containment and verification (#1056-#1064)
+
+Every scene save (`save_scene`, `save_all_scenes`, the composite tools with
+`save=True`, and `extract_scene` with `save_current=True`/its new prefab) runs
+the shared addon guard (`mcp_save_guard.gd`). Before the first write it checks:
+
+- the scene target — must be a regular contained `res://` file (missing,
+  directory, escaping, and any symlinked/junction path component are refused;
+  links are refused **inside and outside** the project);
+- every resource that may be written with the scene — resources referenced by
+  the edited tree (scripts, instanced scenes, `Resource` properties) and
+  `ext_resource` paths in text scenes. Any external/escaping/symlinked target
+  refuses the whole operation before any write (including every scene in
+  `save_all_scenes`, which validates all targets first and saves nothing when
+  one is refused).
+
+After the write each saved scene target is checked again: if it now resolves
+outside the project (or is no longer contained), the call returns an error
+stating that a file **may have been written outside** the project.
+`save_scene`/composite/extract verify the file is a regular file and, when an
+edit was expected, that it changed (or that the editor no longer reports it
+dirty); `saved: true` is never returned for a refused or failed write, and the
+error names the scene and states what edit remains unsaved. `extract_scene`
+applies the post-write check to the new prefab too. `save_all_scenes` counts
+only scenes actually saved and confirmed (clean skipped scenes are excluded) and
+names saved/unsaved scenes on failure; open scenes without a path are refused.
+
+**Residual TOCTOU risk (#1064).** Godot's file API takes paths, not directory
+handles, so no platform lets the addon pin a write to the directory checked
+before the save. Prevention during the write is **not** implemented;
+post-save re-check is detection only (it cannot undo an external write):
+
+| Platform | Before save | During save | Not covered |
+|----------|-------------|-------------|-------------|
+| Linux / macOS | lexical containment + symlink component check (`DirAccess.is_link`) | no prevention; a directory swapped to a symlink and still linked after the write is detected after the save | swap reversed before the second check, resources redirected then restored, editor `@tool`/plugin code writing files, temp files left by a crash |
+| Windows | lexical containment + `DirAccess.is_link` (symlinks and Junctions/reparse points refused) | no prevention; same post-save detection. Godot safe-save writes temp+replace by path, so each step is redirectable | same as above (a held-open file can block a swap in some setups, but no lock/protection files are used) |
+
+Unsaved-content reporting (#1062) is best-effort: scripts are read from
+`ScriptEditor.get_unsaved_files()`, resources referenced by the saved scene from
+`EditorInterface.is_object_edited()`, and dirty scenes from
+`get_unsaved_scenes()` (4.7+). Godot exposes no complete list of unsaved
+resources, so save results report `unsaved_scripts`/`unsaved_resources` and a
+hint when detected, without claiming that unrelated changes were saved. On
+Godot 4.4-4.6 `get_unsaved_scenes()` is unavailable: `save_all_scenes` then
+counts scenes whose file changed (clean untouched scenes are still excluded),
+and cannot distinguish a clean scene from a dirty scene whose write silently
+produced identical bytes.
 
 ## Honesty as safety
 

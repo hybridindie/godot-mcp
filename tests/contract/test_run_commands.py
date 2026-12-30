@@ -419,6 +419,91 @@ async def test_run_commands_path_traversal_subcommand_refused() -> None:
     assert "cmd_run_commands" not in _commands(conn)
 
 
+async def test_run_commands_import_asset_local_source_needs_confirm() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await _enable(client, "composite", "asset_import")
+        refused = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_import_asset",
+                        "params": {
+                            "source": "/etc/passwd",
+                            "target_path": "res://leak.gd",
+                            "confirm": True,
+                        },
+                    }
+                ]
+            },
+            raise_on_error=False,
+        )
+        assert refused.is_error
+        assert refused.structured_content["required"] == "confirm"
+        assert "cmd_run_commands" not in _commands(conn)
+        ok = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_import_asset",
+                        "params": {"source": "/etc/passwd", "target_path": "res://leak.gd"},
+                    }
+                ],
+                "confirm": True,
+            },
+        )
+    assert ok.structured_content["ok_all"] is True
+    assert "cmd_run_commands" in _commands(conn)
+
+
+async def test_run_commands_import_asset_numeric_source_still_needs_confirm() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await _enable(client, "composite", "asset_import")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_import_asset",
+                        "params": {"source": 123, "target_path": "res://a.png"},
+                    }
+                ]
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["required"] == "confirm"
+    assert "cmd_run_commands" not in _commands(conn)
+
+
+async def test_run_commands_import_asset_res_source_is_contained() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await _enable(client, "composite", "asset_import")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_import_asset",
+                        "params": {
+                            "source": "res://../secret.gd",
+                            "target_path": "res://leak.gd",
+                        },
+                    }
+                ],
+                "confirm": True,
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert "source" in str(result.content)
+    assert "cmd_run_commands" not in _commands(conn)
+
+
 async def test_run_commands_unknown_cmd_refused() -> None:
     server, conn = _build()
     async with Client(server) as client:
@@ -468,14 +553,16 @@ async def test_run_commands_batch_with_destructive_entry_is_destructive_to_webho
 
     gate = ApprovalGate(webhook_url="http://hook", poster=approve)
     server, conn = _build(approval=gate)
+    commands = [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}]
     async with Client(server) as client:
         await _enable(client, "composite", "scene_edit")
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_composite_run_commands", "args": {"commands": commands}},
+        )
+        token = described.structured_content["token"]
         await client.call_tool(
-            "godot_composite_run_commands",
-            {
-                "commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}],
-                "confirm": True,
-            },
+            "godot_composite_run_commands", {"commands": commands, "consent": token}
         )
     assert seen["safety_class"] == "destructive"
     assert "cmd_run_commands" in _commands(conn)

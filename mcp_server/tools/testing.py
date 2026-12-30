@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from pathlib import Path
 from typing import Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import TESTING_TAG
 from mcp_server.config import ServerConfig
@@ -40,12 +40,12 @@ from mcp_server.models.testing import (
     ScreenshotDiffResult,
     StressTestResult,
 )
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.qa import ImageCompareError, compare_images, evaluate_assertion, random_input_events
 from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
     READ_ONLY,
-    RUNTIME,
+    RUNTIME_EXECUTES_CODE,
     PreconditionError,
     enforce_preconditions,
     require_godot_binary,
@@ -102,15 +102,32 @@ async def _assert_one(bridge: Bridge, spec: dict[str, Any], timeout_ms: int) -> 
     )
 
 
-async def _wait_connected(bridge: Bridge, timeout_ms: int) -> bool:
-    poll_interval_ms = int(DEFAULT_PROBE_POLL_INTERVAL_SECONDS * 1000)
-    deadline_attempts = max(1, timeout_ms // poll_interval_ms)
-    for _ in range(deadline_attempts):
-        state = await route(bridge, "cmd_get_game_scene_tree", {})
+async def _poll_load_state(bridge: Bridge, timeout_ms: int) -> dict[str, Any]:
+    """Poll until the runtime probe connects, the game stops, or setup_ms expires.
+
+    Returns ``{"connected", "playing", "stopped"}``. The probe connecting is the
+    only confirmation of a loaded scene available through the editor API; a
+    running game without the probe stays unconfirmed rather than being reported
+    as loaded (#1061).
+    """
+    interval = DEFAULT_PROBE_POLL_INTERVAL_SECONDS
+    deadline = asyncio.get_event_loop().time() + max(0, timeout_ms) / 1000
+    while True:
+        try:
+            state = await route(bridge, "cmd_get_game_scene_tree", {})
+        except AgentToolError as exc:
+            if exc.required == "play_session":
+                return {"connected": False, "playing": False, "stopped": True}
+            raise
         if state.get("connected"):
-            return True
-        await asyncio.sleep(DEFAULT_PROBE_POLL_INTERVAL_SECONDS)
-    return False
+            return {"connected": True, "playing": True, "stopped": False}
+        playing = bool((await route(bridge, "cmd_is_playing", {})).get("playing"))
+        if not playing:
+            return {"connected": False, "playing": False, "stopped": True}
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            return {"connected": False, "playing": True, "stopped": False}
+        await asyncio.sleep(min(interval, remaining))
 
 
 def _require_test_folder(project_dir: str, test_dir: str, required: str) -> None:
@@ -119,7 +136,14 @@ def _require_test_folder(project_dir: str, test_dir: str, required: str) -> None
     ``required`` names the argument the caller actually used (``test_path`` vs
     ``test_dir``), so the recovery hint points at the right parameter (#798).
     """
-    folder = Path(project_dir) / test_dir.removeprefix("res://")
+    try:
+        folder = contained_project_path(project_dir, test_dir)
+    except ValueError as exc:
+        raise PreconditionError(
+            str(exc),
+            required=required,
+            error=ErrorCode.VALIDATION_ERROR,
+        ) from None
     if not folder.is_dir():
         raise PreconditionError(
             f"No test folder at '{test_dir}'.",
@@ -157,7 +181,15 @@ def _resolve_test_target(
     if mode == "file":
         if not (target.startswith("res://") and target.endswith(".gd")):
             raise PreconditionError(f"{required} must be a res:// .gd path.", required=required)
-        if not (Path(project_dir) / target.removeprefix("res://")).is_file():
+        try:
+            target_path = contained_project_path(project_dir, target)
+        except ValueError as exc:
+            raise PreconditionError(
+                str(exc),
+                required=required,
+                error=ErrorCode.VALIDATION_ERROR,
+            ) from None
+        if not target_path.is_file():
             raise PreconditionError(
                 f"No test file at '{target}'.",
                 required=required,
@@ -171,17 +203,21 @@ def _resolve_test_target(
 
 def _gut_present(project_dir: str) -> bool:
     """True when the project has GUT installed (its command-line runner exists)."""
-    return (Path(project_dir) / "addons" / "gut" / "gut_cmdln.gd").is_file()
+    try:
+        runner = contained_project_path(project_dir, "res://addons/gut/gut_cmdln.gd")
+    except ValueError:
+        return False
+    return runner.is_file()
 
 
 def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: Runner) -> None:
     """Register the testing / QA tools."""
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     @enforce_preconditions
     async def run_tests(
-        test_dir: str = "res://test",
-        test_file: str = "",
+        test_dir: ResPath = "res://test",
+        test_file: ResPath = "",
         test_path: ResPath = "",
         timeout_seconds: TimeoutSeconds = DEFAULT_TEST_RUN_TIMEOUT_SECONDS,
         *,
@@ -241,45 +277,67 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
             timeout_ms,
         )
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     async def run_test_scenario(
-        scene: str = "",
+        scene: ResPath = "",
         events: list[dict[str, Any]] | None = None,
         assertions: list[dict[str, Any]] | None = None,
         setup_ms: DelayMs = DEFAULT_TEST_SETUP_MS,
         settle_ms: DelayMs = DEFAULT_TEST_SETTLE_MS,
         stop_after: bool = True,
     ) -> ScenarioResult:
-        """Run a play-test: play ``scene`` (or the main scene), wait ``setup_ms`` for the
-        probe, play the ``events`` input sequence, wait ``settle_ms``, then evaluate each
-        assertion (``{node_path, property, expected, op}``). Stops the run afterward
-        unless ``stop_after`` is false. Returns per-assertion results and an overall pass.
+        """Run a play-test: play ``scene`` (or main), wait ``setup_ms``, play ``events``,
+        wait ``settle_ms``, evaluate ``assertions``. ``played`` is True only when the probe
+        confirms the scene loaded (``launched`` = process started; no probe ->
+        ``load_state="unconfirmed"``, ``played=False``). Unloadable/missing/unset scenes
+        error naming the scene.
         """
-        await route(bridge, "cmd_play_scene", {"scene_path": scene})
-        connected = await _wait_connected(bridge, setup_ms)
-        if not connected:
+        play = await route(bridge, "cmd_play_scene", {"scene_path": scene})
+        target = str(play.get("scene") or scene or "<main scene>")
+        state = await _poll_load_state(bridge, setup_ms)
+        if state["connected"]:
+            if events:
+                await route(bridge, "cmd_play_input_sequence", {"events": events, "delay_ms": 16})
+            await asyncio.sleep(settle_ms / 1000)
+            results = [await _assert_one(bridge, spec, 1500) for spec in (assertions or [])]
             if stop_after:
                 await route(bridge, "cmd_stop_scene", {})
             return ScenarioResult(
-                passed=False,
+                passed=all(r.passed for r in results),
                 played=True,
-                connected=False,
-                error="runtime probe never connected (add the godot_mcp probe autoload).",
+                launched=True,
+                scene_loaded=True,
+                load_state="loaded",
+                scene=target,
+                connected=True,
+                assertions=results,
             )
-        if events:
-            await route(bridge, "cmd_play_input_sequence", {"events": events, "delay_ms": 16})
-        await asyncio.sleep(settle_ms / 1000)
-        results = [await _assert_one(bridge, spec, 1500) for spec in (assertions or [])]
+        if state["stopped"]:
+            if stop_after:
+                await route(bridge, "cmd_stop_scene", {})
+            raise ToolError(
+                f"Scene '{target}' failed to load: the game process stopped during the "
+                f"{setup_ms}ms setup window before the runtime probe connected."
+            )
         if stop_after:
             await route(bridge, "cmd_stop_scene", {})
         return ScenarioResult(
-            passed=all(r.passed for r in results),
-            played=True,
-            connected=True,
-            assertions=results,
+            passed=False,
+            played=False,
+            launched=True,
+            scene_loaded=None,
+            load_state="unconfirmed",
+            scene=target,
+            connected=False,
+            error=(
+                f"Scene '{target}' load could not be confirmed within {setup_ms}ms: the game "
+                "launched but the runtime probe never connected."
+            ),
+            hint="Add the godot_mcp runtime probe autoload (mcp_runtime_probe.gd) to confirm "
+            "scene loading, or increase setup_ms.",
         )
 
-    @mcp.tool(meta=RUNTIME, tags=TESTING)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)
     async def run_stress_test(
         iterations: StressIterations = DEFAULT_STRESS_ITERATIONS,
         actions: list[str] | None = None,

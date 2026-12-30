@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastmcp import Context, FastMCP
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import RUNTIME_TAG
 from mcp_server.config import ServerConfig
@@ -17,9 +18,10 @@ from mcp_server.defaults import (
     DEFAULT_RUN_TIMEOUT_SECONDS,
 )
 from mcp_server.models.runtime import RunCaptureResult
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.safety import (
-    RUNTIME,
+    RUNTIME_EXECUTES_CODE,
     enforce_preconditions,
     require_godot_binary,
 )
@@ -29,10 +31,10 @@ from mcp_server.tools._progress import safe_info, safe_progress
 def register_runtime(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: Runner) -> None:
     """Register the runtime-loop tool."""
 
-    @mcp.tool(meta=RUNTIME, tags={RUNTIME_TAG}, task=True)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags={RUNTIME_TAG}, task=True)
     @enforce_preconditions
     async def run_and_capture(
-        scene: str | None = None,
+        scene: ResPath | None = None,
         timeout_seconds: TimeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS,
         *,
         ctx: Context,
@@ -49,6 +51,11 @@ def register_runtime(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
         """
         require_godot_binary(runner.binary)
         project_dir = await resolve_project_dir(bridge, config)
+        if scene:
+            try:
+                contained_project_path(project_dir, scene)
+            except ValueError as exc:
+                raise AgentToolError("VALIDATION_ERROR", str(exc)) from None
         await safe_info(
             ctx, f"Running {scene or 'main scene'} headless (timeout {timeout_seconds:g}s)…"
         )

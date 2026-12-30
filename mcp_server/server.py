@@ -25,13 +25,14 @@ from fastmcp_tasks import TasksExtension
 from mcp_server.approval_middleware import GuardApprover
 from mcp_server.approval_mode import ApprovalPolicy, is_loosening, parse_approval_mode
 from mcp_server.bridge import Bridge
+from mcp_server.bridge_helpers import redact_url
 from mcp_server.call_policy import CallPolicyMiddleware, CallServices
 from mcp_server.capabilities import STATIC_CAPABILITY, apply_capability
 from mcp_server.config import ServerConfig
 from mcp_server.consent import ConsentManager
 from mcp_server.diagnostics import register_diagnostics
 from mcp_server.http_auth import ConstantTimeStaticTokenVerifier
-from mcp_server.logging_setup import install_proactor_reset_demotion
+from mcp_server.logging_setup import install_proactor_reset_demotion, suppress_http_client_logging
 from mcp_server.prompts import register_prompts
 from mcp_server.resources.context import register_resources
 from mcp_server.runtime import GodotRunner, Runner
@@ -124,6 +125,13 @@ def create_server(
 ) -> FastMCP:
     """Create the FastMCP server, wiring the bridge and registering tools."""
     config = config or ServerConfig()
+    # #1022: enforce the remote-HTTP token+TLS rule at server construction, not
+    # only in main.py, so embedders cannot serve an unsafe HTTP config.
+    config.validate_http_auth()
+    config.bridge.validate_auth()
+    # Embedders may not call configure_logging(); still keep webhook URLs out
+    # of httpx2's INFO request log.
+    suppress_http_client_logging()
     # #636: default the HTTP Host/Origin guard on before any HTTP app is built.
     _apply_http_host_origin_protection(config)
     bridge = bridge or Bridge(config.bridge)
@@ -231,17 +239,18 @@ def create_server(
         # #655: retry a bind failure with backoff (a port can be briefly held by a
         # just-closed listener); if it still fails, record the cause on the bridge
         # so godot_health_check surfaces it instead of a silent permanent gap.
+        bridge_url = redact_url(config.bridge.url)
         for attempt in range(1, 4):
             try:
                 await bridge.serve()
                 bridge.bind_error = None
-                logger.info("bridge listening for the editor", extra={"url": config.bridge.url})
+                logger.info("bridge listening for the editor", extra={"url": bridge_url})
                 break
             except OSError as exc:
                 bridge.bind_error = str(exc)
                 logger.warning(
                     "bridge could not bind %s (attempt %d/3; another server may own it): %s",
-                    config.bridge.url,
+                    bridge_url,
                     attempt,
                     exc,
                 )

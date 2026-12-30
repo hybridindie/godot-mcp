@@ -33,7 +33,7 @@ from mcp_server.models.runtime_session import (
     PlayResult,
 )
 from mcp_server.paths import ResPath
-from mcp_server.safety import READ_ONLY, RUNTIME
+from mcp_server.safety import READ_ONLY, RUNTIME, RUNTIME_EXECUTES_CODE
 from mcp_server.tools._route import poll_ready, route
 
 RUNTIME_SET = {RUNTIME_TAG}
@@ -42,7 +42,7 @@ RUNTIME_SET = {RUNTIME_TAG}
 def register_runtime_session(mcp: FastMCP, bridge: Bridge) -> None:
     """Register the play-control + live-inspection tools."""
 
-    @mcp.tool(meta=RUNTIME, tags=RUNTIME_SET)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=RUNTIME_SET)
     async def play_scene(scene_path: ResPath = "") -> PlayResult:
         """Run the game from the editor: play ``scene_path`` (``res://*.tscn``) or
         the project's main scene when omitted. The game connects to the editor

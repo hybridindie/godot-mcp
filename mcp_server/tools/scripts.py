@@ -17,6 +17,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import SCRIPTS_TAG
 from mcp_server.config import ServerConfig
@@ -29,7 +30,7 @@ from mcp_server.models.scripts import (
     WriteScriptResult,
 )
 from mcp_server.output import paginate
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.runtime import Runner, resolve_project_dir
 from mcp_server.safety import (
     MUTATING,
@@ -186,6 +187,10 @@ def register_scripts(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
                 "build (Phase 2); until then there is no in-MCP C# validation."
             )
         project_dir = await resolve_project_dir(bridge, config)
+        try:
+            contained_project_path(project_dir, script_path)
+        except ValueError as exc:
+            raise AgentToolError("VALIDATION_ERROR", str(exc)) from None
         # #453: the check's subprocess reads global_script_class_cache.cfg from
         # disk, and the editor's scan after a write (issue #417) is asynchronous.
         # Wait — bounded — for the scan to flush so the read is deterministic;

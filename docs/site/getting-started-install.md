@@ -19,7 +19,7 @@ uv tool install godot-editor-mcp    # or: pip install godot-editor-mcp
 godot-editor-mcp                    # starts the MCP server over stdio
 ```
 
-That installs the current release (`2026.12.28.1`, Godot 4.8 validated). The Godot
+That installs the current release (`2026.12.30`, Godot 4.8 validated). The Godot
 4.4 floor is unchanged; the 4.8-only tools report `UNSUPPORTED` on 4.4–4.7.
 Matching addon: **[Which version?](which-version.md)**.
 

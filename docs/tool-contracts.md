@@ -34,7 +34,8 @@ Every `@mcp.tool()`:
   (issue #221). Pass-through geometry/identifiers (coordinates, node/port ids) stay unbounded.
 - **Confines file paths** (issue #637): every `res://` file/directory parameter is typed
   `mcp_server.paths.ResPath`, which rejects a missing scheme, an absolute filesystem path,
-  and a `res://../` escape at the schema boundary. `run_commands` sub-commands (which bypass
+  a `res://../` escape, backslashes, NUL bytes, colons (Windows drive/ADS), and
+  trailing-dot/space components at the schema boundary. `run_commands` sub-commands (which bypass
   the argument schema) are re-checked by the same predicate in `tools/_route.py`. Node paths
   (`Player/Gun`) are **not** `res://` paths and are exempt. `export_project.output_path` is
   confined to the project dir — a target outside it is refused unless `confirm=True`. An
@@ -523,10 +524,10 @@ UndoRedo-wrapped `cmd_*` handler and runs preconditions first.
 | `godot_scene_edit_delete_node` | `node_path, confirm=False` | `DeleteNodeResult { node_path, deleted, persisted, reason?, hint? }` | **`destructive`** |
 | `godot_scene_edit_attach_script` | `node_path, script_path` | `AttachScriptResult { node_path, script_path, attached }` | `mutating` |
 | `godot_scene_edit_connect_signal` | `source_path, signal_name, target_path, method_name` | `ConnectSignalResult { …, connected }` | `mutating` |
-| `godot_scene_edit_save_scene` | — | `SaveSceneResult { path?, saved }` | `mutating` |
+| `godot_scene_edit_save_scene` | — | `SaveSceneResult { path?, saved, unsaved_scripts[], unsaved_resources[], hint }` | `mutating` |
 | `godot_scene_edit_create_scene` | `root_type, scene_path` | `CreateSceneResult { scene_path, root_type, created }` | `mutating` |
 | `godot_scene_edit_instance_scene` | `parent_path, scene_path, name=""` | `InstanceSceneResult { node_path, scene_path, instanced, persisted, reason?, hint? }` | `mutating` |
-| `godot_scene_edit_extract_scene` | `node_path, scene_path, replace_with_instance=False, save_current=False` | `ExtractSceneResult { node_path, scene_path, extracted, replaced, saved, node_count, instance_path?, persisted, reason?, hint? }` | `mutating` |
+| `godot_scene_edit_extract_scene` | `node_path, scene_path, replace_with_instance=False, save_current=False` | `ExtractSceneResult { node_path, scene_path, extracted, replaced, saved, node_count, instance_path?, persisted, reason?, hint?, unsaved_scripts[], unsaved_resources[] }` | `mutating` |
 | `godot_scene_edit_set_editable_children` | `node_path, editable=True` | `SetEditableChildrenResult { node_path, editable, persisted, reason?, hint? }` | `mutating` |
 
 `godot_scene_edit_rename_node` refuses (`VALIDATION_ERROR`) the renames the editor itself refuses
@@ -569,7 +570,9 @@ built-in type>)`, then `attach_script` on the root.
     the original subtree and instances the new prefab in place in **one** UndoRedo action (undo
     restores the original subtree wholesale; the instance root keeps its name and sibling index).
     `save_current=True` saves the edited scene after the extract, so the prefab + (possibly replaced)
-    tree land on disk together. `dry_run=True` routes a read-only `preview` to the addon: the same
+    tree land on disk together; it validates the current scene target/resources before any write and
+    returns an error naming the scene (and what was already written/changed) if that save fails.
+    `dry_run=True` routes a read-only `preview` to the addon: the same
     refusals the real run applies + the `node_count` that would be extracted, and nothing is written.
     Refusals (#477 family, all structured `VALIDATION_ERROR` with a hint): a subtree from a
     non-editable instanced scene ("Open '<source>' and extract there, or enable Editable Children"),
@@ -604,7 +607,7 @@ Editor session management. `godot_scene_edit_reload_scene` discards unsaved chan
 | `godot_scene_edit_close_scene` | `scene_path="", confirm=False` | `CloseSceneResult { scene_path, closed }` | **`destructive`** |
 | `godot_scene_edit_reload_scene` | `scene_path, confirm=False` | `ReloadSceneResult { scene_path, reloaded }` | **`destructive`** |
 | `godot_scene_edit_rescan_filesystem` | — | `RescanFilesystemResult { scanned, scanning }` | `runtime` |
-| `godot_scene_edit_save_all_scenes` | — | `SaveAllScenesResult { saved, count }` | `mutating` |
+| `godot_scene_edit_save_all_scenes` | — | `SaveAllScenesResult { saved, count, saved_scenes[], unsaved_scenes[], unsaved_scripts[], unsaved_resources[], hint }` | `mutating` |
 | `godot_scene_edit_list_open_scenes` | — | `ListOpenScenesResult { scenes[{path}] }` | `read_only` |
 | `godot_scene_edit_select_nodes` | `node_paths: str[]` | `SelectNodesResult { scene_path, selected[], count }` | `mutating` |
 
@@ -616,6 +619,15 @@ first to keep edits. `godot_scene_edit_reload_scene` requires
 the scene to already be open. `godot_scene_edit_select_nodes` replaces the current editor
 selection with the resolved nodes. All accept `dry_run: bool = False` (the
 destructive tools also accept `confirm`).
+
+`godot_scene_edit_save_all_scenes` validates every open scene target and its
+resources first (a refused target saves nothing), then verifies each dirty scene
+file after saving; `count` is the number of scenes actually saved and confirmed
+(clean skipped scenes are excluded) and `saved_scenes` names them. Any failure
+returns an error naming the saved and unsaved scenes; open scenes without a path
+are refused. Remaining unsaved scripts/resources are reported honestly (#1062/#1063).
+`godot_scene_edit_save_scene` fails with an error naming the scene if its target
+or referenced resources are refused or the file was not actually written (#1056/#1057/#1060/#1064).
 
 `godot_scene_edit_rescan_filesystem` triggers `EditorFileSystem.scan()` so external file
 edits (made by other tools/agents/git) are picked up (#486). Non-destructive — the scan
@@ -697,11 +709,11 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
-| `godot_asset_import_asset` | `source: str`, `target_path: str`, `options?: dict`, `wait_for_scan: bool = false`, `timeout_ms: int = 5000` | `ImportAssetResult { imported, target_path, detected_type, scan_complete, loop_applied, scan_deferred }` | `mutating` |
+| `godot_asset_import_asset` | `source: str`, `target_path: str`, `options?: dict`, `confirm: bool = false`, `wait_for_scan: bool = false`, `timeout_ms: int = 5000` | `ImportAssetResult { imported, target_path, detected_type, scan_complete, loop_applied, scan_deferred }` | `mutating` |
 | `godot_asset_import_create_material_from_textures` | `albedo?, normal?, roughness?, metallic?, ao?, emission?, emission_enabled?, path?, dry_run=False` | `CreateMaterialResult { material_path, created, channels_set }` | `mutating` |
 | `godot_asset_import_get_status` | `target_path: str`, `wait_ms: int = 0` | `ImportStatusResult { imported, last_modified?, type? }` | `read_only` |
 
-`godot_asset_import_asset` auto-detects the Godot type from the file extension (`.png`→`Texture2D`, `.glb`→`PackedScene`, `.wav`→`AudioStreamWAV`, etc.). When `source` is an HTTP(S) URL it is downloaded via `httpx2` with a 60-second timeout, then copied to `target_path` (must start with `res://`). The response is streamed to disk in 64 KiB chunks to avoid buffering the entire payload in memory. The `options` dict may contain `overwrite` (bool, default `false`) and `import_settings` (dict, e.g. `{"type": "Texture2D", "compress": "lossy"}`). For a `.wav`, `import_settings` may carry the AudioStreamWAV loop config `{"loop_mode": 1, "loop_begin": 0, "loop_end": N}` (#418): the params land in the `.import` sidecar and the file is reimported — `loop_applied` in the result reports whether the loop config was applied (looping music/ambience is then expressible end-to-end through the MCP surface). The editor filesystem scan is triggered after copy so Godot imports the file — but the scan is **asynchronous**: `imported: true` means the copy landed, not that import artifacts exist yet. Godot coalesces `scan()` calls, so a scan issued while one is already in flight is dropped; the addon therefore defers and re-issues one when the in-flight scan finishes (#628), reporting `scan_deferred: true` for that call — the import still lands, just a scan cycle later (the plugin's status timer drains the deferred scan). With `wait_for_scan: true` the server polls `cmd_get_import_status` (250 ms steps, up to `timeout_ms`) and reports `scan_complete: true` only once the `.import` sidecar exists (default `false` keeps the old immediate behavior; `scan_complete` is then always `false`). Likewise `godot_asset_import_get_status` accepts `wait_ms` to poll before returning, so agents do not have to hand-roll retry loops after an import (issue #400).
+`godot_asset_import_asset` auto-detects the Godot type from the file extension (`.png`→`Texture2D`, `.glb`→`PackedScene`, `.wav`→`AudioStreamWAV`, etc.). A local filesystem `source` outside `res://` requires `confirm=True`; a `res://` source must stay inside the project. When `source` is an HTTP(S) URL it is downloaded via `httpx2` with a 60-second timeout, then copied to `target_path` (must start with `res://`). URL downloads refuse private/local addresses (including redirects to them), cap redirects at 5 and payloads at 100 MiB, and stream to disk in 64 KiB chunks to avoid buffering the entire payload in memory. The `options` dict may contain `overwrite` (bool, default `false`) and `import_settings` (dict, e.g. `{"type": "Texture2D", "compress": "lossy"}`). For a `.wav`, `import_settings` may carry the AudioStreamWAV loop config `{"loop_mode": 1, "loop_begin": 0, "loop_end": N}` (#418): the params land in the `.import` sidecar and the file is reimported — `loop_applied` in the result reports whether the loop config was applied (looping music/ambience is then expressible end-to-end through the MCP surface). The editor filesystem scan is triggered after copy so Godot imports the file — but the scan is **asynchronous**: `imported: true` means the copy landed, not that import artifacts exist yet. Godot coalesces `scan()` calls, so a scan issued while one is already in flight is dropped; the addon therefore defers and re-issues one when the in-flight scan finishes (#628), reporting `scan_deferred: true` for that call — the import still lands, just a scan cycle later (the plugin's status timer drains the deferred scan). With `wait_for_scan: true` the server polls `cmd_get_import_status` (250 ms steps, up to `timeout_ms`) and reports `scan_complete: true` only once the `.import` sidecar exists (default `false` keeps the old immediate behavior; `scan_complete` is then always `false`). Likewise `godot_asset_import_get_status` accepts `wait_ms` to poll before returning, so agents do not have to hand-roll retry loops after an import (issue #400).
 
 `godot_asset_import_create_material_from_textures` creates a `StandardMaterial3D`, assigns every non-empty texture channel that exists in the project, and saves the material as a `.tres`. The default `path` is `res://materials/generated_{rand}.tres`. Only channels with a valid `res://` texture path are included in `channels_set`. Both mutating tools accept `dry_run: bool = False` and echo it in the result (sending no change when true).
 
@@ -789,10 +801,13 @@ parameter, or a non-default parameter after a default one is rejected with a
 reason and line number. Optional parameters carry their default in the schema and
 must be trailing.
 
-Safety is per function: `safety=read_only|mutating|destructive` in the tag
-(default `mutating`). `mutating`/`destructive` gain `dry_run`; `destructive` also
-requires `confirm=True` — enforced **server-side** before any bridge call, like
-every other tool. Execution is `load(script).new()` + `callv`, so project tool
+Safety is per function: `safety=mutating|destructive` in the tag (default
+`mutating`). A project-declared `read_only` is escalated to `mutating`: project
+code executes in the editor process and cannot be trusted to be side-effect-free.
+`mutating`/`destructive` gain `dry_run`; `destructive` also requires
+`confirm=True` — enforced **server-side** before any bridge call, like every
+other tool. A tool name colliding with an existing tool is rejected instead of
+shadowing it. Execution is `load(script).new()` + `callv`, so project tool
 scripts should extend `RefCounted`; **each function owns its own undo behavior**
 (the addon does not wrap project-tool calls in `EditorUndoRedoManager`), so a
 mutating project tool should make its edits undoable itself or report
@@ -1180,9 +1195,9 @@ support `dry_run`; `save=True` also saves the scene (a file write after the undo
 
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
-| `godot_composite_compose_node` | `parent_path, node_type, node_name, properties?, script_path?, children?, save=False, dry_run=False` | `ComposeNodeResult { node_path, created, children[], script_attached, properties_set[], saved }` | `mutating` |
-| `godot_composite_batch_create_nodes` | `parent_path, node_type, names[], properties?, save=False, dry_run=False` | `BatchCreateNodesResult { created[], count, saved, undoable, hint? }` | `mutating` |
-| `godot_composite_apply_node_edits` | `edits[] ({node_path, properties}), save=False, dry_run=False` | `ApplyNodeEditsResult { edited[], skipped[], count, saved, undoable, hint?, persistence[] }` | `mutating` |
+| `godot_composite_compose_node` | `parent_path, node_type, node_name, properties?, script_path?, children?, save=False, dry_run=False` | `ComposeNodeResult { node_path, created, children[], script_attached, properties_set[], saved, unsaved_scripts[], unsaved_resources[], hint? }` | `mutating` |
+| `godot_composite_batch_create_nodes` | `parent_path, node_type, names[], properties?, save=False, dry_run=False` | `BatchCreateNodesResult { created[], count, saved, undoable, hint? }` (+ `unsaved_scripts[]`, `unsaved_resources[]`) | `mutating` |
+| `godot_composite_apply_node_edits` | `edits[] ({node_path, properties}), save=False, dry_run=False` | `ApplyNodeEditsResult { edited[], skipped[], count, saved, undoable, hint?, persistence[] }` (+ `unsaved_scripts[]`, `unsaved_resources[]`) | `mutating` |
 | `godot_composite_run_commands` | `commands[] ({command, params}), stop_on_error=True, confirm=False, dry_run=False` | `RunCommandsResult { results[] ({command, ok, result?, error?, hint?}), ok_all, count, planned[], plan[] ({command, tool, toolset, safety_class}), dry_run, aborted_at?, skipped_count?, hint? }` | `mutating` |
 
 Every result model also carries `dry_run` (true on a preview), as for all `dry_run`-aware tools.
@@ -1190,6 +1205,9 @@ Every result model also carries `dry_run` (true on a preview), as for all `dry_r
 - `godot_composite_compose_node` replaces create_node + set_node_property(s) + attach_script + child
   creation; `children` is a list of `{node_type, node_name, properties?}` parented under
   the new node. The node, its config, and its children commit as one action.
+- With `save=True`, a refused/failed save returns an error naming the scene and
+  stating that the edit was already applied and remains unsaved; a successful
+  save reports any remaining `unsaved_scripts`/`unsaved_resources` (#1060/#1062).
 - `godot_composite_batch_create_nodes` creates many same-typed nodes (each with the same `properties`).
 - `godot_composite_apply_node_edits` sets many properties across many existing nodes; a node missing a
   property is reported under `skipped` (the rest still apply).
@@ -1251,6 +1269,9 @@ answers `godot_mcp:` debugger queries. Play control is `runtime`; reads are `rea
 | `godot_runtime_get_game_output` | `since_seq=0` | `GameOutputResult { playing, connected, entries[] ({seq, kind, text, time_ms}), next_seq, total, dropped, ready, reason? }` (read_only) |
 
 `godot_runtime_play_scene` runs `scene_path` (a `res://*.tscn`) or the main scene when omitted.
+It validates the target before launch (unset main scene → `PRECONDITION_FAILED`, missing file →
+`RESOURCE_NOT_FOUND`, corrupt/unloadable scene → `VALIDATION_ERROR`, naming the scene) and errors
+if the editor did not enter a play session (#1061).
 `godot_runtime_get_game_scene_tree` returns the *running* game's live tree (`GameNode { name, type,
 path, children }`) from the probe; with no play session it is a `PRECONDITION_FAILED`
 (`required=play_session`), and when playing without the probe it returns
@@ -1518,7 +1539,7 @@ screenshot diff are `read_only`.
 |------|--------|---------|
 | `godot_testing_run_tests` | `test_dir="res://test", test_file="", test_path="", timeout_seconds=120.0` | `RunTestsResult { ran, framework, framework_absent, passed, failed, total, failures[{test, file, line, message}], timed_out, exit_code, raw_summary }` |
 | `godot_testing_assert_node_state` | `node_path, property, expected, op="==", timeout_ms=1500` | `AssertionResult { …, actual, passed, error }` |
-| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, connected, assertions[] }` |
+| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, launched, scene_loaded?, load_state, scene, connected, assertions[], error, hint }` |
 | `godot_testing_run_stress_test` | `iterations=100, actions[], seed=0, delay_ms=8` | `StressTestResult { survived, iterations, playing_after, seed }` |
 | `godot_testing_compare_screenshots` | `image_a, image_b (base64 PNG), tolerance=0.0` | `ScreenshotDiffResult { same_size, diff_pixels, diff_ratio, mean_abs_diff, match }` |
 
@@ -1527,7 +1548,11 @@ screenshot diff are `read_only`.
 `godot_testing_assert_node_state` reads a live property (one sample via the runtime probe) and compares
 with `op` (==, !=, <, <=, >, >=, contains, approx). `godot_testing_run_test_scenario` plays a scene,
 runs an input sequence, then evaluates `{node_path, property, expected, op}` assertions
-and stops the run. `godot_testing_run_stress_test` fuzzes the running game with seeded random input
+and stops the run. `played` is true only when the runtime probe confirms the scene loaded
+(`load_state="loaded"`); without the probe the game may be `launched=true` while
+`played=false`, `scene_loaded=null`, `load_state="unconfirmed"`; an unloadable/missing/unset
+scene (or one whose process stops before the probe connects) returns an error naming the scene (#1061).
+`godot_testing_run_stress_test` fuzzes the running game with seeded random input
 (keys / input-map actions / "click") and reports whether it survived (still playing).
 `godot_testing_compare_screenshots` does a per-pixel diff (via `pypng`) of two base64 PNGs — e.g. from
 `godot_editor_capture_screenshot` or saved baselines — with a per-channel `tolerance`.
@@ -1674,7 +1699,7 @@ On the first exchange with a connected editor the server fetches the addon's sel
 
 The addon sends a hello immediately after connecting — `cmd_peer_hello` `{project_path, godot_version, addon_version}` — a control envelope the server consumes without replying. The identity is exposed as `godot_get_server_info.bridge.peer_identity`, so the connected editor's project path is visible even before any command round-trip, and a second editor instance is diagnosable: the server logs a structured `bridge peer replaced` entry naming the previous peer's project path (or `unknown` for a pre-hello addon) when a new peer takes over. A pre-hello addon (older release) is marked identity-unknown (`peer_identity: None`), never refused.
 
-`godot_debug_workflow` aggregates multiple read-only checks — parse errors across all `.gd` files, active scene tree, headless run capture, and bridge state — into a unified report with actionable findings and suggestions.
+`godot_debug_workflow` aggregates diagnostics — parse errors across all `.gd` files, active scene tree, headless run capture, and bridge state — into a unified report with actionable findings and suggestions. It is `runtime` with `executes_code` because the headless run executes project code (approval-gated under `ask`/`auto`/webhook).
 
 ### Class discovery — `read_only` (category: `core`)
 

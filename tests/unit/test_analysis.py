@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
+
+import pytest
 
 from mcp_server import analysis
 
@@ -32,6 +36,20 @@ def _make_project(root: Path) -> None:
     (root / "a.gd").write_text('extends Node\nconst B = preload("res://b.gd")\n', encoding="utf-8")
     (root / "b.gd").write_text('extends Node\nconst A = preload("res://a.gd")\n', encoding="utf-8")
     (root / "lonely.gd").write_text("extends Node\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+def test_scan_skips_symlinks_outside_the_project(tmp_path: Path) -> None:
+    _make_project(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside.gd"
+    outside.write_text('extends Node\nconst X = preload("res://a.gd")\n', encoding="utf-8")
+    os.symlink(outside, tmp_path / "leak.gd")
+    index = analysis.scan(tmp_path)
+    assert "res://leak.gd" not in index.resources
+    assert "res://leak.gd" not in index.texts
 
 
 def test_find_unused_resources(tmp_path: Path) -> None:
@@ -152,3 +170,61 @@ def test_scan_skips_godot_cache(tmp_path: Path) -> None:
     (tmp_path / ".godot" / "cached.png").write_bytes(b"x")
     index = analysis.scan(tmp_path)
     assert "res://.godot/cached.png" not in index.resources
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+def test_scan_does_not_follow_link_dirs_or_duplicate_internal_links(tmp_path: Path) -> None:
+    _make_project(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside_dir"
+    outside.mkdir()
+    (outside / "secret.gd").write_text(
+        'extends Node\nconst MARKER = "EXTERNAL_SECRET"\n', encoding="utf-8"
+    )
+    os.symlink(outside, tmp_path / "linked_out", target_is_directory=True)
+    # Internal directory symlink to the project root (would loop/duplicate).
+    os.symlink(tmp_path, tmp_path / "loop", target_is_directory=True)
+    # Internal file symlink: canonical path (game.gd) wins, alias skipped.
+    os.symlink(tmp_path / "game.gd", tmp_path / "alias.gd")
+    # Broken and cyclic links are skipped.
+    os.symlink(tmp_path / "missing.gd", tmp_path / "broken.gd")
+    os.symlink(tmp_path / "cycle_b.gd", tmp_path / "cycle_a.gd")
+    os.symlink(tmp_path / "cycle_a.gd", tmp_path / "cycle_b.gd")
+
+    index = analysis.scan(tmp_path)
+
+    assert "res://game.gd" in index.texts
+    for skipped in (
+        "res://linked_out/secret.gd",
+        "res://loop/game.gd",
+        "res://alias.gd",
+        "res://broken.gd",
+        "res://cycle_a.gd",
+        "res://cycle_b.gd",
+    ):
+        assert skipped not in index.resources
+        assert skipped not in index.texts
+    assert not any("EXTERNAL_SECRET" in text for text in index.texts.values())
+    # Deterministic and no duplicates across runs.
+    resources = sorted(index.resources)
+    assert len(resources) == len(set(resources))
+    again = analysis.scan(tmp_path)
+    assert sorted(again.resources) == resources
+    assert sorted(again.texts) == sorted(index.texts)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating hard links requires elevated privileges or Developer Mode on Windows",
+)
+def test_scan_skips_hardlinked_files(tmp_path: Path) -> None:
+    _make_project(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}_outside_hard.gd"
+    outside.write_text('extends Node\nconst MARKER = "EXTERNAL_HARD"\n', encoding="utf-8")
+    os.link(outside, tmp_path / "hard.gd")
+    index = analysis.scan(tmp_path)
+    assert "res://hard.gd" not in index.resources
+    assert "res://hard.gd" not in index.texts
+    assert not any("EXTERNAL_HARD" in text for text in index.texts.values())

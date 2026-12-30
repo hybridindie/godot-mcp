@@ -72,7 +72,7 @@ A bundle enables several toolsets in one call — `godot_enable_toolset("author"
 | `godot_analysis_find_unused_resources` | read_only |
 | `godot_analysis_project_stats` | read_only |
 | `godot_analysis_project_structure` | read_only |
-| `godot_analysis_validate_project` | read_only |
+| `godot_analysis_validate_project` | runtime |
 | `godot_analysis_validate_scene_integrity` | read_only |
 
 ## `animation` — AnimationPlayers and AnimationTrees: author animations, tracks, keyframes, state machines. {#animation}
@@ -144,7 +144,7 @@ A bundle enables several toolsets in one call — `godot_enable_toolset("author"
 | `godot_check_for_updates` | read_only |
 | `godot_checkpoint_create` | read_only |
 | `godot_checkpoint_restore` | mutating |
-| `godot_debug_workflow` | read_only |
+| `godot_debug_workflow` | runtime |
 | `godot_describe_class` | read_only |
 | `godot_describe_tool` | read_only |
 | `godot_disable_toolset` | read_only |
@@ -409,7 +409,7 @@ A bundle enables several toolsets in one call — `godot_enable_toolset("author"
 | `godot_shader_get_param` | read_only |
 | `godot_shader_read` | read_only |
 | `godot_shader_set_param` | mutating |
-| `godot_shader_validate` | read_only |
+| `godot_shader_validate` | runtime |
 
 ## `testing` — Assertions, test scenarios, stress fuzz, screenshot diffing. {#testing}
 

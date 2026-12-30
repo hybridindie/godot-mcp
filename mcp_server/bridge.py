@@ -34,6 +34,7 @@ from mcp_server.bridge_helpers import (
     Server,
     bind_target,
     default_serve,
+    redact_url,
     supplied_token,
 )
 from mcp_server.config import BridgeConfig
@@ -164,7 +165,7 @@ class Bridge:
         """
         if self.bind_error:
             return (
-                f"The bridge listener could not bind {self.url}: {self.bind_error}. "
+                f"The bridge listener could not bind {redact_url(self.url)}: {self.bind_error}. "
                 "Another godot-mcp server or process may own that port. Run one "
                 "server per editor, or set GODOT_MCP_BRIDGE_URL to a free port on "
                 "both the server and the editor. godot_health_check reports "
@@ -481,7 +482,10 @@ class Bridge:
             if not is_auth:
                 skipped.append(raw)  # replay after adoption (identity, etc.)
                 continue
-            if not hmac.compare_digest(supplied, expected):
+            if not hmac.compare_digest(
+                supplied.encode("utf-8", "surrogatepass"),
+                expected.encode("utf-8", "surrogatepass"),
+            ):
                 # Structured refusal at the handshake (never per-command, never
                 # silent). The token itself is never logged.
                 logger.warning("bridge auth: token mismatch; refusing peer")

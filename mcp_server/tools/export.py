@@ -10,6 +10,7 @@ see the architecture note there), so it's `runtime` and uses a generous timeout.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -22,7 +23,7 @@ from mcp_server.defaults import (
     DEFAULT_EXPORT_TIMEOUT_SECONDS,
 )
 from mcp_server.models.export import ExportInfoResult, ExportPresetsResult, ExportResult
-from mcp_server.paths import ExportPath
+from mcp_server.paths import ExportPath, is_windows_reserved_part
 from mcp_server.runtime import Runner, resolve_project_dir, summarize_run
 from mcp_server.safety import (
     READ_ONLY,
@@ -36,21 +37,42 @@ from mcp_server.tools._route import route
 EXPORT = {EXPORT_TAG}
 
 
+def _has_windows_alias_segment(output_path: str) -> bool:
+    """True when any segment is a Win32 alias (colon, trailing dot/space)."""
+    parts = output_path.replace("\\", "/").split("/")
+    for index, part in enumerate(parts):
+        if not part:
+            continue
+        if ":" in part:
+            if index == 0 and len(part) == 2 and part[0].isalpha() and part[1] == ":":
+                continue  # normal Windows drive prefix
+            return True
+        if part not in {".", ".."} and (
+            part.endswith((".", " ")) or is_windows_reserved_part(part)
+        ):
+            return True
+    return False
+
+
 def _guard_export_output(project_dir: str, output_path: str, confirm: bool) -> None:
     """Refuse an export target outside the project dir unless ``confirm=True`` (#637).
 
     Export output legitimately can be a filesystem path (often outside the
     project), so it is not a ``res://`` path — but an un-gated arbitrary write
     target is a real risk. A relative path resolves against ``project_dir``;
-    anything that lands outside it needs an explicit ``confirm``.
+    anything that lands outside it needs an explicit ``confirm``. Windows alias
+    segments are rejected before resolution because Win32 strips trailing
+    dots/spaces and treats colons as drive/ADS syntax (#1013).
     """
-    candidate = (
-        output_path if os.path.isabs(output_path) else os.path.join(project_dir, output_path)
-    )
-    resolved = os.path.normpath(candidate)
-    root = os.path.normpath(project_dir)
-    contained = resolved == root or resolved.startswith(root + os.sep)
-    if not contained and not confirm:
+    if _has_windows_alias_segment(output_path):
+        raise ToolError(
+            f"VALIDATION_ERROR: output_path '{output_path}' contains a Windows path alias "
+            "segment (trailing dot/space, colon, or Windows reserved device name)."
+        )
+    root = Path(project_dir).expanduser().resolve(strict=False)
+    candidate = Path(output_path) if os.path.isabs(output_path) else root / output_path
+    resolved = candidate.resolve(strict=False)
+    if not resolved.is_relative_to(root) and not confirm:
         raise ToolError(
             f"VALIDATION_ERROR: output_path '{output_path}' is outside the project dir "
             f"('{project_dir}'). Pass confirm=True to export outside the project. "
@@ -99,6 +121,11 @@ def register_export(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner: 
         names = [p.name for p in presets.presets]
         if preset not in names:
             raise ToolError(f"No export preset named '{preset}'. Available: {names}.")
+        if preset.startswith("-"):
+            raise ToolError(
+                f"VALIDATION_ERROR: preset name '{preset}' starts with '-' and cannot be "
+                "passed to Godot as a CLI argument."
+            )
         project_dir = await resolve_project_dir(bridge, config)
         _guard_export_output(project_dir, output_path, confirm)
         await safe_info(

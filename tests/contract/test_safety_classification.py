@@ -81,6 +81,21 @@ async def test_runtime_write_execute_tools_are_flagged_for_approval() -> None:
     evaluate = registry["evaluate_expression"]
     assert (export.meta or {}).get("writes_disk"), "export_project must be approval-gated"
     assert (evaluate.meta or {}).get("executes_code"), "evaluate_expression must be approval-gated"
+    project_executing = (
+        "run_and_capture",
+        "run_tests",
+        "run_test_scenario",
+        "run_stress_test",
+        "play_scene",
+        "debug_workflow",
+        "validate_project",
+        "validate_shader",
+    )
+    for handler in project_executing:
+        tool = registry[handler]
+        meta = tool.meta or {}
+        assert meta.get("safety_class") == "runtime", f"{handler} must be runtime-classified"
+        assert meta.get("executes_code"), f"{handler} must be approval-gated (executes_code)"
 
 
 async def test_destructive_tools_expose_confirm() -> None:

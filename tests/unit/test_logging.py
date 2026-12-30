@@ -49,6 +49,35 @@ def test_configure_logging_is_idempotent() -> None:
     assert recount == count == 1, "repeated calls must not stack duplicate handlers"
 
 
+def test_configure_logging_suppresses_httpx_request_url_logs() -> None:
+    """httpx2 logs the full request URL at INFO (webhook credentials/query tokens)."""
+    logger = logging.getLogger("httpx2")
+    prior = logger.level
+    try:
+        configure_logging("INFO")
+        assert not logger.isEnabledFor(logging.INFO)
+    finally:
+        logger.setLevel(prior)
+
+
+def test_create_server_suppresses_httpx2_request_logs() -> None:
+    from mcp_server.config import ServerConfig
+    from mcp_server.server import create_server
+
+    logger = logging.getLogger("httpx2")
+    root = logging.getLogger()
+    prior_level = logger.level
+    prior_root = root.level
+    try:
+        logger.setLevel(logging.NOTSET)
+        root.setLevel(logging.INFO)
+        create_server(ServerConfig())
+        assert not logger.isEnabledFor(logging.INFO)
+    finally:
+        logger.setLevel(prior_level)
+        root.setLevel(prior_root)
+
+
 def test_configure_logging_removes_only_stdout_handlers() -> None:
 
     root = logging.getLogger()

@@ -275,7 +275,9 @@ def register_mutation(mcp: FastMCP, bridge: Bridge) -> None:
     @mcp.tool(meta=MUTATING, tags=SCENE_EDIT)
     @enforce_preconditions
     async def save_scene(dry_run: bool = False) -> SaveSceneResult:
-        """Save the currently open scene to disk, reporting the file path."""
+        """Save the active scene. Errors naming the scene if its target/resources are
+        refused or the file was not written (changes stay unsaved); reports unsaved
+        scripts/resources."""
         await require_active_scene(bridge)
         preview = {"saved": False}
         return await run_or_preview(dry_run, SaveSceneResult, preview, bridge, "cmd_save_scene")
@@ -339,9 +341,9 @@ def register_mutation(mcp: FastMCP, bridge: Bridge) -> None:
         ``scene_path`` (``res://…​.tscn``) — the prefab workflow (issue #531):
         build once, extract, then instance N copies with ``instance_scene``.
 
-        ``replace_with_instance=True`` swaps the original subtree for an instance
-        in one undoable action (the editor's own "Save Branch as Scene" move).
-        ``save_current=True`` saves the edited scene right after extraction.
+        ``replace_with_instance=True`` swaps the subtree for an instance (one undo).
+        ``save_current=True`` saves the edited scene after extraction, refusing up
+        front if its target is unsafe/unpathed; failed saves error naming it.
         Reversible via undo. Refuses subtrees inside non-editable instanced
         children — they would be silently dropped on save (enable Editable
         Children or extract in the source scene).

@@ -54,7 +54,7 @@ static func _collect_references(
 	dir.list_dir_begin()
 	var name := dir.get_next()
 	while name != "":
-		if not name.begins_with("."):
+		if not name.begins_with(".") and not dir.is_link(name):
 			var full := dir_path.path_join(name)
 			if dir.current_is_dir():
 				_collect_references(full, path, uid_text, out)

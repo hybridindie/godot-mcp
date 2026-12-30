@@ -317,12 +317,17 @@ class ApprovalGate:
             response = await self.poster(self.webhook_url, request, self.timeout)
         except asyncio.CancelledError:
             raise  # never treat cancellation as a webhook failure
-        except Exception:
+        except Exception as exc:
+            # Do not log exc_info here: httpx errors can include the webhook URL
+            # (and any credentials/query token embedded in it).
             logger.warning(
                 "approval webhook unreachable; failing %s",
                 "open" if self.fail_open else "closed",
-                extra={"action": action, "safety_class": safety_class},
-                exc_info=True,
+                extra={
+                    "action": action,
+                    "safety_class": safety_class,
+                    "error_type": type(exc).__name__,
+                },
             )
             if self.fail_open:
                 return

@@ -49,7 +49,7 @@ from mcp_server.result_validation_middleware import (
     model_name,
 )
 from mcp_server.safety import ApprovalGate, PreconditionError
-from mcp_server.subcommand_policy import effective_safety_class
+from mcp_server.subcommand_policy import effective_policy
 from mcp_server.suggestions import suggest
 from mcp_server.tools.consent import DESCRIBE_TOOL
 from mcp_server.toolset_middleware import ToolsetMiddleware
@@ -60,6 +60,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _READY_MUTATING = ("mutating", "destructive")
+_DRY_RUN_TRUE = {"1", "t", "true", "y", "yes", "on"}
+
+
+def _is_dry_run(args: dict[str, Any]) -> bool:
+    """Whether a call is a preview, matching Pydantic's bool coercion.
+
+    Gates run before FastMCP validates/coerces arguments, so a raw falsey
+    string (``"0"``/``"no"``/``"off"``) must not read as truthy and skip
+    approval. Unknown strings are treated as non-preview (fail closed) so the
+    normal validation error still follows the gates.
+    """
+    value = args.get("dry_run")
+    if isinstance(value, str):
+        return value.strip().lower() in _DRY_RUN_TRUE
+    return bool(value)
 
 
 @dataclass
@@ -71,6 +86,7 @@ class CallPlan:
     args: dict[str, Any]
     safety_class: str | None
     effective_safety_class: str | None = None
+    effective_meta: dict[str, Any] | None = None
     # A consent token already carries the human approval for this exact call.
     precleared: bool = False
     # yolo bypassed approval for this call (audit line + receipt flag).
@@ -154,12 +170,14 @@ async def coerce_stage(run: CallRun) -> None:
     try:
         coerced = coerce_arguments(getattr(plan.tool, "parameters", None), plan.args)
     except Exception:
-        # Fail-open: leave the original arguments for normal validation.
+        # Fail-open for coercion itself, but never skip the effective-class
+        # escalation below: a coercion failure must not turn a destructive
+        # batch into a mutating one.
         logger.debug("argument coercion skipped for %s", plan.name, exc_info=True)
-        return
-    if coerced != plan.args:
-        plan.args = coerced
-        run.context.message.arguments = coerced
+    else:
+        if coerced != plan.args:
+            plan.args = coerced
+            run.context.message.arguments = coerced
 
     # The batch tool's effective class depends on its (now canonical) entries.
     fctx = getattr(run.context, "fastmcp_context", None)
@@ -167,9 +185,12 @@ async def coerce_stage(run: CallRun) -> None:
     if fastmcp is None:
         return
     try:
-        plan.effective_safety_class = await effective_safety_class(fastmcp, plan.tool, plan.args)
+        effective, effective_meta = await effective_policy(fastmcp, plan.tool, plan.args)
+        plan.effective_safety_class = effective
+        plan.effective_meta = effective_meta
     except Exception:
         plan.effective_safety_class = plan.safety_class
+        plan.effective_meta = dict(getattr(plan.tool, "meta", None) or {})
 
 
 async def gate_toolset_stage(run: CallRun) -> None:
@@ -222,7 +243,7 @@ async def gate_readiness_stage(run: CallRun) -> None:
     plan = _plan(run)
     if plan.tool is None or plan.safety_class not in _READY_MUTATING:
         return
-    if plan.args.get("dry_run"):
+    if _is_dry_run(plan.args):
         return
     status = run.services.bridge.editor_status
     if status == "stale":
@@ -254,7 +275,8 @@ async def gate_readiness_stage(run: CallRun) -> None:
 async def gate_consent_stage(run: CallRun) -> None:
     """Stage 6a: verify a consent token, or require one (#759, ADR 0002)."""
     plan = _plan(run)
-    if plan.tool is None or plan.safety_class != "destructive":
+    safety_class = plan.effective_safety_class or plan.safety_class
+    if plan.tool is None or safety_class != "destructive":
         return
 
     policy = run.services.policy
@@ -265,7 +287,7 @@ async def gate_consent_stage(run: CallRun) -> None:
         run.context.message.arguments = plan.args
         return
 
-    if plan.args.get("dry_run"):
+    if _is_dry_run(plan.args):
         # Previews never mutate; the approval gate short-circuits them too.
         plan.args.pop("consent", None)
         run.context.message.arguments = plan.args
@@ -302,11 +324,13 @@ async def gate_consent_stage(run: CallRun) -> None:
 async def gate_approval_stage(run: CallRun) -> None:
     """Stage 6b: route the call through the configured approver (ADR 0002)."""
     plan = _plan(run)
-    if plan.tool is None or plan.precleared or plan.args.get("dry_run"):
+    if plan.tool is None or plan.precleared or _is_dry_run(plan.args):
         return
 
     safety_class = plan.effective_safety_class or plan.safety_class or ""
-    meta = getattr(plan.tool, "meta", None)
+    meta = (
+        plan.effective_meta if plan.effective_meta is not None else getattr(plan.tool, "meta", None)
+    )
     policy = run.services.policy
 
     if policy.auto_approves(safety_class, meta):
@@ -387,7 +411,7 @@ async def notify_stage(run: CallRun) -> None:
     resources = run.services.resources
     if resources is None or plan.safety_class not in ("mutating", "destructive"):
         return
-    if plan.args.get("dry_run") or getattr(run.result, "is_error", False):
+    if _is_dry_run(plan.args) or getattr(run.result, "is_error", False):
         return
     for uri in (SCENE_CURRENT_URI, SCENE_TREE_URI):
         await resources.publish_resource_updated(uri)

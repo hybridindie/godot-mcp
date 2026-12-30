@@ -131,6 +131,8 @@ and audits. The backends are `GODOT_MCP_CONSENT_SECRET`/`GODOT_MCP_APPROVAL_WEBH
 for token approval and the elicitation guard (`GODOT_MCP_APPROVAL_REQUIRE` or the
 forced modes). `mutating`/`destructive` calls are routed to it when the mode says
 so, plus `runtime` tools flagged `writes_disk`/`executes_code` (`export_project`,
-`evaluate_expression`). With a webhook configured an unreachable webhook **fails
+`evaluate_expression`, and project-executing runtime tools such as `run_and_capture`,
+`run_tests`, `play_scene`, `debug_workflow`, `validate_project`, `validate_shader`).
+With a webhook configured an unreachable webhook **fails
 closed** — it denies — by default (#638); set `GODOT_MCP_APPROVAL_FAIL_OPEN=true`
 to opt into fail-open.

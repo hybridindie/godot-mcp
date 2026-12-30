@@ -15,8 +15,10 @@ path for *editor* control; this runner is an isolated, injected concern.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
+import tempfile
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -141,31 +143,40 @@ class GodotRunner:
         ``parse_shader_errors`` structures. No user code runs: the runner touches
         only the shader resource.
         """
-        runner = Path(project_dir) / f".mcp_shader_check_{abs(hash(shader_path))}.gd"
-        runner.write_text(
-            "extends SceneTree\n"
-            "func _init() -> void:\n"
-            f"\tvar shader := Shader.new()\n"
-            f'\tshader.code = FileAccess.get_file_as_string("{shader_path}")\n'
-            "\tvar material := ShaderMaterial.new()\n"
-            "\tmaterial.shader = shader\n"
-            "\tquit()\n",
-            encoding="utf-8",
+        fd, runner_path = tempfile.mkstemp(
+            prefix=".mcp_shader_check_", suffix=".gd", dir=project_dir
         )
         try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "extends SceneTree\n"
+                    "func _init() -> void:\n"
+                    "\tvar args := OS.get_cmdline_user_args()\n"
+                    "\tif args.is_empty():\n"
+                    '\t\tpush_error("shader check: missing shader_path")\n'
+                    "\t\tquit(1)\n"
+                    "\t\treturn\n"
+                    "\tvar shader := Shader.new()\n"
+                    "\tshader.code = FileAccess.get_file_as_string(args[0])\n"
+                    "\tvar material := ShaderMaterial.new()\n"
+                    "\tmaterial.shader = shader\n"
+                    "\tquit()\n"
+                )
             command = [
                 self.binary,
                 "--headless",
                 "--path",
                 project_dir,
                 "--script",
-                runner.name,
+                Path(runner_path).name,
+                "--",
+                shader_path,
             ]
             return await self._exec(command, timeout)
         finally:
-            runner.unlink(missing_ok=True)
+            Path(runner_path).unlink(missing_ok=True)
             # Godot 4.4+ emits a .uid sidecar for every script it scans.
-            Path(str(runner) + ".uid").unlink(missing_ok=True)
+            Path(runner_path + ".uid").unlink(missing_ok=True)
 
     async def export(
         self, project_dir: str, preset: str, output_path: str, debug: bool, timeout: float

@@ -92,6 +92,21 @@ async def test_correct_token_authenticates() -> None:
         await bridge.close()
 
 
+async def test_non_ascii_token_is_refused_without_raising() -> None:
+    conn = FakeAddonConnection()
+    conn._incoming.put_nowait(_auth_envelope("sécrét-token"))
+    bridge = Bridge(BridgeConfig(auth_token="secret-token"), connector=connector_for(conn))
+    await bridge.connect()
+    try:
+        assert bridge.connected is False
+        response = await bridge.send("cmd_ping")
+        assert response.ok is False
+        assert response.error == "BRIDGE_DISCONNECTED"
+        assert conn.closed is True
+    finally:
+        await bridge.close()
+
+
 async def test_missing_token_is_refused_at_handshake() -> None:
     """Server set + addon never authenticates: refused immediately (not per-command),
     the peer is dropped, and in-flight commands fail BRIDGE_DISCONNECTED."""

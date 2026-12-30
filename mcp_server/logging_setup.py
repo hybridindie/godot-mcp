@@ -49,6 +49,11 @@ def _is_json_stderr_handler(handler: logging.Handler) -> bool:
     )
 
 
+def suppress_http_client_logging() -> None:
+    """Keep httpx2 request URLs (webhook credentials/query tokens) out of logs."""
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+
+
 def configure_logging(level: str = "INFO") -> None:
     """Route root logging to a JSON stderr handler.
 
@@ -69,6 +74,9 @@ def configure_logging(level: str = "INFO") -> None:
         root.addHandler(handler)
 
     root.setLevel(level.upper())
+    # httpx2 logs every request URL at INFO; webhook URLs can embed credentials
+    # or query tokens, so keep those off the root JSON stream by default.
+    suppress_http_client_logging()
 
 
 # --- #572: benign Windows proactor ConnectionResetError demotion -------------

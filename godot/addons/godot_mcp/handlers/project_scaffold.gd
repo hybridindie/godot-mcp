@@ -268,6 +268,16 @@ func _cmd_scaffold_project(params: Dictionary) -> Dictionary:
 		)
 
 	var main_scene_path := "res://scenes/%s.tscn" % main_scene_name
+	var scaffold_paths: Array[String] = []
+	for fixed_dir: String in DIRS:
+		scaffold_paths.append(fixed_dir)
+	scaffold_paths.append(GAME_STATE_SCRIPT)
+	scaffold_paths.append(main_scene_path)
+	scaffold_paths.append(PROJECT_FILE)
+	for scaffold_path: String in scaffold_paths:
+		var path_error := MCPHelpers.res_path_error(scaffold_path)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error)
 	var snapshot := _snapshot(main_scene_path)
 	var outcome := _apply_scaffold(type, project_name, main_scene_name, snapshot)
 	if outcome.get("ok", false):

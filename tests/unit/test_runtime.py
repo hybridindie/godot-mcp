@@ -64,6 +64,39 @@ def test_find_godot_binary_none_when_absent(monkeypatch: pytest.MonkeyPatch) -> 
     assert find_godot_binary(ServerConfig()) is None
 
 
+def test_check_shader_passes_path_as_user_arg_not_source(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    runner = GodotRunner(ServerConfig(), binary="/bin/true")
+    seen: dict[str, object] = {}
+
+    async def fake_exec(
+        command: list[str | None], timeout: float, cwd: str | None = None
+    ) -> RunOutput:
+        cmd = [c for c in command if c is not None]
+        runner_name = cmd[cmd.index("--script") + 1]
+        seen["command"] = cmd
+        runner_path = project / runner_name
+        seen["mode"] = runner_path.stat().st_mode & 0o777
+        seen["source"] = runner_path.read_text(encoding="utf-8")
+        return RunOutput(command=cmd)
+
+    runner._exec = fake_exec  # type: ignore[method-assign]
+    payload = 'res://x"); var marker := "PWNED"; #'
+    asyncio.run(runner.check_shader(str(project), payload, 5.0))
+
+    cmd = seen["command"]
+    source = seen["source"]
+    assert isinstance(cmd, list) and isinstance(source, str)
+    assert payload not in source
+    assert "OS.get_cmdline_user_args()" in source
+    assert "--" in cmd
+    assert cmd[cmd.index("--") + 1 :] == [payload]
+    if sys.platform != "win32":
+        assert seen["mode"] == 0o600
+    assert not list(project.glob(".mcp_shader_check_*"))
+
+
 def test_run_handles_unlaunchable_binary(tmp_path: Path) -> None:
     # A real-but-non-executable file: launching it raises OSError, which run()
     # must convert into a structured error (no exception escapes).

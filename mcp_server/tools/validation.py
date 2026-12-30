@@ -19,9 +19,9 @@ from mcp_server.bridge import Bridge
 from mcp_server.categories import ANALYSIS_TAG
 from mcp_server.config import ServerConfig
 from mcp_server.models.validation import ValidateProjectResult
-from mcp_server.paths import ResPath
+from mcp_server.paths import ResPath, contained_project_path
 from mcp_server.runtime import find_godot_binary, resolve_project_dir
-from mcp_server.safety import READ_ONLY, PreconditionError, enforce_preconditions
+from mcp_server.safety import RUNTIME_EXECUTES_CODE, PreconditionError, enforce_preconditions
 
 ANALYSIS = {ANALYSIS_TAG}
 _MARKER = "GODOT_MCP_VALIDATION "
@@ -29,20 +29,22 @@ _TIMEOUT = 120.0
 
 
 def _find_runner(project_dir: Path) -> str | None:
-    """Res:// path of the addon's headless validation runner, whatever the install path."""
-    candidates = sorted(project_dir.rglob("addons/godot_mcp/validation_runner.gd"))
-    if not candidates:
+    """Res:// path of the canonical addon validation runner, or None."""
+    try:
+        runner = contained_project_path(
+            str(project_dir), "res://addons/godot_mcp/validation_runner.gd"
+        )
+    except ValueError:
         return None
-    default = project_dir / "addons" / "godot_mcp" / "validation_runner.gd"
-    preferred = [p for p in candidates if p == default]
-    chosen = (preferred or candidates)[0]
-    return "res://" + chosen.relative_to(project_dir).as_posix()
+    if not runner.is_file():
+        return None
+    return "res://addons/godot_mcp/validation_runner.gd"
 
 
 def register_validation(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
     """Register ``validate_project`` in the analysis toolset."""
 
-    @mcp.tool(meta=READ_ONLY, tags=ANALYSIS)
+    @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=ANALYSIS)
     @enforce_preconditions
     async def validate_project(
         include_warnings: bool = False, paths: list[ResPath] | None = None
@@ -79,6 +81,11 @@ def register_validation(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> N
         scopes = list(
             dict.fromkeys(p if p == "res://" else p.rstrip("/") for p in (paths or []) if p)
         )
+        for scope in scopes:
+            try:
+                contained_project_path(str(project_dir), scope)
+            except ValueError as exc:
+                raise AgentToolError("VALIDATION_ERROR", str(exc)) from None
         extra: list[str] = []
         if include_warnings:
             extra.append("--include-warnings")

@@ -34,7 +34,15 @@ class RescanFilesystemResult(BaseModel):
 
 class SaveAllScenesResult(BaseModel):
     saved: bool
+    # #1063: scenes actually saved and confirmed by this call (clean scenes
+    # skipped by the editor are not counted).
     count: int = 0
+    saved_scenes: list[str] = Field(default_factory=list)
+    unsaved_scenes: list[str] = Field(default_factory=list)
+    # #1062: remaining unsaved scripts/resources detected after the save.
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
+    hint: str = ""
     dry_run: bool = False
     reversible_by: Literal["undo", "vcs", "none"] = "none"
 

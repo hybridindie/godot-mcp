@@ -9,15 +9,25 @@ extends RefCounted
 ## Defense in depth — the server's ResPath rejects these paths first.
 
 const SCHEME := "res://"
-const _DRIVE_LETTERS := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const WINDOWS_RESERVED := [
+	"CON", "PRN", "AUX", "NUL",
+	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]
 
 
 ## "" when `path` is a res:// path contained in the project root, else a hint
-## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash, a Windows
-## drive (`C:`), an absolute rest (`res:///abs`), and any `..` that climbs above
-## root at any depth. `res://a/../b.gd` stays inside.
+## for a VALIDATION_ERROR. Refused: a missing scheme, a backslash,
+## any colon component (Windows drive/ADS), a component ending in a dot/space
+## (Win32 strips them, so `.. ` aliases `..`), a Windows reserved device name
+## (`CON`, `NUL`, `COM1.txt`, ...), an absolute rest (`res:///abs`),
+## any `..` that climbs above root at any depth, and any symlinked component
+## inside the project (a symlink can point outside the project root).
+## `res://a/../b.gd` stays inside. NUL needs no branch here: Godot's
+## String/JSON parsing replaces it with U+FFFD before a path reaches the addon
+## (the server predicate still rejects it at the schema boundary).
 ##
-## The normaliser is a hand-rolled component walk rather than
+## The lexical normaliser is a hand-rolled component walk rather than
 ## String.simplify_path(): how that collapses repeated leading `..` differs
 ## across engine versions, and on an older engine `res://../../x` could
 ## collapse to a contained-looking `x`. The walk matches posixpath.normpath.
@@ -27,27 +37,52 @@ static func res_path_error(path: String) -> String:
 	if path.contains("\\"):
 		return "'%s' escapes the project root (res://): use '/' separators, not backslashes." % path
 	var rest := path.substr(SCHEME.length())
-	if rest.length() >= 2 and rest[1] == ":" and _DRIVE_LETTERS.contains(rest[0]):
-		return "'%s' escapes the project root (res://): a Windows drive is not allowed." % path
+	if rest.contains(":"):
+		return "'%s' escapes the project root (res://): a Windows drive or colon is not allowed." % path
 	if rest.begins_with("/"):
 		return "'%s' escapes the project root (res://): the path after res:// is absolute." % path
-	var depth := 0
+	var root := ProjectSettings.globalize_path(SCHEME)
+	var parts: Array[String] = []
+	var current := root
+	# Check symlinks in the original component order BEFORE collapsing `..`:
+	# a symlinked component canceled by a later `..` still affects OS path
+	# resolution (`link/..` resolves the link target's parent, not the project).
 	for part: String in rest.split("/"):
 		if part.is_empty() or part == ".":
 			continue
 		if part == "..":
-			if depth == 0:
+			if parts.is_empty():
 				return "'%s' escapes the project root (res://)." % path
-			depth -= 1
-		else:
-			depth += 1
+			parts.pop_back()
+			current = root
+			for kept: String in parts:
+				current = current.path_join(kept)
+			continue
+		if part.ends_with(".") or part.ends_with(" "):
+			return "'%s' escapes the project root (res://): Windows ignores trailing dots/spaces." % path
+		if WINDOWS_RESERVED.has(part.get_slice(".", 0).to_upper()):
+			return "'%s' escapes the project root (res://): Windows reserved device names are not allowed." % path
+		var dir := DirAccess.open(current)
+		if dir != null and dir.is_link(part):
+			return (
+				"'%s' escapes the project root (res://): symlinked path components are not allowed."
+				% path
+			)
+		parts.append(part)
+		current = current.path_join(part)
 	return ""
 
 
 ## res_path_error for an optional path-or-UID param: "" also for an empty value
-## ("not specified") and a uid:// reference, which the UID database resolves
-## to a project path and cannot traverse.
+## ("not specified"). A uid:// reference is resolved through the UID database
+## and its target path is containment-checked like any other res:// path; an
+## unknown uid passes through so the handler's existence check reports it.
 static func optional_res_path_error(path: String) -> String:
-	if path.is_empty() or path.begins_with("uid://"):
+	if path.is_empty():
 		return ""
+	if path.begins_with("uid://"):
+		var id := ResourceUID.text_to_id(path)
+		if id == -1 or not ResourceUID.has_id(id):
+			return ""
+		return res_path_error(ResourceUID.get_id_path(id))
 	return res_path_error(path)

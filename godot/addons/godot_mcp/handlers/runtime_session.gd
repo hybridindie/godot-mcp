@@ -34,23 +34,90 @@ func register(handlers: Dictionary) -> void:
 
 # -- handlers ----------------------------------------------------------------
 
+## Resolve and pre-validate the scene a play request will launch (#1061).
+## Refuses an unset/missing main scene or a corrupt/unloadable scene BEFORE the
+## game process starts, so callers never get a false "played" for a scene that
+## cannot load. Returns {"ok": true, "path": ..., "is_main": bool} or an error.
+func _resolve_play_target(scene_path: String) -> Dictionary:
+	var is_main := scene_path.is_empty()
+	var target := scene_path
+	if is_main:
+		var raw := str(ProjectSettings.get_setting("application/run/main_scene", ""))
+		if raw.is_empty():
+			return _router._fail(
+				"PRECONDITION_FAILED",
+				"No main scene is configured (application/run/main_scene). Set a main scene in project settings or pass scene_path.",
+				"main_scene",
+			)
+		target = raw
+		if target.begins_with("uid://"):
+			var id := ResourceUID.text_to_id(target)
+			if id == -1 or not ResourceUID.has_id(id):
+				return _router._fail(
+					"RESOURCE_NOT_FOUND",
+					"Main scene '%s' could not be resolved." % raw,
+					"main_scene",
+				)
+			target = ResourceUID.get_id_path(id)
+	else:
+		var is_scene := target.ends_with(".tscn") or target.ends_with(".scn")
+		var path_error := MCPHelpers.res_path_error(target)
+		if path_error != "":
+			return _router._fail("VALIDATION_ERROR", path_error, "scene_path")
+		if not is_scene:
+			return _router._fail("VALIDATION_ERROR", "scene_path must be a res:// .tscn or .scn file.", "scene_path")
+	if not FileAccess.file_exists(target):
+		if is_main:
+			return _router._fail(
+				"RESOURCE_NOT_FOUND",
+				"Main scene '%s' does not exist." % target,
+				"main_scene",
+			)
+		return _router._fail("RESOURCE_NOT_FOUND", "No scene at '%s'." % target, "scene_path")
+	if not _scene_can_load(target):
+		if is_main:
+			return _router._fail(
+				"VALIDATION_ERROR",
+				"Main scene '%s' could not be loaded (corrupt or invalid scene file)." % target,
+				"main_scene",
+			)
+		return _router._fail(
+			"VALIDATION_ERROR",
+			"Scene '%s' could not be loaded (corrupt or invalid scene file)." % target,
+			"scene_path",
+		)
+	return {"ok": true, "path": target, "is_main": is_main}
+
+
+func _scene_can_load(scene_path: String) -> bool:
+	var loaded: Variant = ResourceLoader.load(
+		scene_path, "PackedScene", ResourceLoader.CACHE_MODE_REUSE
+	)
+	if loaded is PackedScene:
+		return (loaded as PackedScene).can_instantiate()
+	return false
+
+
 func _cmd_play_scene(params: Dictionary) -> Dictionary:
 	var scene_path := str(params.get("scene_path", ""))
-	if scene_path.is_empty():
+	var target := _resolve_play_target(scene_path)
+	if not target.get("ok", false):
+		return target
+	var resolved_path := str(target.get("path", ""))
+	if bool(target.get("is_main", false)):
 		EditorInterface.play_main_scene()
 	else:
-		var is_scene := scene_path.ends_with(".tscn") or scene_path.ends_with(".scn")
-		var path_error := MCPHelpers.res_path_error(scene_path)
-		if path_error != "":
-			return _router._fail("VALIDATION_ERROR", path_error)
-		if not is_scene:
-			return _router._fail("VALIDATION_ERROR", "scene_path must be a res:// .tscn or .scn file.")
-		if not FileAccess.file_exists(scene_path):
-			return _router._fail("RESOURCE_NOT_FOUND", "No scene at '%s'." % scene_path)
-		EditorInterface.play_custom_scene(scene_path)
+		EditorInterface.play_custom_scene(resolved_path)
+	var playing := EditorInterface.is_playing_scene()
+	if not playing:
+		return _router._fail(
+			"INTERNAL_ERROR",
+			"Could not start playing scene '%s' (the editor did not enter a play session)." % resolved_path,
+			"scene_path",
+		)
 	return _router._ok({
-		"playing": EditorInterface.is_playing_scene(),
-		"scene": EditorInterface.get_playing_scene(),
+		"playing": playing,
+		"scene": resolved_path,
 	})
 
 

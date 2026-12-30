@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mcp_server.models.json_strict import JSONBool, JSONInt, JSONStr
 from mcp_server.models.persistence import PersistenceReport
@@ -68,6 +68,10 @@ class SaveSceneResult(BaseModel):
     saved: JSONBool
     path: JSONStr | None = None
     dry_run: JSONBool = False
+    # #1062: remaining unsaved editor content detected after the save.
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
+    hint: str = ""
     reversible_by: Literal["undo", "vcs", "none"] = "none"
 
 
@@ -102,6 +106,9 @@ class ExtractSceneResult(PersistenceReport):
     node_count: JSONInt = 0
     instance_path: JSONStr | None = None
     dry_run: JSONBool = False
+    # #1062: remaining unsaved scripts/resources detected after save_current.
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
 
 
 class SetEditableChildrenResult(PersistenceReport):

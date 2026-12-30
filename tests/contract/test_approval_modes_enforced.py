@@ -118,6 +118,29 @@ async def test_auto_runs_mutating_without_asking() -> None:
     assert result.structured_content["created"] is True
 
 
+@pytest.mark.parametrize(
+    ("command", "params", "toolset"),
+    [
+        ("cmd_evaluate_expression", {"expression": "1 + 1"}, "debugger"),
+        ("cmd_play_scene", {"scene_path": "res://main.tscn"}, "runtime"),
+    ],
+)
+async def test_auto_asks_for_runtime_executes_code_batch_entries(
+    command: str, params: dict[str, Any], toolset: str
+) -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
+    asked: list[str] = []
+    async with Client(server, mode="auto", elicitation_handler=_handler(asked)) as client:
+        await _enable(client, "composite", toolset)
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {"commands": [{"command": command, "params": params}]},
+        )
+    assert asked and "runtime" in asked[0]
+    assert result.structured_content["ok_all"] is True
+    assert "cmd_run_commands" in _commands(conn)
+
+
 async def test_auto_asks_for_destructive() -> None:
     server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
     asked: list[str] = []
@@ -208,6 +231,58 @@ async def test_default_does_not_let_a_secret_token_skip_the_guard() -> None:
     assert asked and "destructive" in asked[0]
     assert result.structured_content["deleted"] is True
     assert "cmd_delete_node" in _commands(conn)
+
+
+async def test_falsey_string_dry_run_still_asks_in_ask_mode() -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.ASK))
+    asked: list[str] = []
+    async with Client(
+        server, mode="auto", elicitation_handler=_handler(asked, approve=False)
+    ) as client:
+        await _enable(client, "scene_edit")
+        result = await client.call_tool(
+            _DELETE,
+            {"node_path": "Player", "confirm": True, "dry_run": "0"},
+            raise_on_error=False,
+        )
+    assert asked and "destructive" in asked[0]
+    assert result.is_error
+    assert "cmd_delete_node" not in _commands(conn)
+
+
+async def test_destructive_run_commands_needs_consent_token() -> None:
+    server, conn = _build(ServerConfig(consent_secret="test-secret"))
+    async with Client(server, mode="legacy") as client:
+        await _enable(client, "scene_edit", "composite")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}],
+                "confirm": True,
+            },
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["error"] == "CONSENT_MISMATCH"
+    assert "cmd_run_commands" not in _commands(conn)
+
+
+async def test_destructive_run_commands_describe_mints_a_token() -> None:
+    server, conn = _build(ServerConfig(consent_secret="test-secret"))
+    async with Client(server, mode="legacy") as client:
+        await _enable(client, "scene_edit", "composite")
+        args = {"commands": [{"command": "cmd_delete_node", "params": {"node_path": "Player"}}]}
+        described = await client.call_tool(
+            "godot_describe_tool",
+            {"tool": "godot_composite_run_commands", "args": args},
+        )
+        payload = described.structured_content
+        assert payload["consent_required"] is True
+        token = payload["token"]
+        assert token
+        result = await client.call_tool("godot_composite_run_commands", {**args, "consent": token})
+    assert result.structured_content["ok_all"] is True
+    assert "cmd_run_commands" in _commands(conn)
 
 
 async def test_auto_with_a_consent_secret_rejects_bare_confirm() -> None:

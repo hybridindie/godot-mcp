@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from mcp_server import CONTRACT_VERSION, MIN_COMPATIBLE_CONTRACT, __version__
 from mcp_server.approval_mode import ApprovalPolicy
 from mcp_server.bridge import Bridge
+from mcp_server.bridge_helpers import redact_url
 from mcp_server.categories import CORE_TAG
 from mcp_server.config import ServerConfig
 from mcp_server.godot_support import classify_godot_version
@@ -179,7 +180,7 @@ async def _fetch_bridge_diagnostics(bridge: Bridge) -> BridgeDiagnostics:
     makes a server↔addon drift visible (missing addon fields = pre-handshake
     addon, which the client should read as "old addon, update it").
     """
-    url_str = bridge.url
+    url_str = redact_url(bridge.url)
     if not bridge.connected:
         return BridgeDiagnostics(
             connected=False,

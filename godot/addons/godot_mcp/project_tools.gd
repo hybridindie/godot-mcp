@@ -122,7 +122,7 @@ static func _collect(dir_path: String, out: Array[String]) -> void:
 	dir.list_dir_begin()
 	var entry := dir.get_next()
 	while entry != "":
-		if entry.begins_with("."):
+		if entry.begins_with(".") or dir.is_link(entry):
 			entry = dir.get_next()
 			continue
 		var full := dir_path.path_join(entry)

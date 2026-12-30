@@ -25,6 +25,21 @@ def test_http_bind_is_loopback_recognizes_the_four_hosts() -> None:
     assert ServerConfig(host="0.0.0.0").http_bind_is_loopback is False
 
 
+def test_create_server_enforces_valid_http_auth() -> None:
+    from mcp_server.server import create_server
+
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        create_server(ServerConfig(transport="http", host="0.0.0.0"))
+
+
+def test_create_server_validates_http_auth_regardless_of_configured_transport() -> None:
+    """Embedders can serve create_server() over HTTP even with transport='stdio'."""
+    from mcp_server.server import create_server
+
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        create_server(ServerConfig(host="0.0.0.0"))
+
+
 def test_non_loopback_http_without_token_raises() -> None:
     """Non-loopback HTTP without a token is refused — unauthenticated RCE surface."""
     config = ServerConfig(transport="http", host="0.0.0.0")
@@ -73,10 +88,38 @@ def test_a_half_configured_tls_pair_is_a_configuration_error() -> None:
         config.validate_http_auth()
 
 
-def test_stdio_transport_never_requires_token_or_tls() -> None:
-    """stdio never needs auth — it's a local subprocess."""
+def test_non_loopback_bind_requires_auth_even_with_stdio_transport() -> None:
+    """HTTP auth rules apply to the config because http_app() can still be served."""
     config = ServerConfig(transport="stdio", host="0.0.0.0")
+    with pytest.raises(ValueError, match="GODOT_MCP_AUTH_TOKEN"):
+        config.validate_http_auth()
+
+
+def test_stdio_loopback_default_needs_no_auth() -> None:
+    config = ServerConfig(transport="stdio")
     config.validate_http_auth()  # should not raise
+
+
+def test_stdio_loopback_ignores_stray_tls_pair() -> None:
+    """A stdio loopback deployment never serves HTTP, so a stray TLS env is inert."""
+    config = ServerConfig(
+        transport="stdio",
+        host="127.0.0.1",
+        http_tls_cert="/tmp/cert.pem",
+    )
+    config.validate_http_auth()  # should not raise
+
+
+def test_non_loopback_bridge_requires_token() -> None:
+    from mcp_server.config import BridgeConfig
+    from mcp_server.server import create_server
+
+    with pytest.raises(ValueError, match="GODOT_MCP_BRIDGE_TOKEN"):
+        BridgeConfig(url="ws://example.test:9080").validate_auth()
+    BridgeConfig(url="ws://example.test:9080", auth_token="tok").validate_auth()
+    BridgeConfig(url="ws://localhost:9080").validate_auth()
+    with pytest.raises(ValueError, match="GODOT_MCP_BRIDGE_TOKEN"):
+        create_server(ServerConfig(bridge=BridgeConfig(url="ws://example.test:9080")))
 
 
 def test_http_run_kwargs_passes_native_tls_to_uvicorn() -> None:
