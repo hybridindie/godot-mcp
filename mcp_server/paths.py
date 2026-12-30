@@ -12,11 +12,14 @@ types — they are exempt in the enumerating contract test.
 
 from __future__ import annotations
 
+import os
 import posixpath
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import AfterValidator
+
+from mcp_server.fs_policy import FsPolicyError, check_not_hardlinked
 
 RES_SCHEME = "res://"
 _WINDOWS_RESERVED = {
@@ -88,10 +91,13 @@ def ensure_res_path(value: str) -> str:
 
 
 def contained_project_path(project_dir: str, value: str) -> Path:
-    """Resolve a ``res://`` path and refuse a symlink escape outside the project.
+    """Resolve a ``res://`` path and refuse escapes or hardlinked files.
 
     The lexical :func:`ensure_res_path` cannot see filesystem symlinks; callers
     that read/write the project directly use this with the known project root.
+    A symlink escape outside the project is refused, and an existing regular
+    file with ``st_nlink > 1`` (hardlink) is refused under the project hardlink
+    policy (issue #1058) so reads/writes cannot alias external content.
     """
     root = Path(project_dir).expanduser().resolve(strict=False)
     if value == "":
@@ -100,6 +106,15 @@ def contained_project_path(project_dir: str, value: str) -> Path:
     candidate = (root / value[len(RES_SCHEME) :]).resolve(strict=False)
     if not candidate.is_relative_to(root):
         raise ValueError(f"'{value}' escapes the project root (res://) through a symlink")
+    try:
+        st = os.lstat(candidate)
+    except FileNotFoundError:
+        return candidate
+    except OSError as exc:
+        raise FsPolicyError(
+            f"Cannot verify project path '{value}' against the hardlink policy: {exc}"
+        ) from None
+    check_not_hardlinked(st, value)
     return candidate
 
 

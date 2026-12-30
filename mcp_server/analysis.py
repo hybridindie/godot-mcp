@@ -11,10 +11,14 @@ should treat results as a strong hint, not ground truth.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from mcp_server.fs_policy import is_hardlinked, is_link
 
 # Resource files we consider as "candidates" for unused detection.
 RESOURCE_EXTS = {
@@ -78,19 +82,82 @@ def _to_res(project_dir: Path, path: Path) -> str:
     return "res://" + path.relative_to(project_dir).as_posix()
 
 
+def _contained_file_paths(project_dir: Path, root: Path) -> list[Path]:
+    """Deterministically walk the project without following links (issues #1059/#1058).
+
+    Uses ``os.scandir`` with ``follow_symlinks=False``. Any symlink or Windows
+    junction is skipped (not entered and not indexed), so external, broken and
+    cyclic links cannot loop, escape or duplicate entries. Directories and files
+    are deduplicated by ``(st_dev, st_ino)``; hardlinked files are skipped under
+    the hardlink policy. Files are returned sorted by their project-relative
+    POSIX path (the documented deterministic reporting rule).
+    """
+    try:
+        root_stat = os.stat(project_dir)
+    except OSError:
+        return []
+    visited_dirs: set[tuple[int, int]] = set()
+    visited_files: set[tuple[int, int]] = set()
+    if root_stat.st_ino:
+        visited_dirs.add((root_stat.st_dev, root_stat.st_ino))
+    found: list[tuple[str, Path]] = []
+    stack: list[tuple[Path, str]] = [(project_dir, "")]
+    while stack:
+        directory, prefix = stack.pop()
+        try:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            if name in _SKIP_DIRS:
+                continue
+            display = f"{prefix}/{name}" if prefix else name
+            if is_link(entry.path):
+                continue  # never follow links (external/internal/broken/cyclic)
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                if st.st_ino:
+                    key = (st.st_dev, st.st_ino)
+                    if key in visited_dirs:
+                        continue
+                    visited_dirs.add(key)
+                stack.append((Path(entry.path), display))
+            elif stat.S_ISREG(st.st_mode):
+                if is_hardlinked(st):
+                    continue
+                if st.st_ino:
+                    key = (st.st_dev, st.st_ino)
+                    if key in visited_files:
+                        continue
+                    visited_files.add(key)
+                try:
+                    resolved = Path(entry.path).resolve(strict=False)
+                except (OSError, RuntimeError):
+                    continue
+                if not resolved.is_relative_to(root):
+                    continue
+                found.append((display, Path(entry.path)))
+    found.sort(key=lambda item: item[0])
+    return [path for _, path in found]
+
+
 def scan(project_dir: Path) -> ProjectIndex:
     """Walk the project once: index resource files, read text files, collect every
     ``res://`` reference, uid mappings, and entry points.
+
+    Link policy (issues #1059/#1058): links (symlinks and Windows junctions) are
+    never followed or indexed, even when they point inside the project, and
+    hardlinked files are skipped. Every file is indexed once under its canonical
+    ``res://`` path, in deterministic sorted order.
     """
     index = ProjectIndex(project_dir=project_dir)
     root = project_dir.resolve(strict=False)
-    for path in sorted(project_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        if not path.resolve(strict=False).is_relative_to(root):
-            continue  # symlink escape
-        if any(part in _SKIP_DIRS for part in path.relative_to(project_dir).parts):
-            continue
+    for path in _contained_file_paths(project_dir, root):
         res = _to_res(project_dir, path)
         ext = path.suffix.lower()
         if ext in RESOURCE_EXTS:

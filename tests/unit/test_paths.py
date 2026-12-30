@@ -102,6 +102,43 @@ def test_contained_project_path_accepts_contained_relative_paths(tmp_path: Path)
     assert contained_project_path(str(project), "res://sub/../a.gd") == (project.resolve() / "a.gd")
 
 
+def test_contained_project_path_rejects_hardlinked_file_for_read_and_write(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    outside = tmp_path / "outside.gd"
+    outside.write_text("external\n", encoding="utf-8")
+    os.link(outside, project / "hard.gd")
+
+    def _read(value: str) -> str:
+        return contained_project_path(str(project), value).read_text(encoding="utf-8")
+
+    def _write(value: str, content: str) -> None:
+        contained_project_path(str(project), value).write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="hardlink"):
+        _read("res://hard.gd")
+    with pytest.raises(ValueError, match="hardlink"):
+        _write("res://hard.gd", "modified\n")
+    assert outside.read_text(encoding="utf-8") == "external\n"
+
+
+def test_contained_project_path_keeps_normal_file_operations_working(tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    (project / "sub").mkdir(parents=True)
+    normal = contained_project_path(str(project), "res://sub/normal.gd")
+    normal.write_text("extends Node\n", encoding="utf-8")
+    assert (
+        contained_project_path(str(project), "res://sub/normal.gd").read_text(encoding="utf-8")
+        == "extends Node\n"
+    )
+    # A not-yet-existing file is allowed for a write; a directory's nlink > 1 is normal.
+    new_path = contained_project_path(str(project), "res://sub/new.gd")
+    assert new_path == project.resolve() / "sub" / "new.gd"
+    assert contained_project_path(str(project), "res://sub").is_dir()
+
+
 def test_ensure_export_path_allows_absolute_but_rejects_empty() -> None:
     assert ensure_export_path("/tmp/build/game.x86_64") == "/tmp/build/game.x86_64"
     assert ensure_export_path("build/game.x86_64") == "build/game.x86_64"

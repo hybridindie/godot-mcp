@@ -218,6 +218,26 @@ preflight predicate. Node paths (`Player/Gun`) are not `res://` paths and are
 exempt. `export_project`'s `output_path` is confined to the project dir: a target
 outside it is refused unless `confirm=True`.
 
+### Link and hardlink policy
+
+The project filesystem policy is strict and fail-closed (#1054, #1055, #1058,
+#1059):
+
+- **Links are never followed.** VCS snapshot and restore reject every symlink or
+  Windows junction in the project tree (internal, external, broken and cyclic)
+  with a path-specific error before staging or writing; restore validates every
+  snapshot target and existing component, including for `dry_run`. The static
+  analysis scan skips links instead of following them, indexes each real file
+  once under its canonical `res://` path in deterministic order, and never
+  enters a junction or loop. Windows junction detection works on Python 3.11
+  via reparse-point `lstat` metadata and `Path.is_junction()` on 3.12+.
+- **Hardlinked regular files (`st_nlink > 1`) are rejected** (and skipped by
+  analysis) because a hardlink can alias content reachable outside the project
+  even though its path canonicalizes inside. The Python containment helper
+  refuses them for both reads and writes. Godot's `FileAccess` cannot expose
+  `st_nlink`, so addon-side operations carry that residual limitation; every
+  Python path that touches the project filesystem applies the policy.
+
 ## Honesty as safety
 
 The most dangerous failure mode is a result that reads like success but isn't.
