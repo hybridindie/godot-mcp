@@ -113,7 +113,10 @@ def register_scene_session(mcp: FastMCP, bridge: Bridge) -> None:
     @mcp.tool(meta=MUTATING, tags=SCENE_EDIT)
     @enforce_preconditions
     async def save_all_scenes(dry_run: bool = False) -> SaveAllScenesResult:
-        """Save all currently open scenes. Returns the count saved."""
+        """Save all dirty open scenes. Validates every target first (a refusal saves
+        nothing); ``count`` counts scenes saved and confirmed (clean skipped excluded).
+        Failures error naming saved/unsaved scenes; reports unsaved scripts/resources.
+        """
         await require_active_scene(bridge)
         preview = {"saved": False, "count": 0}
         return await run_or_preview(

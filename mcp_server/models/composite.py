@@ -39,6 +39,9 @@ class ComposeNodeResult(BaseModel):
     script_attached: bool = False
     properties_set: list[str] = Field(default_factory=list)
     saved: bool = False
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
+    hint: str | None = None
     dry_run: bool = False
     receipt: ChangeReceipt | None = None
     reversible_by: Literal["undo", "vcs", "none"] = "undo"
@@ -50,6 +53,8 @@ class BatchCreateNodesResult(BaseModel):
     created: list[str] = Field(default_factory=list)
     count: int = 0
     saved: bool = False
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
     dry_run: bool = False
     # #523: the shared UndoRedo threshold — above it the create bypasses the
     # undo stack for perf and `hint` explains what that means (honest batch).
@@ -72,6 +77,8 @@ class ApplyNodeEditsResult(BaseModel):
     skipped: list[dict[str, Any]] = Field(default_factory=list)
     count: int = 0
     saved: bool = False
+    unsaved_scripts: list[str] = Field(default_factory=list)
+    unsaved_resources: list[str] = Field(default_factory=list)
     # #523: the shared UndoRedo threshold honesty shape (same as batch_set_property).
     undoable: bool = True
     hint: str = ""

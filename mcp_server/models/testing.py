@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,11 +18,26 @@ class AssertionResult(BaseModel):
 
 
 class ScenarioResult(BaseModel):
+    """Outcome of ``run_test_scenario`` (#1061).
+
+    ``played`` is True only when the scene load was confirmed (the runtime probe
+    connected). ``launched`` means the game process started; ``scene_loaded`` is
+    True (confirmed), False (failed), or None (unconfirmed/unknown), and
+    ``load_state`` names that explicitly: ``loaded``, ``failed``, ``unconfirmed``
+    or ``not_started``. Without a runtime probe the server cannot confirm a
+    scene load, so ``played`` stays False with ``load_state="unconfirmed"``.
+    """
+
     passed: bool = False
     played: bool = False
+    launched: bool = False
+    scene_loaded: bool | None = None
+    load_state: Literal["not_started", "loaded", "failed", "unconfirmed"] = "not_started"
+    scene: str = ""
     connected: bool = False
     assertions: list[AssertionResult] = Field(default_factory=list)
     error: str = ""
+    hint: str = ""
 
 
 class ScreenshotDiffResult(BaseModel):

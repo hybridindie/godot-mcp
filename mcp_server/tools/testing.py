@@ -101,15 +101,27 @@ async def _assert_one(bridge: Bridge, spec: dict[str, Any], timeout_ms: int) -> 
     )
 
 
-async def _wait_connected(bridge: Bridge, timeout_ms: int) -> bool:
-    poll_interval_ms = int(DEFAULT_PROBE_POLL_INTERVAL_SECONDS * 1000)
-    deadline_attempts = max(1, timeout_ms // poll_interval_ms)
-    for _ in range(deadline_attempts):
+async def _poll_load_state(bridge: Bridge, timeout_ms: int) -> dict[str, Any]:
+    """Poll until the runtime probe connects, the game stops, or setup_ms expires.
+
+    Returns ``{"connected", "playing", "stopped"}``. The probe connecting is the
+    only confirmation of a loaded scene available through the editor API; a
+    running game without the probe stays unconfirmed rather than being reported
+    as loaded (#1061).
+    """
+    interval = DEFAULT_PROBE_POLL_INTERVAL_SECONDS
+    deadline = asyncio.get_event_loop().time() + max(0, timeout_ms) / 1000
+    while True:
         state = await route(bridge, "cmd_get_game_scene_tree", {})
         if state.get("connected"):
-            return True
-        await asyncio.sleep(DEFAULT_PROBE_POLL_INTERVAL_SECONDS)
-    return False
+            return {"connected": True, "playing": True, "stopped": False}
+        playing = bool((await route(bridge, "cmd_is_playing", {})).get("playing"))
+        if not playing:
+            return {"connected": False, "playing": False, "stopped": True}
+        remaining = deadline - asyncio.get_event_loop().time()
+        if remaining <= 0:
+            return {"connected": False, "playing": True, "stopped": False}
+        await asyncio.sleep(min(interval, remaining))
 
 
 def _require_test_folder(project_dir: str, test_dir: str, required: str) -> None:
@@ -268,33 +280,69 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
         settle_ms: DelayMs = DEFAULT_TEST_SETTLE_MS,
         stop_after: bool = True,
     ) -> ScenarioResult:
-        """Run a play-test: play ``scene`` (or the main scene), wait ``setup_ms`` for the
-        probe, play the ``events`` input sequence, wait ``settle_ms``, then evaluate each
-        assertion (``{node_path, property, expected, op}``). Stops the run afterward
-        unless ``stop_after`` is false. Returns per-assertion results and an overall pass.
+        """Run a play-test: play ``scene`` (or main), wait ``setup_ms``, play ``events``,
+        wait ``settle_ms``, evaluate ``assertions``. ``played`` is True only when the probe
+        confirms the scene loaded (``launched`` = process started; no probe ->
+        ``load_state="unconfirmed"``, ``played=False``). Unloadable/missing/unset scenes
+        error naming the scene.
         """
-        await route(bridge, "cmd_play_scene", {"scene_path": scene})
-        connected = await _wait_connected(bridge, setup_ms)
-        if not connected:
+        play = await route(bridge, "cmd_play_scene", {"scene_path": scene})
+        target = str(play.get("scene") or scene or "<main scene>")
+        launched = bool(play.get("playing", True))
+        if not launched:
             if stop_after:
                 await route(bridge, "cmd_stop_scene", {})
             return ScenarioResult(
                 passed=False,
-                played=True,
+                played=False,
+                launched=False,
+                scene_loaded=False,
+                load_state="failed",
+                scene=target,
                 connected=False,
-                error="runtime probe never connected (add the godot_mcp probe autoload).",
+                error=f"Scene '{target}' did not start (the editor reported playing=false).",
             )
-        if events:
-            await route(bridge, "cmd_play_input_sequence", {"events": events, "delay_ms": 16})
-        await asyncio.sleep(settle_ms / 1000)
-        results = [await _assert_one(bridge, spec, 1500) for spec in (assertions or [])]
+        state = await _poll_load_state(bridge, setup_ms)
+        if state["connected"]:
+            if events:
+                await route(bridge, "cmd_play_input_sequence", {"events": events, "delay_ms": 16})
+            await asyncio.sleep(settle_ms / 1000)
+            results = [await _assert_one(bridge, spec, 1500) for spec in (assertions or [])]
+            if stop_after:
+                await route(bridge, "cmd_stop_scene", {})
+            return ScenarioResult(
+                passed=all(r.passed for r in results),
+                played=True,
+                launched=True,
+                scene_loaded=True,
+                load_state="loaded",
+                scene=target,
+                connected=True,
+                assertions=results,
+            )
+        if state["stopped"]:
+            if stop_after:
+                await route(bridge, "cmd_stop_scene", {})
+            raise ToolError(
+                f"Scene '{target}' failed to load: the game process stopped during the "
+                f"{setup_ms}ms setup window before the runtime probe connected."
+            )
         if stop_after:
             await route(bridge, "cmd_stop_scene", {})
         return ScenarioResult(
-            passed=all(r.passed for r in results),
-            played=True,
-            connected=True,
-            assertions=results,
+            passed=False,
+            played=False,
+            launched=True,
+            scene_loaded=None,
+            load_state="unconfirmed",
+            scene=target,
+            connected=False,
+            error=(
+                f"Scene '{target}' load could not be confirmed within {setup_ms}ms: the game "
+                "launched but the runtime probe never connected."
+            ),
+            hint="Add the godot_mcp runtime probe autoload (mcp_runtime_probe.gd) to confirm "
+            "scene loading, or increase setup_ms.",
         )
 
     @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)

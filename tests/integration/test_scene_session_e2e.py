@@ -87,10 +87,12 @@ async def _run_roundtrip() -> None:
         selected = await _ok(bridge, "cmd_select_nodes", {"node_paths": ["Box"]})
         assert selected["count"] == 1 and selected["selected"] == ["Box"]
 
-        # save_all_scenes
+        # save_all_scenes: only the modified scene (A) was saved; clean B is
+        # skipped and excluded from count (#1063).
         saved = await _ok(bridge, "cmd_save_all_scenes")
         assert saved["saved"] is True
-        assert saved["count"] >= 2
+        assert saved["count"] == 1
+        assert saved["saved_scenes"] == [SCENE_A]
 
         # reload_scene requires confirm
         blocked = await bridge.send("cmd_reload_scene", {"scene_path": SCENE_A, "confirm": False})
