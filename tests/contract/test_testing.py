@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 from fastmcp import Client, FastMCP
 
@@ -54,8 +56,10 @@ def _responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
     return ResponseEnvelope.failure(cmd.id, "VALIDATION_ERROR", "unexpected")
 
 
-def _build() -> tuple[FastMCP, FakeAddonConnection]:
-    conn = FakeAddonConnection(responder=_responder)
+def _build(
+    responder: Callable[[CommandEnvelope], ResponseEnvelope | None] | None = None,
+) -> tuple[FastMCP, FakeAddonConnection]:
+    conn = FakeAddonConnection(responder=responder or _responder)
     bridge = Bridge(ServerConfig().bridge, connector=connector_for(conn))
     return create_server(ServerConfig(), bridge=bridge), conn
 
@@ -117,7 +121,96 @@ async def test_run_test_scenario_evaluates_assertions() -> None:
         )
     sc = result.structured_content
     assert sc["played"] is True and sc["connected"] is True
+    assert sc["launched"] is True and sc["scene_loaded"] is True
+    assert sc["load_state"] == "loaded"
     assert sc["passed"] is True and sc["assertions"][0]["passed"] is True
+
+
+async def test_run_test_scenario_play_error_names_scene() -> None:
+    def responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
+        if cmd.command == "cmd_play_scene":
+            return ResponseEnvelope.failure(
+                cmd.id,
+                "VALIDATION_ERROR",
+                "Main scene 'res://main.tscn' could not be loaded (corrupt or invalid scene file).",
+                "main_scene",
+            )
+        return None
+
+    server, _ = _build(responder)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_test_scenario", {"setup_ms": 10}, raise_on_error=False
+        )
+    assert result.is_error
+    assert "res://main.tscn" in str(result.content)
+
+
+async def test_run_test_scenario_without_probe_is_unconfirmed_not_played() -> None:
+    def responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
+        p = cmd.params
+        match cmd.command:
+            case "cmd_play_scene":
+                return ResponseEnvelope.success(
+                    cmd.id, {"playing": True, "scene": p.get("scene_path") or "res://main.tscn"}
+                )
+            case "cmd_get_game_scene_tree":
+                return ResponseEnvelope.success(
+                    cmd.id, {"playing": True, "connected": False, "tree": None}
+                )
+            case "cmd_is_playing":
+                return ResponseEnvelope.success(
+                    cmd.id, {"playing": True, "scene": "res://main.tscn"}
+                )
+            case "cmd_stop_scene":
+                return ResponseEnvelope.success(cmd.id, {"playing": False})
+        return ResponseEnvelope.failure(cmd.id, "VALIDATION_ERROR", "unexpected")
+
+    server, _ = _build(responder)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_test_scenario",
+            {"scene": "res://main.tscn", "setup_ms": 1},
+        )
+    sc = result.structured_content
+    assert sc["played"] is False and sc["launched"] is True
+    assert sc["connected"] is False
+    assert sc["scene_loaded"] is None and sc["load_state"] == "unconfirmed"
+    assert sc["scene"] == "res://main.tscn"
+    assert "runtime probe" in sc["hint"]
+
+
+async def test_run_test_scenario_process_stopped_is_error_naming_scene() -> None:
+    def responder(cmd: CommandEnvelope) -> ResponseEnvelope | None:
+        p = cmd.params
+        match cmd.command:
+            case "cmd_play_scene":
+                return ResponseEnvelope.success(
+                    cmd.id, {"playing": True, "scene": p.get("scene_path") or "res://bad.tscn"}
+                )
+            case "cmd_get_game_scene_tree":
+                return ResponseEnvelope.success(
+                    cmd.id, {"playing": False, "connected": False, "tree": None}
+                )
+            case "cmd_is_playing":
+                return ResponseEnvelope.success(cmd.id, {"playing": False, "scene": ""})
+            case "cmd_stop_scene":
+                return ResponseEnvelope.success(cmd.id, {"playing": False})
+        return ResponseEnvelope.failure(cmd.id, "VALIDATION_ERROR", "unexpected")
+
+    server, _ = _build(responder)
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "testing"})
+        result = await client.call_tool(
+            "godot_testing_run_test_scenario",
+            {"scene": "res://bad.tscn", "setup_ms": 1},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    text = str(result.content)
+    assert "res://bad.tscn" in text and "failed to load" in text
 
 
 async def test_run_stress_test_reports_survival() -> None:

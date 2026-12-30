@@ -18,6 +18,7 @@ extends RefCounted
 
 const Inspect := preload("./scene_inspect.gd")
 const Coerce := preload("./type_coerce.gd")
+const SaveGuard := preload("./mcp_save_guard.gd")
 
 ## The shared UndoRedo 20-node threshold (issue #523, extends #461): batches of
 ## property applies / node creates / node edits above this size bypass
@@ -551,6 +552,60 @@ func scene_name(root: Node) -> String:
 	if not root.scene_file_path.is_empty():
 		return root.scene_file_path.get_file()
 	return String(root.name)
+
+
+# -- scene-save containment + honesty (#1056-#1064) ---------------------------
+
+## Shared pre-save validation + snapshot (scene target, referenced resources).
+func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
+	return SaveGuard.preflight_scene_save(scene_path, root)
+
+
+## Post-save containment + write verification; returns structured ok/fail.
+func verify_scene_save(snapshot: Dictionary, root: Node, expect_change: bool = false) -> Dictionary:
+	return SaveGuard.verify_scene_save(snapshot, root, expect_change)
+
+
+## Unsaved script/resource/scene report for an honest save response (#1062).
+func unsaved_report(root: Node = null, saved_scene_path: String = "") -> Dictionary:
+	return SaveGuard.unsaved_report(root, saved_scene_path)
+
+
+func unsaved_hint(report: Dictionary) -> String:
+	return SaveGuard.unsaved_hint(report)
+
+
+func post_save_target_error(scene_path: String, noun: String = "Scene") -> String:
+	return SaveGuard.post_save_target_error(scene_path, noun)
+
+
+func scene_target_error(scene_path: String, for_write_new: bool = false) -> String:
+	return SaveGuard.scene_target_error(scene_path, for_write_new)
+
+
+func resources_for_scene(scene_path: String, root: Node) -> Array[String]:
+	return SaveGuard.resources_for_scene(scene_path, root)
+
+
+func scene_resources_error(scene_path: String, root: Node) -> String:
+	return SaveGuard.scene_resources_error(scene_path, root)
+
+
+func resource_target_error(scene_path: String, resources: Array) -> String:
+	return SaveGuard.resource_target_error(scene_path, resources)
+
+
+## Stamp `unsaved_scripts`/`unsaved_resources` on a successful scene-save
+## result and append the honest hint when other unsaved content remains.
+func stamp_save_report(result: Dictionary, root: Node, scene_path: String) -> Dictionary:
+	var report := unsaved_report(root, scene_path)
+	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
+	result["unsaved_resources"] = report.get("unsaved_resources", [])
+	var hint := unsaved_hint(report)
+	if not hint.is_empty():
+		var existing := str(result.get("hint", ""))
+		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]
+	return result
 
 
 ## #738: EditorInterface's get_unsaved_scenes() is Godot 4.7+ (the addon floor is

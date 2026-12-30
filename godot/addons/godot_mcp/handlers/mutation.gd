@@ -434,12 +434,38 @@ func _cmd_save_scene(_params: Dictionary) -> Dictionary:
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null:
 		return _router._fail("PRECONDITION_FAILED", "No scene is open.", "active_scene")
-	if root.scene_file_path.is_empty():
+	var scene_path := root.scene_file_path
+	if scene_path.is_empty():
 		return _router._fail("PRECONDITION_FAILED", "Scene has no path yet; create it with a path first.", "scene_path")
+	var helpers := _router._helpers
+	# #1056/#1057: validate the scene target and every resource it may write
+	# before the first write; a refusal saves nothing.
+	var pre := helpers.preflight_scene_save(scene_path, root)
+	if not pre.get("ok", false):
+		return _router._fail(
+			str(pre.get("error", "VALIDATION_ERROR")),
+			"%s The scene was not saved; changes remain in the editor as unsaved." % str(pre.get("hint", "")),
+			str(pre.get("required", "scene_path")),
+		)
 	var err := EditorInterface.save_scene()
 	if err != OK:
-		return _router._fail("INTERNAL_ERROR", "Failed to save scene (error %d)." % err)
-	return _router._ok({"path": root.scene_file_path, "saved": true})
+		return _router._fail(
+			"INTERNAL_ERROR",
+			"Failed to save scene '%s' (error %d); changes remain in the editor as unsaved."
+				% [scene_path, err],
+			"scene_path",
+		)
+	# #1060/#1064: EditorInterface.save_scene() returns OK even when packing or
+	# writing failed, and the target may have been redirected during the write.
+	var verdict := helpers.verify_scene_save(pre["snapshot"], root)
+	if not verdict.get("ok", false):
+		return _router._fail(
+			str(verdict.get("error", "INTERNAL_ERROR")),
+			"%s Changes remain in the editor as unsaved." % str(verdict.get("hint", "")),
+			"scene_path",
+		)
+	var result := {"path": scene_path, "saved": true}
+	return _router._ok(helpers.stamp_save_report(result, root, scene_path))
 
 
 

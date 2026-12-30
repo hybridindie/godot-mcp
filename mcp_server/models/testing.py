@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class AssertionResult(BaseModel):
@@ -18,11 +18,34 @@ class AssertionResult(BaseModel):
 
 
 class ScenarioResult(BaseModel):
+    """Outcome of ``run_test_scenario`` (#1061).
+
+    ``played`` is True only when the scene load was confirmed (the runtime probe
+    connected). ``launched`` means the game process started; ``scene_loaded`` is
+    True (confirmed) or None (unconfirmed), and ``load_state`` is ``loaded`` or
+    ``unconfirmed``. Missing/corrupt/unloadable scenes fail earlier as structured
+    tool errors naming the scene, so no result object is produced for them.
+    """
+
     passed: bool = False
     played: bool = False
+    launched: bool = False
+    scene_loaded: bool | None = None
+    load_state: Literal["loaded", "unconfirmed"] = "unconfirmed"
+    scene: str = ""
     connected: bool = False
     assertions: list[AssertionResult] = Field(default_factory=list)
     error: str = ""
+    hint: str = ""
+
+    @model_validator(mode="after")
+    def _consistent_load_state(self) -> ScenarioResult:
+        if self.load_state == "loaded":
+            if not self.played or not self.launched or self.scene_loaded is not True:
+                raise ValueError("load_state='loaded' requires played/launched/scene_loaded=true")
+        elif self.played or self.scene_loaded is not None:
+            raise ValueError("unconfirmed runs must have played=false and scene_loaded=null")
+        return self
 
 
 class ScreenshotDiffResult(BaseModel):

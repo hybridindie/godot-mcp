@@ -524,10 +524,10 @@ UndoRedo-wrapped `cmd_*` handler and runs preconditions first.
 | `godot_scene_edit_delete_node` | `node_path, confirm=False` | `DeleteNodeResult { node_path, deleted, persisted, reason?, hint? }` | **`destructive`** |
 | `godot_scene_edit_attach_script` | `node_path, script_path` | `AttachScriptResult { node_path, script_path, attached }` | `mutating` |
 | `godot_scene_edit_connect_signal` | `source_path, signal_name, target_path, method_name` | `ConnectSignalResult { …, connected }` | `mutating` |
-| `godot_scene_edit_save_scene` | — | `SaveSceneResult { path?, saved }` | `mutating` |
+| `godot_scene_edit_save_scene` | — | `SaveSceneResult { path?, saved, unsaved_scripts[], unsaved_resources[], hint }` | `mutating` |
 | `godot_scene_edit_create_scene` | `root_type, scene_path` | `CreateSceneResult { scene_path, root_type, created }` | `mutating` |
 | `godot_scene_edit_instance_scene` | `parent_path, scene_path, name=""` | `InstanceSceneResult { node_path, scene_path, instanced, persisted, reason?, hint? }` | `mutating` |
-| `godot_scene_edit_extract_scene` | `node_path, scene_path, replace_with_instance=False, save_current=False` | `ExtractSceneResult { node_path, scene_path, extracted, replaced, saved, node_count, instance_path?, persisted, reason?, hint? }` | `mutating` |
+| `godot_scene_edit_extract_scene` | `node_path, scene_path, replace_with_instance=False, save_current=False` | `ExtractSceneResult { node_path, scene_path, extracted, replaced, saved, node_count, instance_path?, persisted, reason?, hint?, unsaved_scripts[], unsaved_resources[] }` | `mutating` |
 | `godot_scene_edit_set_editable_children` | `node_path, editable=True` | `SetEditableChildrenResult { node_path, editable, persisted, reason?, hint? }` | `mutating` |
 
 `godot_scene_edit_rename_node` refuses (`VALIDATION_ERROR`) the renames the editor itself refuses
@@ -570,7 +570,9 @@ built-in type>)`, then `attach_script` on the root.
     the original subtree and instances the new prefab in place in **one** UndoRedo action (undo
     restores the original subtree wholesale; the instance root keeps its name and sibling index).
     `save_current=True` saves the edited scene after the extract, so the prefab + (possibly replaced)
-    tree land on disk together. `dry_run=True` routes a read-only `preview` to the addon: the same
+    tree land on disk together; it validates the current scene target/resources before any write and
+    returns an error naming the scene (and what was already written/changed) if that save fails.
+    `dry_run=True` routes a read-only `preview` to the addon: the same
     refusals the real run applies + the `node_count` that would be extracted, and nothing is written.
     Refusals (#477 family, all structured `VALIDATION_ERROR` with a hint): a subtree from a
     non-editable instanced scene ("Open '<source>' and extract there, or enable Editable Children"),
@@ -605,7 +607,7 @@ Editor session management. `godot_scene_edit_reload_scene` discards unsaved chan
 | `godot_scene_edit_close_scene` | `scene_path="", confirm=False` | `CloseSceneResult { scene_path, closed }` | **`destructive`** |
 | `godot_scene_edit_reload_scene` | `scene_path, confirm=False` | `ReloadSceneResult { scene_path, reloaded }` | **`destructive`** |
 | `godot_scene_edit_rescan_filesystem` | — | `RescanFilesystemResult { scanned, scanning }` | `runtime` |
-| `godot_scene_edit_save_all_scenes` | — | `SaveAllScenesResult { saved, count }` | `mutating` |
+| `godot_scene_edit_save_all_scenes` | — | `SaveAllScenesResult { saved, count, saved_scenes[], unsaved_scenes[], unsaved_scripts[], unsaved_resources[], hint }` | `mutating` |
 | `godot_scene_edit_list_open_scenes` | — | `ListOpenScenesResult { scenes[{path}] }` | `read_only` |
 | `godot_scene_edit_select_nodes` | `node_paths: str[]` | `SelectNodesResult { scene_path, selected[], count }` | `mutating` |
 
@@ -617,6 +619,15 @@ first to keep edits. `godot_scene_edit_reload_scene` requires
 the scene to already be open. `godot_scene_edit_select_nodes` replaces the current editor
 selection with the resolved nodes. All accept `dry_run: bool = False` (the
 destructive tools also accept `confirm`).
+
+`godot_scene_edit_save_all_scenes` validates every open scene target and its
+resources first (a refused target saves nothing), then verifies each dirty scene
+file after saving; `count` is the number of scenes actually saved and confirmed
+(clean skipped scenes are excluded) and `saved_scenes` names them. Any failure
+returns an error naming the saved and unsaved scenes; open scenes without a path
+are refused. Remaining unsaved scripts/resources are reported honestly (#1062/#1063).
+`godot_scene_edit_save_scene` fails with an error naming the scene if its target
+or referenced resources are refused or the file was not actually written (#1056/#1057/#1060/#1064).
 
 `godot_scene_edit_rescan_filesystem` triggers `EditorFileSystem.scan()` so external file
 edits (made by other tools/agents/git) are picked up (#486). Non-destructive — the scan
@@ -1184,9 +1195,9 @@ support `dry_run`; `save=True` also saves the scene (a file write after the undo
 
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
-| `godot_composite_compose_node` | `parent_path, node_type, node_name, properties?, script_path?, children?, save=False, dry_run=False` | `ComposeNodeResult { node_path, created, children[], script_attached, properties_set[], saved }` | `mutating` |
-| `godot_composite_batch_create_nodes` | `parent_path, node_type, names[], properties?, save=False, dry_run=False` | `BatchCreateNodesResult { created[], count, saved, undoable, hint? }` | `mutating` |
-| `godot_composite_apply_node_edits` | `edits[] ({node_path, properties}), save=False, dry_run=False` | `ApplyNodeEditsResult { edited[], skipped[], count, saved, undoable, hint?, persistence[] }` | `mutating` |
+| `godot_composite_compose_node` | `parent_path, node_type, node_name, properties?, script_path?, children?, save=False, dry_run=False` | `ComposeNodeResult { node_path, created, children[], script_attached, properties_set[], saved, unsaved_scripts[], unsaved_resources[], hint? }` | `mutating` |
+| `godot_composite_batch_create_nodes` | `parent_path, node_type, names[], properties?, save=False, dry_run=False` | `BatchCreateNodesResult { created[], count, saved, undoable, hint? }` (+ `unsaved_scripts[]`, `unsaved_resources[]`) | `mutating` |
+| `godot_composite_apply_node_edits` | `edits[] ({node_path, properties}), save=False, dry_run=False` | `ApplyNodeEditsResult { edited[], skipped[], count, saved, undoable, hint?, persistence[] }` (+ `unsaved_scripts[]`, `unsaved_resources[]`) | `mutating` |
 | `godot_composite_run_commands` | `commands[] ({command, params}), stop_on_error=True, confirm=False, dry_run=False` | `RunCommandsResult { results[] ({command, ok, result?, error?, hint?}), ok_all, count, planned[], plan[] ({command, tool, toolset, safety_class}), dry_run, aborted_at?, skipped_count?, hint? }` | `mutating` |
 
 Every result model also carries `dry_run` (true on a preview), as for all `dry_run`-aware tools.
@@ -1194,6 +1205,9 @@ Every result model also carries `dry_run` (true on a preview), as for all `dry_r
 - `godot_composite_compose_node` replaces create_node + set_node_property(s) + attach_script + child
   creation; `children` is a list of `{node_type, node_name, properties?}` parented under
   the new node. The node, its config, and its children commit as one action.
+- With `save=True`, a refused/failed save returns an error naming the scene and
+  stating that the edit was already applied and remains unsaved; a successful
+  save reports any remaining `unsaved_scripts`/`unsaved_resources` (#1060/#1062).
 - `godot_composite_batch_create_nodes` creates many same-typed nodes (each with the same `properties`).
 - `godot_composite_apply_node_edits` sets many properties across many existing nodes; a node missing a
   property is reported under `skipped` (the rest still apply).
@@ -1255,6 +1269,9 @@ answers `godot_mcp:` debugger queries. Play control is `runtime`; reads are `rea
 | `godot_runtime_get_game_output` | `since_seq=0` | `GameOutputResult { playing, connected, entries[] ({seq, kind, text, time_ms}), next_seq, total, dropped, ready, reason? }` (read_only) |
 
 `godot_runtime_play_scene` runs `scene_path` (a `res://*.tscn`) or the main scene when omitted.
+It validates the target before launch (unset main scene → `PRECONDITION_FAILED`, missing file →
+`RESOURCE_NOT_FOUND`, corrupt/unloadable scene → `VALIDATION_ERROR`, naming the scene) and errors
+if the editor did not enter a play session (#1061).
 `godot_runtime_get_game_scene_tree` returns the *running* game's live tree (`GameNode { name, type,
 path, children }`) from the probe; with no play session it is a `PRECONDITION_FAILED`
 (`required=play_session`), and when playing without the probe it returns
@@ -1522,7 +1539,7 @@ screenshot diff are `read_only`.
 |------|--------|---------|
 | `godot_testing_run_tests` | `test_dir="res://test", test_file="", test_path="", timeout_seconds=120.0` | `RunTestsResult { ran, framework, framework_absent, passed, failed, total, failures[{test, file, line, message}], timed_out, exit_code, raw_summary }` |
 | `godot_testing_assert_node_state` | `node_path, property, expected, op="==", timeout_ms=1500` | `AssertionResult { …, actual, passed, error }` |
-| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, connected, assertions[] }` |
+| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, launched, scene_loaded?, load_state, scene, connected, assertions[], error, hint }` |
 | `godot_testing_run_stress_test` | `iterations=100, actions[], seed=0, delay_ms=8` | `StressTestResult { survived, iterations, playing_after, seed }` |
 | `godot_testing_compare_screenshots` | `image_a, image_b (base64 PNG), tolerance=0.0` | `ScreenshotDiffResult { same_size, diff_pixels, diff_ratio, mean_abs_diff, match }` |
 
@@ -1531,7 +1548,11 @@ screenshot diff are `read_only`.
 `godot_testing_assert_node_state` reads a live property (one sample via the runtime probe) and compares
 with `op` (==, !=, <, <=, >, >=, contains, approx). `godot_testing_run_test_scenario` plays a scene,
 runs an input sequence, then evaluates `{node_path, property, expected, op}` assertions
-and stops the run. `godot_testing_run_stress_test` fuzzes the running game with seeded random input
+and stops the run. `played` is true only when the runtime probe confirms the scene loaded
+(`load_state="loaded"`); without the probe the game may be `launched=true` while
+`played=false`, `scene_loaded=null`, `load_state="unconfirmed"`; an unloadable/missing/unset
+scene (or one whose process stops before the probe connects) returns an error naming the scene (#1061).
+`godot_testing_run_stress_test` fuzzes the running game with seeded random input
 (keys / input-map actions / "click") and reports whether it survived (still playing).
 `godot_testing_compare_screenshots` does a per-pixel diff (via `pypng`) of two base64 PNGs — e.g. from
 `godot_editor_capture_screenshot` or saved baselines — with a per-channel `tolerance`.

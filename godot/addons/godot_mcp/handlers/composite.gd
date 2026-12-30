@@ -71,10 +71,72 @@ func _build_node(
 	return {"node": node, "properties_set": set_names, "property_values": property_values}
 
 
-func _maybe_save(params: Dictionary) -> bool:
+## Save the active scene after an edit that is already applied in the editor
+## (#1056/#1057/#1060/#1062/#1064). Returns {"ok": true, "saved": bool,
+## "report": Dictionary} or {"ok": false, "failure": envelope} — a failed
+## requested save is a structured error that names the scene and states that
+## the edit was already applied and remains unsaved.
+func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictionary:
 	if not bool(params.get("save", false)):
-		return false
-	return EditorInterface.save_scene() == OK
+		return {"ok": true, "saved": false, "report": {}}
+	var scene_path := root.scene_file_path if root != null else ""
+	if scene_path.is_empty():
+		return {
+			"ok": false,
+			"failure": _router._fail(
+				"PRECONDITION_FAILED",
+				"Save was requested, but the scene has no file path yet (untitled scene), so it was not saved. The edit was applied in the editor and remains unsaved: %s. Save the scene with a path first." % edit_summary,
+				"scene_path",
+			),
+		}
+	var helpers := _router._helpers
+	var pre := helpers.preflight_scene_save(scene_path, root)
+	if not pre.get("ok", false):
+		return {
+			"ok": false,
+			"failure": _router._fail(
+				str(pre.get("error", "VALIDATION_ERROR")),
+				"%s The edit was applied in the editor and remains unsaved: %s." % [str(pre.get("hint", "")), edit_summary],
+				str(pre.get("required", "scene_path")),
+			),
+		}
+	var err := EditorInterface.save_scene()
+	if err != OK:
+		return {
+			"ok": false,
+			"failure": _router._fail(
+				"INTERNAL_ERROR",
+				"Failed to save scene '%s' (error %d). The edit was applied in the editor and remains unsaved: %s."
+					% [scene_path, err, edit_summary],
+				"scene_path",
+			),
+		}
+	var verdict := helpers.verify_scene_save(pre["snapshot"], root, true)
+	if not verdict.get("ok", false):
+		return {
+			"ok": false,
+			"failure": _router._fail(
+				str(verdict.get("error", "INTERNAL_ERROR")),
+				"%s The edit was applied in the editor and remains unsaved: %s." % [str(verdict.get("hint", "")), edit_summary],
+				"scene_path",
+			),
+		}
+	return {"ok": true, "saved": true, "report": verdict.get("unsaved", {})}
+
+
+## Stamp the remaining-unsaved-content report + hint on a saved result.
+func _stamp_saved(result: Dictionary, root: Node, outcome: Dictionary) -> Dictionary:
+	var helpers := _router._helpers
+	if not bool(outcome.get("saved", false)):
+		return result
+	var report: Dictionary = outcome.get("report", {})
+	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
+	result["unsaved_resources"] = report.get("unsaved_resources", [])
+	var hint := helpers.unsaved_hint(report)
+	if not hint.is_empty():
+		var existing := str(result.get("hint", ""))
+		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]
+	return result
 
 
 # -- handlers ----------------------------------------------------------------
@@ -165,15 +227,23 @@ func _cmd_compose_node(params: Dictionary) -> Dictionary:
 		if not Coerce.values_equal(after, built["property_values"][prop]):
 			continue
 		changes.append(MCPReceipt.change(node_path, "set", null, after))
-	return _router._ok(_router._helpers.with_persistence({
+	var edit_summary := "composed node '%s'" % node_path
+	if not child_names.is_empty():
+		edit_summary += " with children %s" % str(child_names)
+	var save_outcome := _maybe_save(params, root, edit_summary)
+	if not save_outcome.get("ok", false):
+		return save_outcome["failure"]
+	var result := _router._helpers.with_persistence({
 		"node_path": node_path,
 		"created": true,
 		"children": child_names,
 		"script_attached": not str(params.get("script_path", "")).is_empty(),
 		"properties_set": built["properties_set"],
-		"saved": _maybe_save(params),
+		"saved": bool(save_outcome.get("saved", false)),
 		"receipt": MCPReceipt.make("created", changes),
-	}, persistence))
+	}, persistence)
+	result = _stamp_saved(result, root, save_outcome)
+	return _router._ok(result)
 
 
 func _cmd_batch_create_nodes(params: Dictionary) -> Dictionary:
@@ -246,14 +316,20 @@ func _cmd_batch_create_nodes(params: Dictionary) -> Dictionary:
 		changes.append(MCPReceipt.change(
 			p, "add", null, {"type": node.get_class(), "name": String(node.name)}
 		))
-	return _router._ok(_router._helpers.with_persistence({
+	var edit_summary := "created nodes %s" % str(created)
+	var save_outcome := _maybe_save(params, root, edit_summary)
+	if not save_outcome.get("ok", false):
+		return save_outcome["failure"]
+	var result := _router._helpers.with_persistence({
 		"created": created,
 		"count": created.size(),
-		"saved": _maybe_save(params),
+		"saved": bool(save_outcome.get("saved", false)),
 		"undoable": undoable,
 		"hint": "" if undoable else _router._helpers.undo_threshold_hint(names.size()),
 		"receipt": MCPReceipt.make("created" if not created.is_empty() else "noop", changes),
-	}, persistence))
+	}, persistence)
+	result = _stamp_saved(result, root, save_outcome)
+	return _router._ok(result)
 
 
 func _cmd_apply_node_edits(params: Dictionary) -> Dictionary:
@@ -362,11 +438,15 @@ func _cmd_apply_node_edits(params: Dictionary) -> Dictionary:
 		changes.append(MCPReceipt.change(
 			Inspect.relative_path(item["node"], root), "set", item["old"], after
 		))
-	return _router._ok({
+	var edit_summary := "edited nodes %s" % str(edited_paths)
+	var save_outcome := _maybe_save(params, root, edit_summary)
+	if not save_outcome.get("ok", false):
+		return save_outcome["failure"]
+	var result := {
 		"edited": edited_paths,
 		"skipped": skipped,
 		"count": edited_paths.size(),
-		"saved": _maybe_save(params),
+		"saved": bool(save_outcome.get("saved", false)),
 		"undoable": _router._helpers.undoable_for_count(to_apply.size()),
 		"hint": "" if _router._helpers.undoable_for_count(to_apply.size()) else _router._helpers.undo_threshold_hint(to_apply.size(), "applies"),
 		"persistence": persistence,
@@ -374,4 +454,6 @@ func _cmd_apply_node_edits(params: Dictionary) -> Dictionary:
 			("updated" if changed else "existed") if not to_apply.is_empty() else "noop",
 			changes,
 		),
-	})
+	}
+	result = _stamp_saved(result, root, save_outcome)
+	return _router._ok(result)

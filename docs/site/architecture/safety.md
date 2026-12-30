@@ -237,6 +237,53 @@ The project filesystem policy is strict and fail-closed (#1054, #1055, #1058,
   refuses them for both reads and writes. Godot's `FileAccess` cannot expose
   `st_nlink`, so addon-side operations carry that residual limitation; every
   Python path that touches the project filesystem applies the policy.
+### Scene save containment and verification (#1056-#1064)
+
+Every scene save (`save_scene`, `save_all_scenes`, the composite tools with
+`save=True`, and `extract_scene` with `save_current=True`/its new prefab) runs
+the shared addon guard (`mcp_save_guard.gd`). Before the first write it checks:
+
+- the scene target — must be a regular contained `res://` file (missing,
+  directory, escaping, and any symlinked/junction path component are refused;
+  links are refused **inside and outside** the project);
+- every resource that may be written with the scene — resources referenced by
+  the edited tree (scripts, instanced scenes, `Resource` properties) and
+  `ext_resource` paths in text scenes. Any external/escaping/symlinked target
+  refuses the whole operation before any write (including every scene in
+  `save_all_scenes`, which validates all targets first and saves nothing when
+  one is refused).
+
+After the write each saved scene target is checked again: if it now resolves
+outside the project (or is no longer contained), the call returns an error
+stating that a file **may have been written outside** the project.
+`save_scene`/composite/extract verify the file is a regular file and, when an
+edit was expected, that it changed (or that the editor no longer reports it
+dirty); `saved: true` is never returned for a refused or failed write, and the
+error names the scene and states what edit remains unsaved. `extract_scene`
+applies the post-write check to the new prefab too. `save_all_scenes` counts
+only scenes actually saved and confirmed (clean skipped scenes are excluded) and
+names saved/unsaved scenes on failure; open scenes without a path are refused.
+
+**Residual TOCTOU risk (#1064).** Godot's file API takes paths, not directory
+handles, so no platform lets the addon pin a write to the directory checked
+before the save. Prevention during the write is **not** implemented;
+post-save re-check is detection only (it cannot undo an external write):
+
+| Platform | Before save | During save | Not covered |
+|----------|-------------|-------------|-------------|
+| Linux / macOS | lexical containment + symlink component check (`DirAccess.is_link`) | no prevention; a directory swapped to a symlink and still linked after the write is detected after the save | swap reversed before the second check, resources redirected then restored, editor `@tool`/plugin code writing files, temp files left by a crash |
+| Windows | lexical containment + `DirAccess.is_link` (symlinks and Junctions/reparse points refused) | no prevention; same post-save detection. Godot safe-save writes temp+replace by path, so each step is redirectable | same as above (a held-open file can block a swap in some setups, but no lock/protection files are used) |
+
+Unsaved-content reporting (#1062) is best-effort: scripts are read from
+`ScriptEditor.get_unsaved_files()`, resources referenced by the saved scene from
+`EditorInterface.is_object_edited()`, and dirty scenes from
+`get_unsaved_scenes()` (4.7+). Godot exposes no complete list of unsaved
+resources, so save results report `unsaved_scripts`/`unsaved_resources` and a
+hint when detected, without claiming that unrelated changes were saved. On
+Godot 4.4-4.6 `get_unsaved_scenes()` is unavailable: `save_all_scenes` then
+counts scenes whose file changed (clean untouched scenes are still excluded),
+and cannot distinguish a clean scene from a dirty scene whose write silently
+produced identical bytes.
 
 ## Honesty as safety
 
