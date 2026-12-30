@@ -215,6 +215,10 @@ def test_scan_does_not_follow_link_dirs_or_duplicate_internal_links(tmp_path: Pa
     assert sorted(again.texts) == sorted(index.texts)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating hard links requires elevated privileges or Developer Mode on Windows",
+)
 def test_scan_skips_hardlinked_files(tmp_path: Path) -> None:
     _make_project(tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}_outside_hard.gd"

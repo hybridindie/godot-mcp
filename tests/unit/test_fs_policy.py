@@ -110,6 +110,10 @@ def test_validate_existing_target_rejects_directory_for_file(tmp_path: Path) -> 
         validate_existing_target(tmp_path, "slot", require_file=True)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating hard links requires elevated privileges or Developer Mode on Windows",
+)
 def test_validate_existing_target_rejects_hardlink(tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     outside.write_text("outside", encoding="utf-8")

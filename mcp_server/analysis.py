@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mcp_server.fs_policy import is_hardlinked, is_link
+from mcp_server.fs_policy import FsPolicyError, is_hardlinked, is_link
 
 # Resource files we consider as "candidates" for unused detection.
 RESOURCE_EXTS = {
@@ -82,7 +82,7 @@ def _to_res(project_dir: Path, path: Path) -> str:
     return "res://" + path.relative_to(project_dir).as_posix()
 
 
-def _contained_file_paths(project_dir: Path, root: Path) -> list[Path]:
+def _contained_file_paths(project_dir: Path) -> list[Path]:
     """Deterministically walk the project without following links (issues #1059/#1058).
 
     Uses ``os.scandir`` with ``follow_symlinks=False``. Any symlink or Windows
@@ -114,11 +114,11 @@ def _contained_file_paths(project_dir: Path, root: Path) -> list[Path]:
             if name in _SKIP_DIRS:
                 continue
             display = f"{prefix}/{name}" if prefix else name
-            if is_link(entry.path):
-                continue  # never follow links (external/internal/broken/cyclic)
             try:
+                if is_link(entry.path):
+                    continue  # never follow links (external/internal/broken/cyclic)
                 st = entry.stat(follow_symlinks=False)
-            except OSError:
+            except (FsPolicyError, OSError):
                 continue
             if stat.S_ISDIR(st.st_mode):
                 if st.st_ino:
@@ -135,12 +135,6 @@ def _contained_file_paths(project_dir: Path, root: Path) -> list[Path]:
                     if key in visited_files:
                         continue
                     visited_files.add(key)
-                try:
-                    resolved = Path(entry.path).resolve(strict=False)
-                except (OSError, RuntimeError):
-                    continue
-                if not resolved.is_relative_to(root):
-                    continue
                 found.append((display, Path(entry.path)))
     found.sort(key=lambda item: item[0])
     return [path for _, path in found]
@@ -156,8 +150,7 @@ def scan(project_dir: Path) -> ProjectIndex:
     ``res://`` path, in deterministic sorted order.
     """
     index = ProjectIndex(project_dir=project_dir)
-    root = project_dir.resolve(strict=False)
-    for path in _contained_file_paths(project_dir, root):
+    for path in _contained_file_paths(project_dir):
         res = _to_res(project_dir, path)
         ext = path.suffix.lower()
         if ext in RESOURCE_EXTS:

@@ -65,14 +65,14 @@ def is_junction(path: Path | str) -> bool:
     if callable(checker):
         try:
             return bool(checker())
-        except OSError:
-            return False
+        except OSError as exc:
+            raise FsPolicyError(f"Refusing '{path}': cannot inspect for junction ({exc}).") from exc
     if os.name != "nt":
         return False
     try:
         return is_junction_stat(os.lstat(target))
-    except OSError:
-        return False
+    except OSError as exc:
+        raise FsPolicyError(f"Refusing '{path}': cannot inspect for junction ({exc}).") from exc
 
 
 def is_link(path: Path | str) -> bool:
@@ -81,8 +81,8 @@ def is_link(path: Path | str) -> bool:
     try:
         if target.is_symlink():
             return True
-    except OSError:
-        return False
+    except OSError as exc:
+        raise FsPolicyError(f"Refusing '{path}': cannot inspect for symlink ({exc}).") from exc
     return is_junction(target)
 
 
@@ -92,8 +92,8 @@ def link_kind(path: Path | str) -> str:
     try:
         if target.is_symlink():
             return "symbolic link"
-    except OSError:
-        return ""
+    except OSError as exc:
+        raise FsPolicyError(f"Refusing '{path}': cannot inspect for link kind ({exc}).") from exc
     if is_junction(target):
         return "junction"
     return ""
