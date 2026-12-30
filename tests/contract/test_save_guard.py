@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from mcp_server.models.composite import (
     ApplyNodeEditsResult,
     BatchCreateNodesResult,
@@ -80,3 +83,9 @@ def test_scenario_result_distinguishes_launched_and_loaded() -> None:
     assert loaded.played and loaded.scene_loaded is True
     assert not unconfirmed.played and unconfirmed.launched
     assert unconfirmed.scene_loaded is None and unconfirmed.load_state == "unconfirmed"
+    with pytest.raises(ValidationError):
+        ScenarioResult(played=True, launched=True, scene_loaded=None, load_state="unconfirmed")
+    with pytest.raises(ValidationError):
+        ScenarioResult(played=False, launched=True, scene_loaded=None, load_state="loaded")
+    with pytest.raises(ValidationError):
+        ScenarioResult(played=True, launched=False, scene_loaded=True, load_state="loaded")

@@ -15,6 +15,7 @@ from typing import Any
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.bridge import Bridge
 from mcp_server.categories import TESTING_TAG
 from mcp_server.config import ServerConfig
@@ -112,7 +113,12 @@ async def _poll_load_state(bridge: Bridge, timeout_ms: int) -> dict[str, Any]:
     interval = DEFAULT_PROBE_POLL_INTERVAL_SECONDS
     deadline = asyncio.get_event_loop().time() + max(0, timeout_ms) / 1000
     while True:
-        state = await route(bridge, "cmd_get_game_scene_tree", {})
+        try:
+            state = await route(bridge, "cmd_get_game_scene_tree", {})
+        except AgentToolError as exc:
+            if exc.required == "play_session":
+                return {"connected": False, "playing": False, "stopped": True}
+            raise
         if state.get("connected"):
             return {"connected": True, "playing": True, "stopped": False}
         playing = bool((await route(bridge, "cmd_is_playing", {})).get("playing"))
@@ -288,20 +294,6 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
         """
         play = await route(bridge, "cmd_play_scene", {"scene_path": scene})
         target = str(play.get("scene") or scene or "<main scene>")
-        launched = bool(play.get("playing", True))
-        if not launched:
-            if stop_after:
-                await route(bridge, "cmd_stop_scene", {})
-            return ScenarioResult(
-                passed=False,
-                played=False,
-                launched=False,
-                scene_loaded=False,
-                load_state="failed",
-                scene=target,
-                connected=False,
-                error=f"Scene '{target}' did not start (the editor reported playing=false).",
-            )
         state = await _poll_load_state(bridge, setup_ms)
         if state["connected"]:
             if events:

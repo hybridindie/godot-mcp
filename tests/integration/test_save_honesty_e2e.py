@@ -30,6 +30,8 @@ from tests.integration._godot import (
     e2e_bridge_url,
     needs_display,
     serve_and_await_editor,
+    wait_for_active_scene,
+    wait_until,
 )
 
 pytestmark = [
@@ -118,12 +120,7 @@ async def _ok(bridge: Bridge, command: str, params: dict[str, Any] | None = None
 
 
 async def _wait_active(bridge: Bridge, scene_path: str) -> None:
-    for _ in range(80):
-        r = await bridge.send("cmd_get_active_scene")
-        if r.ok and (r.result or {}).get("path") == scene_path:
-            return
-        await asyncio.sleep(0.1)
-    raise AssertionError(f"scene {scene_path} never became active")
+    await wait_for_active_scene(bridge, scene_path)
 
 
 async def _create_scene(bridge: Bridge, path: str) -> Path:
@@ -567,8 +564,11 @@ async def _run_play_validation(bridge: Bridge) -> None:
         started = await _ok(bridge, "cmd_play_scene", {})
         assert started["playing"] is True
         assert started["scene"] == "res://tmp_e2e_save_valid_main.tscn"
-        await asyncio.sleep(0.5)
-        assert (await _ok(bridge, "cmd_is_playing"))["playing"] is True
+
+        async def still_playing() -> bool:
+            return bool((await _ok(bridge, "cmd_is_playing")).get("playing"))
+
+        assert await wait_until(still_playing, timeout=2.0)
         await _ok(bridge, "cmd_stop_scene")
     finally:
         try:

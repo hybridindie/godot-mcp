@@ -7,6 +7,8 @@ extends SceneTree
 ## directory, escaping, symlinked components), resource target containment from
 ## text ext_resource entries, pre-save target preflight, and post-save redirect
 ## detection ("may have been written outside"). Prints SAVE_GUARD_TEST_OK.
+## Fixtures live in res:// (sibling-smoke convention); a crash before _cleanup
+## can leave mcp_save_guard_* files behind for the next run to ignore/replace.
 
 const Guard := preload("res://addons/godot_mcp/mcp_save_guard.gd")
 
@@ -80,8 +82,8 @@ func _initialize() -> void:
 		if post_err.is_empty() or not post_err.contains("may have been written outside"):
 			failures.append("post-save symlink should warn outside write: %s" % post_err)
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(probe_file))
-	else:
-		failures.append("symlink setup failed; cannot test post-save redirect")
+	# Symlink creation is capability-dependent (e.g. Windows Developer Mode);
+	# skip the redirect case when the host cannot create one.
 
 	# #1062: unsaved-content report shape + honest hint when content remains
 	# (headless has no editor ScriptEditor, so the known flags are false here).
@@ -89,6 +91,8 @@ func _initialize() -> void:
 	for key: String in ["unsaved_scenes", "unsaved_scripts", "unsaved_resources", "scenes_known", "scripts_known"]:
 		if not report.has(key):
 			failures.append("unsaved_report missing %s" % key)
+	_expect(failures, "report.scenes_known", report.get("scenes_known"), false)
+	_expect(failures, "report.scripts_known", report.get("scripts_known"), false)
 	var hint := Guard.unsaved_hint({
 		"unsaved_scripts": ["res://scripts/player.gd"],
 		"unsaved_resources": ["res://data/level.tres"],
@@ -109,12 +113,14 @@ func _initialize() -> void:
 
 
 func _write(path: String, text: String) -> void:
+	if not path in _paths:
+		_paths.append(path)
 	var file := FileAccess.open(path, FileAccess.WRITE)
+	assert(file != null, "fixture write failed for '%s' (error %d)" % [path, FileAccess.get_open_error()])
 	if file == null:
 		return
 	file.store_string(text)
 	file.close()
-	_paths.append(path)
 
 
 func _make_dir(path: String) -> void:
