@@ -226,6 +226,8 @@ async def _run_save_honesty(bridge: Bridge) -> None:
             "cmd_close_scene",
             {"confirm": True, "scene_path": "res://tmp_e2e_save_res.tscn"},
         )
+        if symlink_dir.is_symlink():
+            symlink_dir.unlink()
 
         # 5. #1060/#1064 on a single-file scene: a save-time swap to a directory
         # makes compose_node(save=True) and save_scene fail honestly; the edit

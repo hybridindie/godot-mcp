@@ -74,7 +74,8 @@ static func project_link_error() -> String:
 					dir.list_dir_end()
 					return (
 						"Refusing save: project path '%s' is a symlink/junction; the "
-						+ "project link policy rejects all links." % full
+						% full
+						+ "project link policy rejects all links."
 					)
 				if dir.current_is_dir():
 					stack.append(full)
@@ -450,14 +451,6 @@ static func unsaved_hint(report: Dictionary) -> String:
 ## Validate the scene target and its resource targets BEFORE any write.
 ## Returns {"ok": true, "snapshot": {...}} or a structured failure.
 static func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
-	var link_error := project_link_error()
-	if link_error != "":
-		return {
-			"ok": false,
-			"error": "VALIDATION_ERROR",
-			"hint": "%s Nothing was saved." % link_error,
-			"required": "scene_path",
-		}
 	var target_error := scene_target_error(scene_path)
 	if target_error != "":
 		return {
@@ -474,6 +467,14 @@ static func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
 			"error": "VALIDATION_ERROR",
 			"hint": resource_error,
 			"required": "resource_path",
+		}
+	var link_error := project_link_error()
+	if link_error != "":
+		return {
+			"ok": false,
+			"error": "VALIDATION_ERROR",
+			"hint": "Saving scene '%s' refused: %s Nothing was saved." % [scene_path, link_error],
+			"required": "scene_path",
 		}
 	var edited_resources := edited_resource_paths(root, scene_path)
 	var resource_states: Dictionary = {}
