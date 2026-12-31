@@ -535,3 +535,29 @@ async def test_snapshot_checks_git_view_against_validated_candidates(
     assert result.structured_content["required"] == "fs_policy"
     assert "sneaky.txt" in result.structured_content["hint"]
     assert _snapshot_refs(repo) == []
+
+
+@pytest.mark.asyncio
+async def test_filter_config_lookup_is_cached_per_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    calls = 0
+    real_filter_overrides = vcs_module._filter_overrides
+
+    async def counting_filter_overrides(
+        project: Path, env: dict[str, str] | None = None
+    ) -> tuple[tuple[str, str], ...]:
+        nonlocal calls
+        calls += 1
+        return await real_filter_overrides(project, env)
+
+    monkeypatch.setattr(vcs_module, "_filter_overrides", counting_filter_overrides)
+    async with Client(_server(repo)) as client:
+        snap = await _call(client, "godot_vcs_snapshot")
+        snapshot_id = snap.structured_content["snapshot_id"]
+        assert calls == 1
+        (repo / "game.gd").write_text("v2\n", encoding="utf-8")
+        restored = await _call(client, "godot_vcs_restore", snapshot_id=snapshot_id, confirm=True)
+    assert restored.is_error is False, restored
+    assert calls == 2

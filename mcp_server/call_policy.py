@@ -140,17 +140,22 @@ async def resolve_stage(run: CallRun) -> None:
             # FastMCP's own no-such-tool signal; its normal not-found path
             # reports it, so the gates pass through.
             tool = None
-        except Exception:
-            # Fail open like the old sibling gates (#369): the tool's own
-            # validation and confirm gate still run. Logged once at ERROR so a
-            # persistent lookup failure is visible, not silent.
+        except Exception as exc:
+            # Fail closed: without the resolved tool the policy cannot evaluate
+            # its toolset, undeclared-arg, consent or approval gates, so refuse
+            # the call instead of letting it bypass them.
             logger.error(
-                "unexpected error looking up tool %r; skipping the policy gates "
-                "(the tool's own validation still runs)",
+                "unexpected error looking up tool %r; refusing the call because "
+                "policy gates could not be evaluated",
                 name,
                 exc_info=True,
             )
-            tool = None
+            raise AgentToolError(
+                "INTERNAL_ERROR",
+                f"Could not resolve tool '{name}' to evaluate safety policy; the call was refused. "
+                "Retry, or check the server log for the lookup failure.",
+                required="tool_lookup",
+            ) from exc
 
     safety_class = (getattr(tool, "meta", None) or {}).get("safety_class") if tool else None
     run.plan = CallPlan(

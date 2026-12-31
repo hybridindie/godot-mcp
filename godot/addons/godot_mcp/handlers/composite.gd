@@ -8,6 +8,7 @@ const Coerce := preload("../type_coerce.gd")
 ## single bridge round-trip. Registered by the router on _init().
 
 const Inspect := preload("../scene_inspect.gd")
+const SaveGuard := preload("../mcp_save_guard.gd")
 
 var _router: MCPCommandRouter
 
@@ -92,7 +93,7 @@ func _maybe_save(
 			),
 		}
 	var helpers := _router._helpers
-	var pre := helpers.preflight_scene_save(scene_path, root)
+	var pre := SaveGuard.preflight_scene_save(scene_path, root)
 	if not pre.get("ok", false):
 		return {
 			"ok": false,
@@ -113,7 +114,7 @@ func _maybe_save(
 				"scene_path",
 			),
 		}
-	var verdict := helpers.verify_scene_save(pre["snapshot"], root, expect_change)
+	var verdict := SaveGuard.verify_scene_save(pre["snapshot"], root, expect_change)
 	if not verdict.get("ok", false):
 		return {
 			"ok": false,
@@ -134,7 +135,7 @@ func _stamp_saved(result: Dictionary, root: Node, outcome: Dictionary) -> Dictio
 	var report: Dictionary = outcome.get("report", {})
 	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
 	result["unsaved_resources"] = report.get("unsaved_resources", [])
-	var hint := helpers.unsaved_hint(report)
+	var hint := SaveGuard.unsaved_hint(report)
 	if not hint.is_empty():
 		var existing := str(result.get("hint", ""))
 		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]

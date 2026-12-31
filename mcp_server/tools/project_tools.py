@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.tools.function_tool import FunctionTool
 
 from mcp_server.bridge import Bridge
@@ -225,8 +226,26 @@ class ProjectToolRegistrar:
             seen.add(name)
             try:
                 existing = await self._mcp.get_tool(name)
-            except Exception:
+            except ToolError:
                 existing = None
+            except Exception:
+                # Fail closed: a lookup failure cannot prove the name is free.
+                logger.error(
+                    "project-tool name collision lookup failed for %r; refusing to register it",
+                    name,
+                    exc_info=True,
+                )
+                rejected.append(
+                    ProjectToolRejection(
+                        script=str(entry.get("script", "")),
+                        function=entry.get("function"),
+                        reason=(
+                            f"could not verify tool name '{name}' does not collide with an "
+                            "existing tool (lookup failed)"
+                        ),
+                    )
+                )
+                continue
             if existing is not None:
                 rejected.append(
                     ProjectToolRejection(
