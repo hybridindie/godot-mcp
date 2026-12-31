@@ -95,6 +95,28 @@ def test_contained_project_path_rejects_symlink_escape(tmp_path: Path) -> None:
     assert contained_project_path(str(project), "res://real.gd").is_file()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="creating symlinks requires elevated privileges or Developer Mode on Windows",
+)
+def test_contained_project_path_rejects_broken_cyclic_and_out_and_back_links(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "real.gd").write_text("extends Node\n", encoding="utf-8")
+    os.symlink(tmp_path / "missing.gd", project / "broken.gd")
+    os.symlink(project / "loop_b.gd", project / "loop_a.gd")
+    os.symlink(project / "loop_a.gd", project / "loop_b.gd")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.symlink(outside, project / "out")
+    os.symlink(project, outside / "back")
+    for bad in ("res://broken.gd", "res://loop_a.gd", "res://out/back/real.gd"):
+        with pytest.raises(ValueError, match="symlink"):
+            contained_project_path(str(project), bad)
+
+
 def test_contained_project_path_accepts_contained_relative_paths(tmp_path: Path) -> None:
     project = tmp_path / "proj"
     (project / "sub").mkdir(parents=True)

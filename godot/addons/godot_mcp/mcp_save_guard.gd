@@ -55,6 +55,34 @@ static func _is_dir(path: String) -> bool:
 	return DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(path))
 
 
+## Strict project-wide link check (#1067/#1068): any symlink/junction anywhere in
+## the project can redirect a save/autosave of an unreferenced or nested
+## resource, so saves refuse the project tree while one exists.
+static func project_link_error() -> String:
+	var stack: Array[String] = ["res://"]
+	while not stack.is_empty():
+		var dir_path: String = stack.pop_back()
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var name := dir.get_next()
+		while name != "":
+			if not name.begins_with("."):
+				var full := dir_path.path_join(name)
+				if dir.is_link(name):
+					dir.list_dir_end()
+					return (
+						"Refusing save: project path '%s' is a symlink/junction; the "
+						+ "project link policy rejects all links." % full
+					)
+				if dir.current_is_dir():
+					stack.append(full)
+			name = dir.get_next()
+		dir.list_dir_end()
+	return ""
+
+
 ## "" when `scene_path` is a safe save target, else a message naming the scene.
 ## `for_write_new` allows a missing target (extract_scene's new prefab) while
 ## still refusing directories, escapes, and symlinked/junction components.
@@ -145,6 +173,17 @@ static func _collect_resource_value(value: Variant, out: Dictionary, depth: int)
 		var resource := value as Resource
 		if resource != null:
 			_add_resource_path(out, resource.resource_path)
+			for entry in resource.get_property_list():
+				var usage := int(entry.get("usage", 0))
+				if (usage & PROPERTY_USAGE_STORAGE) == 0:
+					continue
+				var prop_name := str(entry.get("name", ""))
+				if prop_name == "script" or prop_name == "resource_path":
+					continue
+				var nested: Variant = resource.get(prop_name)
+				if nested is Resource or nested is Array or nested is Dictionary:
+					if nested != resource:
+						_collect_resource_value(nested, out, depth + 1)
 	elif value is Array:
 		for item in (value as Array):
 			_collect_resource_value(item, out, depth + 1)
@@ -333,6 +372,35 @@ static func edited_resource_paths(root: Node, scene_path: String = "") -> Array[
 	return out
 
 
+## Before play_scene: the editor's save-before-running autosave can write open
+## scenes/resources, so run the same containment validation as an explicit save
+## (#1067). Returns "" when safe, else the refusing message.
+static func autosave_preflight_error(root: Node = null) -> String:
+	var link_error := project_link_error()
+	if link_error != "":
+		return link_error
+	var active_path := root.scene_file_path if root != null else ""
+	if not active_path.is_empty():
+		var active_error := scene_target_error(active_path)
+		if active_error != "":
+			return active_error
+		var active_resources := resources_for_scene(active_path, root)
+		var active_resource_error := resource_target_error(active_path, active_resources)
+		if active_resource_error != "":
+			return active_resource_error
+	for raw in EditorInterface.get_open_scenes():
+		var path := str(raw)
+		if path.is_empty() or path == active_path:
+			continue
+		var target_error := scene_target_error(path)
+		if target_error != "":
+			return target_error
+		var resource_error := resource_target_error(path, resources_for_scene(path, null))
+		if resource_error != "":
+			return resource_error
+	return ""
+
+
 ## Snapshot of unsaved editor content after a save (#1062): scripts from the
 ## script editor, edited resources referenced by this scene, and remaining
 ## unsaved scene tabs. `scenes_known`/`scripts_known` say whether the engine
@@ -382,6 +450,14 @@ static func unsaved_hint(report: Dictionary) -> String:
 ## Validate the scene target and its resource targets BEFORE any write.
 ## Returns {"ok": true, "snapshot": {...}} or a structured failure.
 static func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
+	var link_error := project_link_error()
+	if link_error != "":
+		return {
+			"ok": false,
+			"error": "VALIDATION_ERROR",
+			"hint": "%s Nothing was saved." % link_error,
+			"required": "scene_path",
+		}
 	var target_error := scene_target_error(scene_path)
 	if target_error != "":
 		return {
@@ -462,9 +538,11 @@ static func verify_scene_save(
 			"ok": false,
 			"error": "INTERNAL_ERROR",
 			"hint": (
-				"Saving scene '%s' failed: the file on disk was not updated (the write was blocked or rejected)."
-				% scene_path
-			),
+				"Saving scene '%s' failed: the project file on disk was not updated. "
+				+ "The write may have been redirected outside the project (or blocked/rejected); "
+				+ "changes may remain unsaved or have landed at another location. Check the scene "
+				+ "path and any external copy before retrying."
+			) % scene_path,
 		}
 	var pre_edited: Array = snapshot.get("edited_resources", [])
 	if not pre_edited.is_empty():

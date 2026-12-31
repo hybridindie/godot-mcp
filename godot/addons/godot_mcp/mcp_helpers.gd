@@ -46,6 +46,9 @@ static func optional_res_path_error(path: String) -> String:
 ## Write text to a file (creating parent dirs) and tell the editor to re-import it.
 ## Used as the UndoRedo do/undo callback for script writes.
 func write_file_text(path: String, text: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing file callback outside project containment: %s" % path)
+		return
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
 		DirAccess.make_dir_recursive_absolute(base_dir)
@@ -59,6 +62,9 @@ func write_file_text(path: String, text: String) -> void:
 ## Write raw bytes to a file (creating parent dirs) and re-import it. The UndoRedo
 ## undo callback for file deletion (#217), so binary resources round-trip exactly.
 func write_file_bytes(path: String, bytes: PackedByteArray) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing file callback outside project containment: %s" % path)
+		return
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
 		DirAccess.make_dir_recursive_absolute(base_dir)
@@ -70,6 +76,9 @@ func write_file_bytes(path: String, bytes: PackedByteArray) -> void:
 
 
 func remove_file(path: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing file callback outside project containment: %s" % path)
+		return
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
 		EditorInterface.get_resource_filesystem().update_file(path)
@@ -78,6 +87,9 @@ func remove_file(path: String) -> void:
 ## Remove a file and its Godot 4.4+ ".uid" sidecar (if present), so undoing a
 ## freshly-created resource leaves nothing orphaned.
 func remove_file_with_uid(path: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing file callback outside project containment: %s" % path)
+		return
 	remove_file(path)
 	var uid_path := path + ".uid"
 	if FileAccess.file_exists(uid_path):
@@ -216,6 +228,9 @@ func instantiate_validated(
 
 ## Load a resource, set a property, and re-save — the UndoRedo callback for edits.
 func set_and_save_resource(path: String, property: String, value: Variant) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing resource callback outside project containment: %s" % path)
+		return
 	var res: Resource = ResourceLoader.load(path)
 	if res == null:
 		return
@@ -593,6 +608,10 @@ func scene_resources_error(scene_path: String, root: Node) -> String:
 
 func resource_target_error(scene_path: String, resources: Array) -> String:
 	return SaveGuard.resource_target_error(scene_path, resources)
+
+
+func autosave_preflight_error(root: Node = null) -> String:
+	return SaveGuard.autosave_preflight_error(root)
 
 
 ## Stamp `unsaved_scripts`/`unsaved_resources` on a successful scene-save

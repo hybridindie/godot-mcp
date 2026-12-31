@@ -441,6 +441,9 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
             }
         await _validate_restore_targets(root, set(entry["files"]))
         current = await _current_files(root)
+        # Re-validate after the listing step: another process can swap a
+        # directory to a junction in the validation window (#1071).
+        await _validate_restore_targets(root, set(entry["files"]))
         extra = current - set(entry["files"])
         if dry_run:
             return VcsRestoreResult(
@@ -460,6 +463,7 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
             rc, _, err = await _git(root, "read-tree", str(entry["commit"]), env=env)
             if rc != 0:
                 raise _GitError(f"git read-tree failed: {err.strip()}", required="git")
+            await _validate_restore_targets(root, set(entry["files"]))
             try:
                 rc, _, err = await _git(root, "checkout-index", "-a", "-f", env=env)
             except PreconditionError as exc:
