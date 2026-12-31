@@ -28,7 +28,7 @@ Before choosing, read `references/toolsets.md` for the gated map, the always-on 
 
 ## 3. Safety in brief
 
-- **Read-only** never mutates. **Mutating** takes `dry_run=True` to preview. **Destructive** previews first, then uses the approval the session's mode requires: read `godot_get_server_info().approval` — `confirm_required` means `confirm=True`, `token_required` means a `consent` token from `godot_describe_tool`, `ask`/`auto` may return an elicitation, and `yolo` needs none. **Runtime** needs no flags.
+- **Read-only** never mutates. **Mutating** takes `dry_run=True` to preview. **Destructive** previews first, then uses the approval the session's mode requires: read `godot_get_server_info().approval` — `confirm_required` means `confirm=True`, `token_required` means a `consent` token from `godot_describe_tool`, `ask`/`auto` may return an elicitation, and `yolo` needs none. **Runtime** needs no flags. Overwrite-capable file writers (`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`, `create_material_from_textures`, `import_asset`, `move_resource_file`) are escalated to destructive and refuse to replace an existing file without `confirm=True`.
 
 Before reading result honesty fields — `receipt`, `reversible_by`, `undoable`, `aborted_at`, `may_have_applied`, `rescan_pending` — or using the snapshot/diff tools, read `references/result-fields.md`; for approval expiry, `EDITOR_BUSY` and gate order, read `references/approvals-and-readiness.md`.
 

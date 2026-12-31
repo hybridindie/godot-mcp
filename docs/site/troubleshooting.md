@@ -3,7 +3,7 @@ type: index
 title: "Troubleshooting"
 description: "Symptom first: the editor is not connected, a tool is missing, an edit did not save, the editor is busy, or an approval was denied."
 created: 2026-12-09
-updated: 2026-12-24
+updated: 2026-12-31
 ---
 
 # Troubleshooting
@@ -87,8 +87,9 @@ condition on a call that was already in flight.
 - **`APPROVAL_DENIED`.** The webhook or guard denied it, the token expired (120s),
   or it was bound to different args. Call `godot_describe_tool` with the exact
   arguments and use the returned `token`; do not reuse it for other args.
-- **`[required=confirm]`.** Only under `default` with no approval configured: preview
-  with `dry_run`, then pass `confirm=True`.
+- **`[required=confirm]`.** Under `default` with no approval configured, or when an
+  overwrite-capable file writer would replace an existing file without confirmation:
+  preview with `dry_run`, then pass `confirm=True`.
 - **`CONSENT_MISMATCH`.** Token approval is on and the token is missing, expired,
   replayed, or bound to other args.
 
