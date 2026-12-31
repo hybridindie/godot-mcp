@@ -93,10 +93,14 @@ func _cmd_get_script_for_node(params: Dictionary) -> Dictionary:
 	var script: Variant = node.get_script()
 	if not (script is Script) or script.resource_path.is_empty():
 		return _router._ok({"node_path": resolved, "script_path": null, "content": null})
+	var script_path := str(script.resource_path)
+	var script_path_error := MCPHelpers.res_path_error(script_path)
+	if script_path_error != "":
+		return _router._fail("VALIDATION_ERROR", script_path_error, "node_path")
 	return _router._ok({
 		"node_path": resolved,
-		"script_path": script.resource_path,
-		"content": FileAccess.get_file_as_string(script.resource_path),
+		"script_path": script_path,
+		"content": FileAccess.get_file_as_string(script_path),
 	})
 
 

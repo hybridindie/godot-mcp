@@ -59,6 +59,9 @@ func _resolve_play_target(scene_path: String) -> Dictionary:
 					"main_scene",
 				)
 			target = ResourceUID.get_id_path(id)
+		var main_path_error := MCPHelpers.res_path_error(target)
+		if main_path_error != "":
+			return _router._fail("VALIDATION_ERROR", main_path_error, "main_scene")
 	else:
 		var is_scene := target.ends_with(".tscn") or target.ends_with(".scn")
 		var path_error := MCPHelpers.res_path_error(target)

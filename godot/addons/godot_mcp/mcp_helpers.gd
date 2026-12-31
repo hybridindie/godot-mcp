@@ -614,6 +614,10 @@ func autosave_preflight_error(root: Node = null) -> String:
 	return SaveGuard.autosave_preflight_error(root)
 
 
+func project_link_error() -> String:
+	return SaveGuard.project_link_error()
+
+
 ## Stamp `unsaved_scripts`/`unsaved_resources` on a successful scene-save
 ## result and append the honest hint when other unsaved content remains.
 func stamp_save_report(result: Dictionary, root: Node, scene_path: String) -> Dictionary:

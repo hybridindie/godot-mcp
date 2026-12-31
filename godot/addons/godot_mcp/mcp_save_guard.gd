@@ -68,60 +68,70 @@ static func project_link_error() -> String:
 		dir.list_dir_begin()
 		var name := dir.get_next()
 		while name != "":
-			if not name.begins_with("."):
-				var full := dir_path.path_join(name)
-				if dir.is_link(name):
-					dir.list_dir_end()
-					return (
-						"Refusing save: project path '%s' is a symlink/junction; the "
-						% full
-						+ "project link policy rejects all links."
-					)
-				if dir.current_is_dir():
-					stack.append(full)
+			var full := dir_path.path_join(name)
+			if dir.is_link(name):
+				dir.list_dir_end()
+				return (
+					"Refusing save: project path '%s' is a symlink/junction; the "
+					% full
+					+ "project link policy rejects all links."
+				)
+			if dir.current_is_dir():
+				stack.append(full)
 			name = dir.get_next()
 		dir.list_dir_end()
 	return ""
 
 
-## "" when `scene_path` is a safe save target, else a message naming the scene.
-## `for_write_new` allows a missing target (extract_scene's new prefab) while
-## still refusing directories, escapes, and symlinked/junction components.
-static func scene_target_error(scene_path: String, for_write_new: bool = false) -> String:
+## Shared scene-target validation: {"code": error_code, "message": hint} with
+## empty values when safe. `for_write_new` allows a missing target
+## (extract_scene's new prefab) while still refusing directories, escapes, and
+## symlinked/junction components.
+static func _scene_target_check(scene_path: String, for_write_new: bool) -> Dictionary:
 	if scene_path.is_empty():
-		return "Scene has no file path yet (untitled scene); save it with a path first."
+		return {
+			"code": "PRECONDITION_FAILED",
+			"message": "Scene has no file path yet (untitled scene); save it with a path first.",
+		}
 	var path_error := Paths.res_path_error(scene_path)
 	if path_error != "":
-		return "Scene '%s' cannot be saved: %s" % [scene_path, path_error]
+		return {
+			"code": "VALIDATION_ERROR",
+			"message": "Scene '%s' cannot be saved: %s" % [scene_path, path_error],
+		}
 	if not _inside_project(scene_path):
-		return (
-			"Scene '%s' cannot be saved: its resolved path is outside the project root (res://)."
-			% scene_path
-		)
+		return {
+			"code": "VALIDATION_ERROR",
+			"message": (
+				"Scene '%s' cannot be saved: its resolved path is outside the project root (res://)."
+				% scene_path
+			),
+		}
 	if _is_dir(scene_path):
-		return (
-			"Scene '%s' cannot be saved: the target is a directory, not a scene file."
-			% scene_path
-		)
+		return {
+			"code": "PRECONDITION_FAILED",
+			"message": (
+				"Scene '%s' cannot be saved: the target is a directory, not a scene file."
+				% scene_path
+			),
+		}
 	if not for_write_new and not FileAccess.file_exists(scene_path):
-		return (
-			"Scene '%s' cannot be saved: the scene file is missing or cannot be resolved."
-			% scene_path
-		)
-	return ""
+		return {
+			"code": "PRECONDITION_FAILED",
+			"message": (
+				"Scene '%s' cannot be saved: the scene file is missing or cannot be resolved."
+				% scene_path
+			),
+		}
+	return {"code": "", "message": ""}
+
+
+static func scene_target_error(scene_path: String, for_write_new: bool = false) -> String:
+	return str(_scene_target_check(scene_path, for_write_new).get("message", ""))
 
 
 static func scene_target_error_code(scene_path: String, for_write_new: bool = false) -> String:
-	if scene_path.is_empty():
-		return "PRECONDITION_FAILED"
-	var path_error := Paths.res_path_error(scene_path)
-	if path_error != "" or not _inside_project(scene_path):
-		return "VALIDATION_ERROR"
-	if _is_dir(scene_path):
-		return "PRECONDITION_FAILED"
-	if not for_write_new and not FileAccess.file_exists(scene_path):
-		return "PRECONDITION_FAILED"
-	return ""
+	return str(_scene_target_check(scene_path, for_write_new).get("code", ""))
 
 
 ## #1064: re-check after the write. Any containment failure now is reported as
@@ -534,7 +544,7 @@ static func verify_scene_save(
 			),
 		}
 	var must_change := expect_change or (snapshot.get("dirty") is bool and bool(snapshot.get("dirty")))
-	if must_change and not changed:
+	if must_change and not changed and not (dirty_after is bool and not bool(dirty_after)):
 		return {
 			"ok": false,
 			"error": "INTERNAL_ERROR",
