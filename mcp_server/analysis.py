@@ -117,7 +117,8 @@ def _contained_file_paths(project_dir: Path) -> list[Path]:
             try:
                 if is_link(entry.path):
                     continue  # never follow links (external/internal/broken/cyclic)
-                st = entry.stat(follow_symlinks=False)
+                # os.lstat populates st_nlink on Windows; DirEntry.stat does not (#1070).
+                st = os.lstat(entry.path)
             except (FsPolicyError, OSError):
                 continue
             if stat.S_ISDIR(st.st_mode):

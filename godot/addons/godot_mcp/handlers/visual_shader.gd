@@ -46,6 +46,9 @@ func _mode_from_string(mode_str: String) -> int:
 
 
 func _save_visual_shader(shader: VisualShader, path: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		push_warning("Refusing visual shader callback outside project containment: %s" % path)
+		return
 	ResourceSaver.save(shader, path)
 	EditorInterface.get_resource_filesystem().update_file(path)
 
