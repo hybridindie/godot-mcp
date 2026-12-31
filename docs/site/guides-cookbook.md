@@ -3,7 +3,7 @@ type: index
 title: "Cookbook: what to ask, and what the agent does"
 description: "Prompt-first recipes for the whole loop — inspect, build, script, physics, save, preview, run, play-test, debug, batch, authoring, validate, and recover — with the MCP calls the agent makes under the hood."
 created: 2026-11-05
-updated: 2026-12-28
+updated: 2026-12-31
 ---
 
 # Cookbook: what to ask, and what the agent does
@@ -538,7 +538,7 @@ Project-owned validators live in `res://.mcp/validators/` — see
 |-------------|-----------|
 | `unknown tool` | `godot_enable_toolset(category="…")`, then retry |
 | `PRECONDITION_FAILED` + `required: "active_scene"` | `godot_scene_edit_open_scene(scene_path="res://scenes/main.tscn")` |
-| `PRECONDITION_FAILED` + `required: "confirm"` | `godot_scene_edit_delete_node(node_path="…", dry_run=true)`, then retry with `confirm=true` |
+| `PRECONDITION_FAILED` + `required: "confirm"` | preview with `dry_run=true`, then retry with `confirm=true` (also required to overwrite an existing file with an overwrite-capable tool) |
 | `PRECONDITION_FAILED` + `required: "consent"` | `godot_describe_tool(tool="godot_scene_edit_delete_node", args={...})`, then pass its `token` as `consent` |
 | `PRECONDITION_FAILED` + `required: "editor_ready"` | wait, then `godot_health_check()` until `editor_status` is ready |
 | `PRECONDITION_FAILED` + `required: "bridge_connected"` | open Godot + the addon, then `godot_health_check()` |

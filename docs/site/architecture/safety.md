@@ -3,7 +3,7 @@ type: index
 title: "The safety model"
 description: "Safety classes, preconditions, dry_run/confirm, and why safety lives in the server."
 created: 2026-09-19
-updated: 2026-12-09
+updated: 2026-12-31
 ---
 
 # The safety model
@@ -173,6 +173,12 @@ never a Python exception:
 | editor readiness | `editor_ready` | wait for import/modal to finish; check `editor_status` |
 | destructive confirm (`default`, no approval configured) | `confirm` | preview with `dry_run`, then retry with `confirm=True` |
 
+Unexpected tool-lookup failures fail closed: the call is refused with
+`INTERNAL_ERROR` (`required=tool_lookup`) rather than skipping the policy gates.
+Undo/redo callbacks that refuse an out-of-project file operation return a
+structured `INTERNAL_ERROR` (`required=containment`) from the history command
+instead of silently doing nothing.
+
 ## Where safety lives, and why
 
 All safety logic lives in `mcp_server/safety.py` — **never** in the addon.
@@ -207,10 +213,12 @@ A macro/batch tool is a convenience, not a privilege escalation. `run_commands`
 resolves each sub-command back to the tool that backs it and enforces that
 tool's policy per entry (#634): a sub-command from a disabled toolset is
 refused, a destructive entry needs `confirm=True`, params go through the path
-preflight, and an unknown `cmd_*` is refused — a batch containing a delete is
-presented to the approval gate as `destructive`, not as the outer tool's
-`mutating` class. Under `yolo` the batch is auto-approved with `confirm`
-injected, exactly like any other gated call.
+preflight, and an unknown `cmd_*` is refused — a batch containing a delete or an
+overwrite-capable writer is presented to the approval gate as `destructive`,
+not as the outer tool's `mutating` class. Overwrite-capable writers also require
+the batch's outer `confirm` and receive it in their addon params. Under `yolo`
+the batch is auto-approved with `confirm` injected, exactly like any other gated
+call.
 
 ### Path containment
 

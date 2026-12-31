@@ -8,29 +8,17 @@ updated: 2026-12-31
 
 # Changelog
 
-## 2026.12.31 — Security hardening follow-up
+## 2026.12.31 — Security hardening release
 
-Overwrite confirmation/approval hardening, addon and VCS containment follow-ups, and code-quality fixes. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29 categories**; `CONTRACT_VERSION` stays `1`.
+Security hardening across tool gates, overwrite safety, filesystem containment, transport, VCS, and save/play honesty. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29 categories**; `CONTRACT_VERSION` stays `1`.
 
-- **Overwrite safety:** tools that may overwrite or move existing files (`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`, `create_material_from_textures`, `import_asset`, `move_resource_file`) now require `confirm` for overwrites and are escalated to destructive confirm/consent/approval in the call policy (`run_commands` entries included); their MCP surface advertises `destructiveHint` and `consent`.
-- **Addon containment/honesty:** `.import`/`.uid` sidecar paths are contained; project-wide link scans include hidden entries; play/autosave preflight validates the main scene; save verification handles no-op saves honestly; script-resource reads and custom validators check containment; scene creation and cross-scene saves reject project links; `uid://` resolutions are validated.
-- **VCS/containment:** reject symlinked or pointer `.git` metadata and linked `.git` children; restore rejects symlink/submodule tree entries; snapshot ids are restricted to `vN`.
-- **Code quality/fail-closed:** split save-path containment from save transactions; cache the project link scan per command and the git filter-driver lookup per VCS operation; surface refused undo/redo file callbacks as errors; fail closed on unexpected tool-lookup failures in the call policy and project-tool collision checks.
-- **Dock:** the Recent Commands log scrolls in a bounded-height pane (closes #1007).
-
-## 2026.12.30 — Security hardening release
-
-Security hardening across tool gates, filesystem containment, transport, and save/play honesty. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29 categories**; `CONTRACT_VERSION` stays `1`.
-
-- **Containment:** strict link/junction and hardlink policy for VCS snapshots/restores and Python project paths; analysis scans no longer follow links or loop; addon symlink+`..`, recursive walks, scaffold targets, and `uid://` mappings are containment-checked; Windows reserved device names rejected.
-- **Call policy:** coercion failures keep batch escalation; runtime/`executes_code` subcommands escalate approval; project tools and VCS are code-execution flagged; import-asset confirm guard hardened; batch preflight rejects non-string paths.
+- **Overwrite safety:** tools that may overwrite or move existing files (`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`, `create_material_from_textures`, `import_asset`, `move_resource_file`) require `confirm` for overwrites and are escalated to destructive confirm/consent/approval in the call policy (`run_commands` entries included); their MCP surface advertises `destructiveHint` and the `consent` argument.
+- **Call policy:** coercion failures keep batch escalation; runtime/`executes_code` subcommands escalate approval; project tools and VCS are code-execution flagged; import-asset confirm guards are enforced; batch preflight rejects non-string paths; unexpected tool-lookup failures fail closed.
+- **Containment:** strict link/junction and hardlink policy for VCS snapshots/restores and Python project paths; analysis scans no longer follow links or loop; addon symlink+`..`, recursive walks, scaffold targets, `.import`/`.uid` sidecars, script-resource reads, custom validators, scene creation/cross-scene writes, and `uid://` mappings are containment-checked; project-wide link scans include hidden entries; Windows reserved device names rejected.
 - **Network/transport:** non-loopback bridge requires a token; HTTP auth validation applies regardless of transport; import-asset downloads pin validated IPs with proxy env disabled; webhook/bridge URLs redacted from logs/health; export presets cannot start with `-`.
-- **Save & play honesty:** scene saves validate targets and referenced resources before writing, verify writes after saving, report remaining unsaved scripts/resources, make `save_all_scenes` counts truthful, detect post-save redirects, and `run_test_scenario` distinguishes launched/loaded/unconfirmed/failed instead of returning false `played: true`.
-- **VCS:** Git filter names containing `=` neutralized via env-config protocol; Git ≥ 2.31 required; inherited Git env sanitized.
-
-Full release notes live on
-[GitHub Releases](https://github.com/hybridindie/godot-mcp/releases). This page
-summarizes the recent ones.
+- **Save & play honesty:** scene saves validate targets and referenced resources before writing, verify writes after saving, report remaining unsaved scripts/resources, make `save_all_scenes` counts truthful, detect post-save redirects, handle no-op saves honestly, validate the main scene during autosave/play preflight, and `run_test_scenario` distinguishes launched/loaded/unconfirmed/failed instead of returning false `played: true`. Save-path containment is split from the save transaction layer, and the project-wide link scan is cached per command dispatch.
+- **VCS:** Git filter names containing `=` neutralized via env-config protocol; Git ≥ 2.31 required; inherited Git env sanitized; symlinked/pointer `.git` metadata and linked `.git` children are rejected; restore rejects symlink/submodule tree entries; snapshot IDs are restricted to `vN`; the filter-driver lookup is cached per operation.
+- **Reliability/fail-closed:** refused UndoRedo file callbacks surface as structured `INTERNAL_ERROR` results from `godot_undo`/`godot_redo` instead of silent no-ops; project-tool collision lookup failures reject the candidate instead of registering it.
 
 ## 2026.12.28.1 — Docker image packaging fix
 

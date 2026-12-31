@@ -3,12 +3,12 @@ type: index
 title: "Toolsets & tools"
 description: "Every tool in the 208-tool surface, grouped by toolset, with safety classes."
 created: 2026-09-19
-updated: 2026-12-11
+updated: 2026-12-31
 ---
 
 # Toolsets & tools
 
-208 tools across 29 categories. A toolset **is** a category — 28 toggleable plus the always-on `core` — and the tool argument is `category`. Only `core` + `inspection` are enabled by default; enable the rest with `godot_enable_toolset(category)`, which returns the enabled tools' names and input schemas so a client that never refreshes its registry can still call them. `category` also accepts a bundle (`author` / `playtest` / `ship`) or a comma-separated list, so a whole workflow is one call (#653). Class meanings: [safety classes](reference-safety-classes.md).
+208 tools across 29 categories. A toolset **is** a category — 28 toggleable plus the always-on `core` — and the tool argument is `category`. Only `core` + `inspection` are enabled by default; enable the rest with `godot_enable_toolset(category)`, which returns the enabled tools' names and input schemas so a client that never refreshes its registry can still call them. `category` also accepts a bundle (`author` / `playtest` / `ship`) or a comma-separated list, so a whole workflow is one call (#653). Class meanings: [safety classes](reference-safety-classes.md). Mutating tools that can overwrite an existing file (`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`, `create_material_from_textures`, `import_asset`, `move_resource_file`) are overwrite-capable: they require `confirm` to replace a file and are escalated to destructive confirm/consent/approval.
 
 `godot_project_scan_tools` (issue #761) registers a project's own annotated
 functions as `godot_project_*` tools in this same toolset — see

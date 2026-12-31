@@ -3,7 +3,7 @@ type: index
 title: "Safety classes"
 description: "The class model, dry_run/confirm semantics, and the class × tool matrix rules."
 created: 2026-09-19
-updated: 2026-12-08
+updated: 2026-12-31
 ---
 
 # Safety classes
@@ -21,6 +21,22 @@ the machine-checked matrix is [`docs/tool-contracts.md`](https://github.com/hybr
 | `mutating` | Reversible editor change | `dry_run: bool = False` | wrapped |
 | `destructive` | Deletes/overwrites; maybe irreversible | `dry_run`, plus the approval the mode requires: `consent: str` (token approval), the guard elicitation, or `confirm: bool = True` under `default` with no approval configured | wrapped (captures prior state) |
 | `runtime` | Controls game execution | varies | varies |
+
+### Overwrite-capable mutating tools
+
+Some file-writing tools can replace an existing project file. They keep
+`mutating` as their nominal listing class but carry
+`MUTATING_OVERWRITE_CAPABLE` metadata (`overwrite_capable: "true"`):
+`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`,
+`create_material_from_textures`, `import_asset`, and `move_resource_file`.
+
+- The call policy escalates them to `destructive` for confirm/consent/approval
+  (including `run_commands` entries), and their MCP surface advertises
+  `destructiveHint=true` plus the `consent` argument.
+- They accept `confirm`: replacing an existing target without it is refused.
+- `import_asset` with `overwrite=true` and real `move_resource_file` calls
+  require `confirm=True`; in approval modes the server injects `confirm` after
+  approval, exactly like other destructive calls.
 
 ## `dry_run`
 
@@ -98,10 +114,11 @@ per-process key is irrelevant.
 ## Where the classes come from
 
 The class is metadata on the tool registration; `mcp_server/safety.py` owns
-`MUTATING` / `READ_ONLY` / `DESTRUCTIVE` / `RUNTIME` constants and the
-`enforce_preconditions` decorator that checks them. The addon never decides
-whether an action is allowed — it honors the flags defensively (e.g. the
-add-on-side `confirm` check on `cmd_delete_node`).
+`MUTATING` / `READ_ONLY` / `DESTRUCTIVE` / `RUNTIME` /
+`MUTATING_OVERWRITE_CAPABLE` constants and the `enforce_preconditions`
+decorator that checks them. The addon never decides whether an action is
+allowed — it honors the flags defensively (e.g. the add-on-side `confirm`
+checks on `cmd_delete_node` and overwrite-capable file writers).
 
 ## The matrix rules
 
@@ -121,6 +138,9 @@ Every UndoRedo-wrapped mutation is reversible by the human's own undo stack;
 `godot_undo` (always-on `core`) steps back one action. The documented
 exception: batch sets above 20 nodes bypass the stack for performance — and
 the result says so via `undoable: false` (the scene is still marked dirty, #643).
+Undo/redo file callbacks re-check project containment; a refused callback is
+logged and returned as a structured `INTERNAL_ERROR` from `godot_undo` /
+`godot_redo` (never a silent no-op).
 
 ## Approval & the fail-closed default
 

@@ -15,7 +15,7 @@ Godot **4.8** shipped on 2026-12-10, and the current release supports it.
 | **Version** | `2026.12.31` |
 | **Godot** | 4.4 floor, validated on **4.8** |
 | **Surface** | 208 tools across 29 categories |
-| **Includes** | the full 4.8 surface (engine support reporting, physics read-back, VisualShader groups), the MCP Skills extension (`skills/list`, `skills/get`, `skill://` resources), and double-click input simulation/recording |
+| **Includes** | the full 4.8 surface (engine support reporting, physics read-back, VisualShader groups), the MCP Skills extension (`skills/list`, `skills/get`, `skill://` resources), double-click input simulation/recording, and the `2026.12.31` security-hardening follow-up (overwrite confirm/approval, containment, VCS, and fail-closed fixes) |
 | **Server** | `pip install godot-editor-mcp` |
 
 `pip install` and `uvx godot-editor-mcp` resolve the current release. There is no

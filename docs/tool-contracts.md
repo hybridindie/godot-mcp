@@ -88,14 +88,19 @@ Every tool is tagged with exactly one:
 - `dry_run=True` returns what *would* happen and performs nothing.
 - All safety logic lives in `mcp_server/safety.py` — **never** in the addon (issue #14).
 - Tag tools with the `READ_ONLY` / `MUTATING` / `DESTRUCTIVE` / `RUNTIME` meta constants
-  from `safety.py`, e.g. `@mcp.tool(meta=MUTATING)`.
+  from `safety.py`, e.g. `@mcp.tool(meta=MUTATING)`. Mutating file writers that can
+  overwrite or move existing files use `MUTATING_OVERWRITE_CAPABLE` (`overwrite_capable`
+  meta): the call policy escalates them to destructive confirm/consent/approval,
+  `run_commands` requires the outer `confirm`, and they advertise `destructiveHint` +
+  `consent` and accept `confirm`.
 - `list_tools_by_safety_class()` is a `read_only` tool returning `{ class: [tool names] }`
   for agent introspection.
 - Each `safety_class` also drives the tool's **standard MCP `annotations`** (issue #220), set
   for every tool (incl. gated-off ones) at server build so clients render them natively:
   `read_only` → `read_only_hint=true, idempotent_hint=true`; `destructive` → `destructive_hint=true`;
-  `mutating`/`runtime` → `read_only_hint=false, destructive_hint=false`. An annotation set
-  explicitly at registration is preserved.
+  `mutating`/`runtime` → `read_only_hint=false, destructive_hint=false` (overwrite-capable
+  mutating tools are advertised with `destructive_hint=true` and `consent`). An annotation
+  set explicitly at registration is preserved.
 
 ### outputSchema / structuredContent (issue #385)
 

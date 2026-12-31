@@ -3,7 +3,7 @@ type: index
 title: "Errors & recovery"
 description: "The stable error-code enum and the recovery table — every failure names its fix."
 created: 2026-09-19
-updated: 2026-09-23
+updated: 2026-12-31
 ---
 
 # Errors & recovery
@@ -53,7 +53,7 @@ before dispatching, or bounds the payload locally):
 |-----------------|-----|
 | `unknown tool` | the toolset isn't enabled → `godot_enable_toolset(...)`; or you mixed a server-side tool with an editor tool |
 | `[required=active_scene]` | `godot_scene_edit_open_scene(path)` or `create_scene` |
-| `[required=confirm]` | only under `default` with no approval configured → `dry_run` first, then `confirm=True` |
+| `[required=confirm]` | only under `default` with no approval configured, or refusing an overwrite without confirmation → `dry_run` first, then `confirm=True` |
 | `[required=consent]` | token approval is configured → `godot_describe_tool(tool, args)` and pass its `token` as `consent` |
 | `[required=editor_ready]` | the editor is importing/modal/busy — retry when `godot_health_check` reports `ready` |
 | `[required=bridge_connected]` | open Godot with the addon; check the status dock |
@@ -64,6 +64,8 @@ before dispatching, or bounds the payload locally):
 | `[required=godot_bin]` | install Godot or set `GODOT_MCP_GODOT_BIN` (or `GODOT_BIN` on CI) |
 | `[required=project_dir]` | set `GODOT_MCP_PROJECT_DIR` or open the project in Godot |
 | `[required=toolset]` | `godot_enable_toolset(category=…)` for the tool you are calling |
+| `[required=tool_lookup]` | the server could not resolve the tool to evaluate its policy gates → retry; check the server log if persistent |
+| `[required=containment]` | an undo/redo file callback was refused outside project containment → check the project files and paths before continuing |
 | `[required=human_approval]` | the guard (`ask`/`auto` or a configured backend) denied, or the approval expired/was replayed → call again for a fresh approval |
 | `VALIDATION_ERROR: Unknown ProjectSettings key … did you mean …` | use the suggested key (e.g. `application/run/main_scene`, not `application/config/main_scene`) |
 | `persisted: false` + `hint` | act on the hint (e.g. `godot_scene_edit_set_editable_children`) or retarget |
