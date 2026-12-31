@@ -14,7 +14,7 @@
   <a href="https://pypi.org/project/godot-editor-mcp/"><img src="https://img.shields.io/badge/PyPI-godot--editor--mcp-4a9eff.svg" alt="PyPI" /></a>
   <a href="https://github.com/hybridindie/godot-mcp/pkgs/container/godot-mcp"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ed.svg" alt="Docker" /></a>
   <a href="https://hybridindie.github.io/godot-mcp/"><img src="https://img.shields.io/badge/docs-github%20pages-8A2BE2" alt="Documentation" /></a>
-  <a href="https://github.com/hybridindie/godot-mcp/releases/tag/2026.12.30"><img src="https://img.shields.io/badge/version-2026.12.30-brightgreen.svg" alt="Version" /></a>
+  <a href="https://github.com/hybridindie/godot-mcp/releases/tag/2026.12.31"><img src="https://img.shields.io/badge/version-2026.12.31-brightgreen.svg" alt="Version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
 </p>
 
@@ -23,7 +23,7 @@
 >
 > The full manual is [hybridindie.github.io/godot-mcp](https://hybridindie.github.io/godot-mcp/); this README is the front door. For LLM agents: [`llms.txt`](https://hybridindie.github.io/godot-mcp/llms.txt) (page index) · [`llms-full.txt`](https://hybridindie.github.io/godot-mcp/llms-full.txt) (the whole site as one markdown document).
 
-> **Status:** Godot 4.4–4.8 supported, validated on **4.8**. **208 tools** across **29 categories** — always-on `core` plus 28 toggleable toolsets, of which only `inspection` is enabled by default (the rest are gated off until the agent asks). The current release **`2026.12.30`** carries the full 4.8 surface: engine support reporting, physics read-back, VisualShader groups, plus the MCP Skills extension (`skills/list`, `skills/get`, `skill://` resources) and double-click input simulation/recording. The Godot 4.4 floor stays. Development is on `main`; stable tags are cut from `stable` (see [CONTRIBUTING](CONTRIBUTING.md#branches-and-releases)). The prerelease channel that shipped during the Godot 4.8 betas is retired. Matching addon: **[Which version?](https://hybridindie.github.io/godot-mcp/which-version.html)**. `godot-editor-mcp` on [PyPI](https://pypi.org/project/godot-editor-mcp/) · `ghcr.io/hybridindie/godot-mcp`.
+> **Status:** Godot 4.4–4.8 supported, validated on **4.8**. **208 tools** across **29 categories** — always-on `core` plus 28 toggleable toolsets, of which only `inspection` is enabled by default (the rest are gated off until the agent asks). The current release **`2026.12.31`** carries the full 4.8 surface: engine support reporting, physics read-back, VisualShader groups, plus the MCP Skills extension (`skills/list`, `skills/get`, `skill://` resources) and double-click input simulation/recording. The Godot 4.4 floor stays. Development is on `main`; stable tags are cut from `stable` (see [CONTRIBUTING](CONTRIBUTING.md#branches-and-releases)). The prerelease channel that shipped during the Godot 4.8 betas is retired. Matching addon: **[Which version?](https://hybridindie.github.io/godot-mcp/which-version.html)**. `godot-editor-mcp` on [PyPI](https://pypi.org/project/godot-editor-mcp/) · `ghcr.io/hybridindie/godot-mcp`.
 
 > **One name, three identifiers.** **Godot Editor MCP** is the product: it drives the
 > **editor** as its surface, through the addon. The repository and MCP server ID stay
@@ -109,15 +109,15 @@ this one is *not* ahead): **[Comparison with other tools](https://hybridindie.gi
 **1. Install the server**
 
 ```bash
-pip install godot-editor-mcp          # 2026.12.30 (Godot 4.8 validated)
+pip install godot-editor-mcp          # 2026.12.31 (Godot 4.8 validated)
 ```
 
-`pip install` and `uvx godot-editor-mcp` resolve the current release (`2026.12.30`).
+`pip install` and `uvx godot-editor-mcp` resolve the current release (`2026.12.31`).
 
 **2. Install the Godot addon** into your project, then enable it in *Project → Project Settings → Plugins → Godot Editor MCP - Addon*:
 
 ```bash
-# addon (2026.12.30)
+# addon (2026.12.31)
 curl -L -o godot_mcp_addon.zip \
   https://github.com/hybridindie/godot-mcp/releases/latest/download/godot_mcp_addon.zip
 

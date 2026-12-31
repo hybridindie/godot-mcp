@@ -3,10 +3,20 @@ type: index
 title: "Changelog"
 description: "Release history for godot-mcp."
 created: 2026-09-19
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Changelog
+
+## 2026.12.31 — Security hardening follow-up
+
+Overwrite confirmation/approval hardening, addon and VCS containment follow-ups, and code-quality fixes. **Godot 4.4–4.8**, validated on **4.8-stable**; **208 tools** across **29 categories**; `CONTRACT_VERSION` stays `1`.
+
+- **Overwrite safety:** tools that may overwrite or move existing files (`create_scene`, `create_theme`, `create_tileset`, `create_mesh_library`, `create_material_from_textures`, `import_asset`, `move_resource_file`) now require `confirm` for overwrites and are escalated to destructive confirm/consent/approval in the call policy (`run_commands` entries included); their MCP surface advertises `destructiveHint` and `consent`.
+- **Addon containment/honesty:** `.import`/`.uid` sidecar paths are contained; project-wide link scans include hidden entries; play/autosave preflight validates the main scene; save verification handles no-op saves honestly; script-resource reads and custom validators check containment; scene creation and cross-scene saves reject project links; `uid://` resolutions are validated.
+- **VCS/containment:** reject symlinked or pointer `.git` metadata and linked `.git` children; restore rejects symlink/submodule tree entries; snapshot ids are restricted to `vN`.
+- **Code quality/fail-closed:** split save-path containment from save transactions; cache the project link scan per command and the git filter-driver lookup per VCS operation; surface refused undo/redo file callbacks as errors; fail closed on unexpected tool-lookup failures in the call policy and project-tool collision checks.
+- **Dock:** the Recent Commands log scrolls in a bounded-height pane (closes #1007).
 
 ## 2026.12.30 — Security hardening release
 
