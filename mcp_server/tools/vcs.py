@@ -201,6 +201,32 @@ async def _repo_root(project: str) -> Path:
         raise PreconditionError(
             f"Project directory '{project}' does not exist.", required="project_dir"
         )
+    git_marker = root / ".git"
+    try:
+        marker_is_link = git_marker.is_symlink() or (
+            hasattr(git_marker, "is_junction") and git_marker.is_junction()
+        )
+    except OSError as exc:
+        raise PreconditionError(
+            f"Cannot inspect '{git_marker}': {exc}", required="git_repo"
+        ) from None
+    if marker_is_link or not git_marker.is_dir():
+        raise PreconditionError(
+            "The project's .git entry must be a real directory inside the project "
+            "(symlinked .git and gitdir pointer files are not allowed).",
+            required="git_repo",
+        )
+    try:
+        for child in git_marker.iterdir():
+            if child.is_symlink() or (hasattr(child, "is_junction") and child.is_junction()):
+                raise PreconditionError(
+                    f"Refusing git metadata link '{child.name}' in .git.",
+                    required="git_repo",
+                )
+    except OSError as exc:
+        raise PreconditionError(
+            f"Cannot inspect git metadata: {exc}", required="git_repo"
+        ) from None
     rc, out, err = await _git(root, "rev-parse", "--show-toplevel")
     if rc != 0:
         raise PreconditionError(
@@ -225,10 +251,29 @@ async def _current_files(root: Path) -> set[str]:
 
 
 async def _tree_files(root: Path, commit: str) -> set[str]:
-    rc, out, err = await _git(root, "ls-tree", "-r", "-z", "--name-only", commit)
+    rc, out, err = await _git(root, "ls-tree", "-r", "-z", commit)
     if rc != 0:
         raise _GitError(f"git ls-tree failed: {err.strip()}", required="git")
-    return {p for p in out.split("\0") if p}
+    files: set[str] = set()
+    for record in out.split("\0"):
+        if not record:
+            continue
+        meta, sep, path = record.partition("\t")
+        if not sep:
+            raise _GitError("git ls-tree returned an unexpected record.", required="git")
+        mode = meta.split(" ", 1)[0]
+        if mode == "120000":
+            raise PreconditionError(
+                f"Refusing snapshot tree entry '{path}': symbolic links are not allowed.",
+                required="fs_policy",
+            )
+        if mode == "160000":
+            raise PreconditionError(
+                f"Refusing snapshot tree entry '{path}': submodules are not allowed.",
+                required="fs_policy",
+            )
+        files.add(path)
+    return files
 
 
 def _policy_error(exc: FsPolicyError) -> PreconditionError:
@@ -427,6 +472,8 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
         root = await _project()
         entry = store.get(snapshot_id)
         if entry is None:
+            if not re.fullmatch(r"v[0-9]+", snapshot_id):
+                raise _snapshot_error(snapshot_id)
             ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
             rc, out, _ = await _git(root, "rev-parse", "--verify", ref)
             if rc != 0:
