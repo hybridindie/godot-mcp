@@ -22,7 +22,7 @@ SITE = REPO_ROOT / "docs" / "site"
 # The latest published release. The docs state it in the README badge and the
 # setup pages; ``__version__`` is the next version on main, so it is not the
 # published release. Bump alongside a release.
-STABLE_VERSION = "2026.12.30"
+STABLE_VERSION = "2026.12.31"
 
 
 def _docs_sources() -> list[Path]:
