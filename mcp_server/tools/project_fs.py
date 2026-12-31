@@ -29,7 +29,7 @@ from mcp_server.models.project_fs import (
 from mcp_server.paths import ResPath
 from mcp_server.safety import (
     DESTRUCTIVE,
-    MUTATING,
+    MUTATING_OVERWRITE_CAPABLE,
     READ_ONLY,
     enforce_preconditions,
     require_bridge_connected,
@@ -139,9 +139,13 @@ def register_project_fs(mcp: FastMCP, bridge: Bridge) -> None:
         require_confirmation(confirm, "delete_resource_file")
         return DeleteResourceFileResult(**await route(bridge, "cmd_delete_resource_file", params))
 
-    @mcp.tool(meta=MUTATING, tags=PROJECT)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=PROJECT)
+    @enforce_preconditions
     async def move_resource_file(
-        path: ResPath, new_path: ResPath, dry_run: bool = False
+        path: ResPath,
+        new_path: ResPath,
+        confirm: bool = False,
+        dry_run: bool = False,
     ) -> MoveResourceFileResult:
         """Move/rename the ``res://`` file at ``path`` to ``new_path``, rewriting
         every project file that references it (issue #532) — the agent-safe way to
@@ -157,11 +161,12 @@ def register_project_fs(mcp: FastMCP, bridge: Bridge) -> None:
         or the in-memory copy would clobber the move.
         """
         require_bridge_connected(bridge)
-        params = {"path": path, "new_path": new_path}
+        params = {"path": path, "new_path": new_path, "confirm": confirm}
         # Containment for both endpoints before any bridge call (parity with the
         # script-write / delete hardening, #205/#217).
         await validate_or_raise(bridge, "cmd_move_resource_file", params)
         if dry_run:
             body = await route(bridge, "cmd_move_resource_file", {**params, "preview": True})
             return MoveResourceFileResult(**body, dry_run=True)
+        require_confirmation(confirm, "move_resource_file")
         return MoveResourceFileResult(**await route(bridge, "cmd_move_resource_file", params))

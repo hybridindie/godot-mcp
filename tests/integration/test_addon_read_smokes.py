@@ -32,6 +32,7 @@ SMOKES = [
     ("key_binding_smoke.gd", "KEY_BINDING_TEST_OK"),
     ("move_file_smoke.gd", "MOVE_TEST_OK"),
     ("one_shot_read_smoke.gd", "ONE_SHOT_READ_TEST_OK"),
+    ("overwrite_confirm_smoke.gd", "OVERWRITE_CONFIRM_TEST_OK"),
     ("peer_hello_smoke.gd", "PEER_HELLO_TEST_OK"),
     ("particle_read_smoke.gd", "PARTICLE_READ_TEST_OK"),
     ("physics_runtime_read_smoke.gd", "PHYSICS_RUNTIME_READ_TEST_OK"),

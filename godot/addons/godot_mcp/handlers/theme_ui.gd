@@ -30,6 +30,12 @@ func _cmd_create_theme(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.optional_res_path_error(save_path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	if not save_path.is_empty() and FileAccess.file_exists(save_path) and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"File '%s' already exists. Pass confirm=true to overwrite it." % save_path,
+			"confirm",
+		)
 	var found := _router._resolve(params.get("node_path", ""))
 	if not found["ok"]:
 		return found

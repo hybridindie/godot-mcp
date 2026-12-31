@@ -51,6 +51,16 @@ def _responder(command: CommandEnvelope) -> ResponseEnvelope | None:
                 command.id,
                 {"node_path": p["node_path"], "deleted": True, "receipt": _receipt()},
             )
+        case "cmd_create_scene":
+            return ResponseEnvelope.success(
+                command.id,
+                {
+                    "scene_path": p["scene_path"],
+                    "root_type": p["root_type"],
+                    "created": True,
+                    "receipt": _receipt(),
+                },
+            )
         case "cmd_run_commands":
             commands = p.get("commands", [])
             return ResponseEnvelope.success(
@@ -150,6 +160,45 @@ async def test_auto_asks_for_destructive() -> None:
     assert asked and "destructive" in asked[0]
     assert result.structured_content["deleted"] is True
     assert "cmd_delete_node" in _commands(conn)
+
+
+async def test_auto_asks_for_overwrite_capable_tool() -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
+    asked: list[str] = []
+    async with Client(server, mode="auto", elicitation_handler=_handler(asked)) as client:
+        await _enable(client, "scene_edit")
+        result = await client.call_tool(
+            "godot_scene_edit_create_scene",
+            {"root_type": "Node2D", "scene_path": "res://new.tscn"},
+        )
+    assert asked and "destructive" in asked[0]
+    assert result.structured_content["created"] is True
+    assert "cmd_create_scene" in _commands(conn)
+    sent = CommandEnvelope.model_validate_json(conn.sent[-1])
+    assert sent.params["confirm"] is True
+
+
+async def test_auto_asks_for_overwrite_capable_batch_entry() -> None:
+    server, conn = _build(ServerConfig(approval_mode=ApprovalMode.AUTO))
+    asked: list[str] = []
+    async with Client(server, mode="auto", elicitation_handler=_handler(asked)) as client:
+        await _enable(client, "composite", "scene_edit")
+        result = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_create_scene",
+                        "params": {"root_type": "Node2D", "scene_path": "res://new.tscn"},
+                    }
+                ]
+            },
+        )
+    assert asked and "destructive" in asked[0]
+    assert result.structured_content["ok_all"] is True
+    sent = CommandEnvelope.model_validate_json(conn.sent[-1])
+    assert sent.command == "cmd_run_commands"
+    assert sent.params["commands"][0]["params"]["confirm"] is True
 
 
 async def test_yolo_runs_destructive_and_stamps_the_receipt(

@@ -118,6 +118,13 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 			return _router._fail("VALIDATION_ERROR", source_error, "source")
 		abs_source = ProjectSettings.globalize_path(source)
 
+	if overwrite and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"Overwriting '%s' requires confirm=true." % target_path,
+			"confirm",
+		)
+
 	var base_dir := abs_target.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
 		DirAccess.make_dir_recursive_absolute(base_dir)
@@ -288,6 +295,12 @@ func _cmd_create_material_from_textures(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	if FileAccess.file_exists(path) and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"File '%s' already exists. Pass confirm=true to overwrite it." % path,
+			"confirm",
+		)
 
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(base_dir)):

@@ -525,7 +525,7 @@ UndoRedo-wrapped `cmd_*` handler and runs preconditions first.
 | `godot_scene_edit_attach_script` | `node_path, script_path` | `AttachScriptResult { node_path, script_path, attached }` | `mutating` |
 | `godot_scene_edit_connect_signal` | `source_path, signal_name, target_path, method_name` | `ConnectSignalResult { …, connected }` | `mutating` |
 | `godot_scene_edit_save_scene` | — | `SaveSceneResult { path?, saved, unsaved_scripts[], unsaved_resources[], hint }` | `mutating` |
-| `godot_scene_edit_create_scene` | `root_type, scene_path` | `CreateSceneResult { scene_path, root_type, created }` | `mutating` |
+| `godot_scene_edit_create_scene` | `root_type, scene_path, confirm=False` | `CreateSceneResult { scene_path, root_type, created }` | `mutating` (overwrite requires `confirm`; destructive at approval) |
 | `godot_scene_edit_instance_scene` | `parent_path, scene_path, name=""` | `InstanceSceneResult { node_path, scene_path, instanced, persisted, reason?, hint? }` | `mutating` |
 | `godot_scene_edit_extract_scene` | `node_path, scene_path, replace_with_instance=False, save_current=False` | `ExtractSceneResult { node_path, scene_path, extracted, replaced, saved, node_count, instance_path?, persisted, reason?, hint?, unsaved_scripts[], unsaved_resources[] }` | `mutating` |
 | `godot_scene_edit_set_editable_children` | `node_path, editable=True` | `SetEditableChildrenResult { node_path, editable, persisted, reason?, hint? }` | `mutating` |
@@ -561,7 +561,8 @@ built-in type>)`, then `attach_script` on the root.
  - `godot_scene_edit_delete_node` (destructive) requires `confirm=True` to delete; `dry_run=True` previews
    without confirming. The addon also honors the `confirm` flag defensively.
  - `godot_scene_edit_create_scene` writes a new `.tscn`/`.scn` and opens it; it is a file creation, not a
-   UndoRedo-tracked tree edit.
+   UndoRedo-tracked tree edit. If the target scene already exists, it refuses unless `confirm=True`;
+   overwrite-capable file writers are escalated to destructive confirm/consent/approval in the call policy.
   - `godot_scene_edit_instance_scene` (issue #80) loads a `PackedScene`, instantiates with `GEN_EDIT_STATE_INSTANCE`
     (editor builds), adds it under `parent_path`, and sets owner. Reversible via undo.
   - `godot_scene_edit_extract_scene` (issue #531) is the inverse: it packs the subtree at `node_path`
@@ -710,12 +711,12 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 | Tool | Params | Returns | Class |
 |------|--------|---------|-------|
 | `godot_asset_import_asset` | `source: str`, `target_path: str`, `options?: dict`, `confirm: bool = false`, `wait_for_scan: bool = false`, `timeout_ms: int = 5000` | `ImportAssetResult { imported, target_path, detected_type, scan_complete, loop_applied, scan_deferred }` | `mutating` |
-| `godot_asset_import_create_material_from_textures` | `albedo?, normal?, roughness?, metallic?, ao?, emission?, emission_enabled?, path?, dry_run=False` | `CreateMaterialResult { material_path, created, channels_set }` | `mutating` |
+| `godot_asset_import_create_material_from_textures` | `albedo?, normal?, roughness?, metallic?, ao?, emission?, emission_enabled?, path?, confirm=False, dry_run=False` | `CreateMaterialResult { material_path, created, channels_set }` | `mutating` (overwrite requires `confirm`; destructive at approval) |
 | `godot_asset_import_get_status` | `target_path: str`, `wait_ms: int = 0` | `ImportStatusResult { imported, last_modified?, type? }` | `read_only` |
 
-`godot_asset_import_asset` auto-detects the Godot type from the file extension (`.png`→`Texture2D`, `.glb`→`PackedScene`, `.wav`→`AudioStreamWAV`, etc.). A local filesystem `source` outside `res://` requires `confirm=True`; a `res://` source must stay inside the project. When `source` is an HTTP(S) URL it is downloaded via `httpx2` with a 60-second timeout, then copied to `target_path` (must start with `res://`). URL downloads refuse private/local addresses (including redirects to them), cap redirects at 5 and payloads at 100 MiB, and stream to disk in 64 KiB chunks to avoid buffering the entire payload in memory. The `options` dict may contain `overwrite` (bool, default `false`) and `import_settings` (dict, e.g. `{"type": "Texture2D", "compress": "lossy"}`). For a `.wav`, `import_settings` may carry the AudioStreamWAV loop config `{"loop_mode": 1, "loop_begin": 0, "loop_end": N}` (#418): the params land in the `.import` sidecar and the file is reimported — `loop_applied` in the result reports whether the loop config was applied (looping music/ambience is then expressible end-to-end through the MCP surface). The editor filesystem scan is triggered after copy so Godot imports the file — but the scan is **asynchronous**: `imported: true` means the copy landed, not that import artifacts exist yet. Godot coalesces `scan()` calls, so a scan issued while one is already in flight is dropped; the addon therefore defers and re-issues one when the in-flight scan finishes (#628), reporting `scan_deferred: true` for that call — the import still lands, just a scan cycle later (the plugin's status timer drains the deferred scan). With `wait_for_scan: true` the server polls `cmd_get_import_status` (250 ms steps, up to `timeout_ms`) and reports `scan_complete: true` only once the `.import` sidecar exists (default `false` keeps the old immediate behavior; `scan_complete` is then always `false`). Likewise `godot_asset_import_get_status` accepts `wait_ms` to poll before returning, so agents do not have to hand-roll retry loops after an import (issue #400).
+`godot_asset_import_asset` auto-detects the Godot type from the file extension (`.png`→`Texture2D`, `.glb`→`PackedScene`, `.wav`→`AudioStreamWAV`, etc.). A local filesystem `source` outside `res://` requires `confirm=True`; a `res://` source must stay inside the project. When `source` is an HTTP(S) URL it is downloaded via `httpx2` with a 60-second timeout, then copied to `target_path` (must start with `res://`). URL downloads refuse private/local addresses (including redirects to them), cap redirects at 5 and payloads at 100 MiB, and stream to disk in 64 KiB chunks to avoid buffering the entire payload in memory. The `options` dict may contain `overwrite` (bool, default `false`) and `import_settings` (dict, e.g. `{"type": "Texture2D", "compress": "lossy"}`); `overwrite=True` requires `confirm=True`. For a `.wav`, `import_settings` may carry the AudioStreamWAV loop config `{"loop_mode": 1, "loop_begin": 0, "loop_end": N}` (#418): the params land in the `.import` sidecar and the file is reimported — `loop_applied` in the result reports whether the loop config was applied (looping music/ambience is then expressible end-to-end through the MCP surface). The editor filesystem scan is triggered after copy so Godot imports the file — but the scan is **asynchronous**: `imported: true` means the copy landed, not that import artifacts exist yet. Godot coalesces `scan()` calls, so a scan issued while one is already in flight is dropped; the addon therefore defers and re-issues one when the in-flight scan finishes (#628), reporting `scan_deferred: true` for that call — the import still lands, just a scan cycle later (the plugin's status timer drains the deferred scan). With `wait_for_scan: true` the server polls `cmd_get_import_status` (250 ms steps, up to `timeout_ms`) and reports `scan_complete: true` only once the `.import` sidecar exists (default `false` keeps the old immediate behavior; `scan_complete` is then always `false`). Likewise `godot_asset_import_get_status` accepts `wait_ms` to poll before returning, so agents do not have to hand-roll retry loops after an import (issue #400).
 
-`godot_asset_import_create_material_from_textures` creates a `StandardMaterial3D`, assigns every non-empty texture channel that exists in the project, and saves the material as a `.tres`. The default `path` is `res://materials/generated_{rand}.tres`. Only channels with a valid `res://` texture path are included in `channels_set`. Both mutating tools accept `dry_run: bool = False` and echo it in the result (sending no change when true).
+`godot_asset_import_create_material_from_textures` creates a `StandardMaterial3D`, assigns every non-empty texture channel that exists in the project, and saves the material as a `.tres`. The default `path` is `res://materials/generated_{rand}.tres`. Only channels with a valid `res://` texture path are included in `channels_set`. Both mutating tools accept `dry_run: bool = False` and echo it in the result (sending no change when true). Overwriting an existing material requires `confirm=True`.
 
 `godot_asset_import_get_status` checks whether the target file has an `.import` sidecar (the canonical signal that Godot has processed it) and reads the `remap/type` metadata from that sidecar. When the sidecar is missing, it falls back to `ResourceLoader.exists(target_path)` and type detection from the file extension.
 
@@ -729,7 +730,7 @@ Import external files (local paths or HTTP URLs) into a Godot project and assemb
 | `godot_project_set_setting` | `name, value, confirm=False, dry_run=False` | `SetSettingResult { name, value, set, dry_run }` | `destructive` |
 | `godot_project_resolve_uid` | `value` (a `res://` path or `uid://…`) | `UidResolution { uid?, path? }` | `read_only` |
 | `godot_project_delete_resource_file` | `path, confirm=False, dry_run=False` | `DeleteResourceFileResult { path, deleted, had_uid, tab_closed, undoable, reversible_by, hint?, receipt, dry_run }` | `destructive` |
-| `godot_project_move_file` | `path, new_path, dry_run=False` | `MoveResourceFileResult { old_path, new_path, updated_refs: [MovedRef{file,count}], moved, undoable, hint?, dry_run }` | `mutating` |
+| `godot_project_move_file` | `path, new_path, confirm=False, dry_run=False` | `MoveResourceFileResult { old_path, new_path, updated_refs: [MovedRef{file,count}], moved, undoable, hint?, dry_run }` | `mutating` (real moves require `confirm`; destructive at approval) |
 
 Hidden entries (`.godot`, `.git`, …) are skipped. `godot_project_search_files` matches `name_glob`
 and/or `content` substring (truncating at `max_results`). `godot_project_set_setting` coerces to the
@@ -900,12 +901,13 @@ UndoRedo-wrapped) or `library_path` (a saved `.tres`, re-saved via ResourceSaver
 
 | Tool | Params | Returns |
 |------|--------|---------|
-| `godot_scene_3d_create_mesh_library` | `node_path="", save_path=""` | `MeshLibraryResult { node_path, library_path, created }` |
+| `godot_scene_3d_create_mesh_library` | `node_path="", save_path="", confirm=False` | `MeshLibraryResult { node_path, library_path, created }` |
 | `godot_scene_3d_add_mesh_library_item` | `node_path="", library_path="", mesh_type="", mesh_path="", item_id?, name="", properties?` | `MeshLibraryItemResult { node_path, library_path, item_id, name, mesh_type, mesh_path }` |
 
 Typical chain: `godot_scene_3d_create_mesh_library` (assign to a GridMap and/or save a `.tres`) →
 `godot_scene_3d_add_mesh_library_item` (returns the `item_id`) → `godot_scene_3d_gridmap_set_cell` with that `item_id`.
-For `godot_scene_3d_create_mesh_library` pass at least one of `node_path`/`save_path` (combinable). For
+For `godot_scene_3d_create_mesh_library` pass at least one of `node_path`/`save_path` (combinable);
+overwriting an existing `.tres` requires `confirm=True`. For
 `godot_scene_3d_add_mesh_library_item` pass exactly one target (`node_path`|`library_path`) and exactly
 one mesh source: `mesh_type` (a primitive like BoxMesh, configured via `properties` — no
 asset needed, good for greyboxing) or `mesh_path` (an imported Mesh resource
@@ -1019,7 +1021,7 @@ ResourceSaver). All `mutating`, `dry_run`.
 
 | Tool | Params | Returns |
 |------|--------|---------|
-| `godot_tilemap_create_tileset` | `node_path="", save_path="", tile_size[w,h]=[16,16]` | `TileSetResult { node_path, tileset_path, tile_size, created }` |
+| `godot_tilemap_create_tileset` | `node_path="", save_path="", tile_size[w,h]=[16,16], confirm=False` | `TileSetResult { node_path, tileset_path, tile_size, created }` |
 | `godot_tilemap_add_tileset_atlas_source` | `texture_path, region_size[w,h], node_path="", tileset_path="", source_id?` | `TileSetSourceResult { node_path, tileset_path, source_id, texture_path, region_size }` |
 | `godot_tilemap_create_tile` | `source_id, atlas_coords[x,y], node_path="", tileset_path="", size[w,h]=[1,1]` | `TileCreateResult { node_path, tileset_path, source_id, atlas_coords, size }` |
 
@@ -1029,7 +1031,8 @@ tile grid, returns the `source_id`) → `godot_tilemap_create_tile` (mark an atl
 `godot_tilemap_set_cell` with that `source_id` + `atlas_coords` places a real tile.
 `godot_tilemap_add_tileset_atlas_source` requires the texture to already exist in the project (it
 `load`s `texture_path`); `godot_tilemap_create_tile` validates the region is inside the atlas grid and
-not overlapping (`has_room_for_tile`).
+not overlapping (`has_room_for_tile`). Overwriting an existing `.tres` with `create_tileset` requires
+`confirm=True`.
 
 #### Theme & UI (issue #46) — category: `theme_ui` (gated off by default)
 
@@ -1040,13 +1043,14 @@ precedence over its assigned theme.
 
 | Tool | Params | Returns |
 |------|--------|---------|
-| `godot_theme_ui_create` | `node_path, save_path?` | `ThemeResult { node_path, theme_path, created }` |
+| `godot_theme_ui_create` | `node_path, save_path?, confirm=False` | `ThemeResult { node_path, theme_path, created }` |
 | `godot_theme_ui_set_color` | `node_path, name, color` | `ThemeColorResult { node_path, name }` |
 | `godot_theme_ui_set_font_size` | `node_path, name, size` | `ThemeFontSizeResult { node_path, name, size }` |
 | `godot_theme_ui_set_stylebox` | `node_path, name, stylebox_type="StyleBoxFlat", properties?` | `ThemeStyleboxResult { node_path, name, stylebox_type }` |
 | `godot_theme_ui_get_node_overrides` | `node_path` | `NodeThemeOverrides { node_path, colors{name→rgba}, font_sizes{name→int}, styleboxes[{name, type, properties}] }` (`read_only`) |
 
-`godot_theme_ui_create` makes a Theme and assigns it to the Control (saved to a `res://*.tres`
+`godot_theme_ui_create` refuses to overwrite an existing theme file unless `confirm=True`.
+It makes a Theme and assigns it to the Control (saved to a `res://*.tres`
 when `save_path` is given, else embedded with the scene). `godot_theme_ui_set_color` /
 `godot_theme_ui_set_font_size` apply local overrides (`name` is the theme item, e.g.
 "font_color", "font_size"); `color` accepts HTML strings or `[r,g,b,a]`.
