@@ -41,6 +41,7 @@ from mcp_server.paths import ResPath
 from mcp_server.safety import (
     DESTRUCTIVE,
     MUTATING,
+    MUTATING_OVERWRITE_CAPABLE,
     enforce_preconditions,
     require_active_scene,
     require_bridge_connected,
@@ -282,10 +283,13 @@ def register_mutation(mcp: FastMCP, bridge: Bridge) -> None:
         preview = {"saved": False}
         return await run_or_preview(dry_run, SaveSceneResult, preview, bridge, "cmd_save_scene")
 
-    @mcp.tool(meta=MUTATING, tags=SCENE_EDIT)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=SCENE_EDIT)
     @enforce_preconditions
     async def create_scene(
-        root_type: str, scene_path: ResPath, dry_run: bool = False
+        root_type: str,
+        scene_path: ResPath,
+        confirm: bool = False,
+        dry_run: bool = False,
     ) -> CreateSceneResult:
         """Create a new scene file at ``scene_path`` (``res://…​.tscn``) with a root
         node of ``root_type``, and open it for editing.
@@ -295,7 +299,7 @@ def register_mutation(mcp: FastMCP, bridge: Bridge) -> None:
         create with the base built-in type, then attach_script to the root.
         """
         require_bridge_connected(bridge)
-        params = {"root_type": root_type, "scene_path": scene_path}
+        params = {"root_type": root_type, "scene_path": scene_path, "confirm": confirm}
         preview = {"scene_path": scene_path, "root_type": root_type, "created": False}
         return await run_or_preview(
             dry_run, CreateSceneResult, preview, bridge, "cmd_create_scene", params

@@ -44,12 +44,14 @@ async def test_every_classified_tool_carries_annotations() -> None:
         ann = tool.annotations
         assert ann is not None, f"{tool.name} ({safety_class}) has no MCP annotations"
 
+        overwrite_capable = (tool.meta or {}).get("overwrite_capable") == "true"
         if safety_class == "read_only":
             assert ann.read_only_hint is True, tool.name
             assert ann.idempotent_hint is True, tool.name
-        elif safety_class == "destructive":
+        elif safety_class == "destructive" or overwrite_capable:
             assert ann.read_only_hint is False, tool.name
             assert ann.destructive_hint is True, tool.name
+            assert "consent" in (tool.parameters or {}).get("properties", {}), tool.name
         elif safety_class in ("mutating", "runtime"):
             assert ann.read_only_hint is False, tool.name
             assert ann.destructive_hint is False, tool.name

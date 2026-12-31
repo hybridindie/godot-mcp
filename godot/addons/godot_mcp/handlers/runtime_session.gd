@@ -6,6 +6,8 @@ extends RefCounted
 ## Registered by the router on _init().  Each handler receives params dict and
 ## returns a response body (without id) via the router's _ok / _fail builders.
 
+const SaveGuard := preload("../mcp_save_guard.gd")
+
 var _router: MCPCommandRouter
 
 
@@ -59,6 +61,9 @@ func _resolve_play_target(scene_path: String) -> Dictionary:
 					"main_scene",
 				)
 			target = ResourceUID.get_id_path(id)
+		var main_path_error := MCPHelpers.res_path_error(target)
+		if main_path_error != "":
+			return _router._fail("VALIDATION_ERROR", main_path_error, "main_scene")
 	else:
 		var is_scene := target.ends_with(".tscn") or target.ends_with(".scn")
 		var path_error := MCPHelpers.res_path_error(target)
@@ -103,6 +108,9 @@ func _cmd_play_scene(params: Dictionary) -> Dictionary:
 	var target := _resolve_play_target(scene_path)
 	if not target.get("ok", false):
 		return target
+	var autosave_error := SaveGuard.autosave_preflight_error(EditorInterface.get_edited_scene_root())
+	if autosave_error != "":
+		return _router._fail("VALIDATION_ERROR", autosave_error, "scene_path")
 	var resolved_path := str(target.get("path", ""))
 	if bool(target.get("is_main", false)):
 		EditorInterface.play_main_scene()

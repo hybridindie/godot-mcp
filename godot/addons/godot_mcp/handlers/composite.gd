@@ -8,6 +8,7 @@ const Coerce := preload("../type_coerce.gd")
 ## single bridge round-trip. Registered by the router on _init().
 
 const Inspect := preload("../scene_inspect.gd")
+const SaveGuard := preload("../mcp_save_guard.gd")
 
 var _router: MCPCommandRouter
 
@@ -76,7 +77,9 @@ func _build_node(
 ## "report": Dictionary} or {"ok": false, "failure": envelope} — a failed
 ## requested save is a structured error that names the scene and states that
 ## the edit was already applied and remains unsaved.
-func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictionary:
+func _maybe_save(
+	params: Dictionary, root: Node, edit_summary: String, expect_change: bool = true
+) -> Dictionary:
 	if not bool(params.get("save", false)):
 		return {"ok": true, "saved": false, "report": {}}
 	var scene_path := root.scene_file_path if root != null else ""
@@ -90,7 +93,7 @@ func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictio
 			),
 		}
 	var helpers := _router._helpers
-	var pre := helpers.preflight_scene_save(scene_path, root)
+	var pre := SaveGuard.preflight_scene_save(scene_path, root)
 	if not pre.get("ok", false):
 		return {
 			"ok": false,
@@ -111,7 +114,7 @@ func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictio
 				"scene_path",
 			),
 		}
-	var verdict := helpers.verify_scene_save(pre["snapshot"], root, true)
+	var verdict := SaveGuard.verify_scene_save(pre["snapshot"], root, expect_change)
 	if not verdict.get("ok", false):
 		return {
 			"ok": false,
@@ -132,7 +135,7 @@ func _stamp_saved(result: Dictionary, root: Node, outcome: Dictionary) -> Dictio
 	var report: Dictionary = outcome.get("report", {})
 	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
 	result["unsaved_resources"] = report.get("unsaved_resources", [])
-	var hint := helpers.unsaved_hint(report)
+	var hint := SaveGuard.unsaved_hint(report)
 	if not hint.is_empty():
 		var existing := str(result.get("hint", ""))
 		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]
@@ -439,7 +442,7 @@ func _cmd_apply_node_edits(params: Dictionary) -> Dictionary:
 			Inspect.relative_path(item["node"], root), "set", item["old"], after
 		))
 	var edit_summary := "edited nodes %s" % str(edited_paths)
-	var save_outcome := _maybe_save(params, root, edit_summary)
+	var save_outcome := _maybe_save(params, root, edit_summary, changed)
 	if not save_outcome.get("ok", false):
 		return save_outcome["failure"]
 	var result := {

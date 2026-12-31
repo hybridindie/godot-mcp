@@ -200,6 +200,37 @@ async def test_import_asset_external_local_source_requires_confirm(tmp_path: obj
     assert "cmd_import_asset" in _commands(conn)
 
 
+async def test_import_asset_overwrite_requires_confirm() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "asset_import"})
+        refused = await client.call_tool(
+            "godot_asset_import_asset",
+            {
+                "source": "res://temp/x.png",
+                "target_path": "res://assets/x.png",
+                "options": {"overwrite": True},
+            },
+            raise_on_error=False,
+        )
+        assert refused.is_error
+        assert refused.structured_content["required"] == "confirm"
+        assert "cmd_import_asset" not in _commands(conn)
+        ok = await client.call_tool(
+            "godot_asset_import_asset",
+            {
+                "source": "res://temp/x.png",
+                "target_path": "res://assets/x.png",
+                "options": {"overwrite": True},
+                "confirm": True,
+            },
+        )
+    assert ok.structured_content["imported"] is True
+    sent = CommandEnvelope.model_validate_json(conn.sent[-1])
+    assert sent.params["overwrite"] is True
+    assert sent.params["confirm"] is True
+
+
 @pytest.mark.parametrize(
     "url",
     ["http://127.0.0.1/x.png", "http://169.254.169.254/latest/meta-data"],

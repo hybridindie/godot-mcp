@@ -3,7 +3,7 @@ type: index
 title: "Which version?"
 description: "Godot support, the current release, the matching addon, and how to tell what you are running."
 created: 2026-12-09
-updated: 2026-12-28
+updated: 2026-12-31
 ---
 
 # Which version?
@@ -12,7 +12,7 @@ Godot **4.8** shipped on 2026-12-10, and the current release supports it.
 
 | | Current release |
 |---|---|
-| **Version** | `2026.12.30` |
+| **Version** | `2026.12.31` |
 | **Godot** | 4.4 floor, validated on **4.8** |
 | **Surface** | 208 tools across 29 categories |
 | **Includes** | the full 4.8 surface (engine support reporting, physics read-back, VisualShader groups), the MCP Skills extension (`skills/list`, `skills/get`, `skill://` resources), and double-click input simulation/recording |
@@ -45,7 +45,7 @@ unzip godot_mcp_addon.zip -d /path/to/your/project/
 ## What the docs describe
 
 This site is built from **`main`** — the development line — and describes the
-**208-tool 4.8 surface**, which the current release (`2026.12.30`) ships too. `main`
+**208-tool 4.8 surface**, which the current release (`2026.12.31`) ships too. `main`
 can still be a step ahead of the release (fixes and features merged after the tag),
 so when a page and your server disagree, the live inventory wins — see below.
 

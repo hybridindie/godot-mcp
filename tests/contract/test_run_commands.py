@@ -382,6 +382,75 @@ async def test_run_commands_destructive_subcommand_with_confirm_runs() -> None:
     assert "cmd_run_commands" in _commands(conn)
 
 
+async def test_run_commands_overwrite_capable_subcommand_needs_outer_confirm() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await _enable(client, "composite", "scene_edit")
+        preview = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_create_scene",
+                        "params": {"root_type": "Node2D", "scene_path": "res://new.tscn"},
+                    }
+                ],
+                "dry_run": True,
+            },
+        )
+        assert preview.structured_content["plan"][0]["safety_class"] == "destructive"
+        without_confirm = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_create_scene",
+                        "params": {"root_type": "Node2D", "scene_path": "res://new.tscn"},
+                    }
+                ]
+            },
+            raise_on_error=False,
+        )
+        assert without_confirm.is_error
+        assert without_confirm.structured_content["required"] == "confirm"
+        assert "cmd_run_commands" not in _commands(conn)
+        # A per-entry confirm cannot bypass the batch's own confirm gate.
+        entry_confirm_only = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_create_scene",
+                        "params": {
+                            "root_type": "Node2D",
+                            "scene_path": "res://new.tscn",
+                            "confirm": True,
+                        },
+                    }
+                ]
+            },
+            raise_on_error=False,
+        )
+        assert entry_confirm_only.is_error
+        assert entry_confirm_only.structured_content["required"] == "confirm"
+        assert "cmd_run_commands" not in _commands(conn)
+        ok = await client.call_tool(
+            "godot_composite_run_commands",
+            {
+                "commands": [
+                    {
+                        "command": "cmd_create_scene",
+                        "params": {"root_type": "Node2D", "scene_path": "res://new.tscn"},
+                    }
+                ],
+                "confirm": True,
+            },
+        )
+    assert ok.structured_content["ok_all"] is True
+    sent = CommandEnvelope.model_validate_json(conn.sent[-1])
+    assert sent.params["commands"][0]["params"]["confirm"] is True
+
+
 async def test_run_commands_gated_toolset_subcommand_refused() -> None:
     # Only ``composite`` is enabled; cmd_create_node belongs to ``scene_edit``.
     server, conn = _build()

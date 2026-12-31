@@ -102,9 +102,9 @@ def link_kind(path: Path | str) -> str:
 def link_error(display: str, kind: str) -> FsPolicyError:
     """Path-specific error for a disallowed link (internal, external, broken or cyclic)."""
     return FsPolicyError(
-        f"Refusing '{display}': it is a {kind}; the project link policy rejects all "
-        "symlinks and junctions in the project tree (internal, external, broken and "
-        "cyclic links are refused)."
+        f"Refusing '{display}': it is a {kind} (symlink/junction); the project link "
+        "policy rejects all symlinks and junctions in the project tree (internal, "
+        "external, broken and cyclic links are refused)."
     )
 
 
@@ -225,8 +225,10 @@ def collect_project_files_strict(root: Path) -> set[str]:
             if kind:
                 raise link_error(display, kind)
             try:
-                if entry.is_dir(follow_symlinks=False):
-                    st = entry.stat(follow_symlinks=False)
+                # os.lstat, not DirEntry.stat(): on Windows DirEntry.stat sets
+                # st_ino/st_dev/st_nlink to zero, hiding hardlinks (#1070).
+                st = os.lstat(entry.path)
+                if stat.S_ISDIR(st.st_mode):
                     if st.st_ino:
                         key = (st.st_dev, st.st_ino)
                         if key in visited_dirs:
@@ -234,8 +236,7 @@ def collect_project_files_strict(root: Path) -> set[str]:
                         visited_dirs.add(key)
                     _walk(Path(entry.path), display)
                     continue
-                if entry.is_file(follow_symlinks=False):
-                    st = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(st.st_mode):
                     check_not_hardlinked(st, display)
                     files.add(display)
             except FsPolicyError:

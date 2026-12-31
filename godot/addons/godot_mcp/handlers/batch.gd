@@ -8,6 +8,7 @@ const Coerce := preload("../type_coerce.gd")
 ## returns a response body (without id) via the router's _ok / _fail builders.
 
 const Inspect := preload("../scene_inspect.gd")
+const SavePaths := preload("../mcp_save_paths.gd")
 
 var _router: MCPCommandRouter
 
@@ -75,6 +76,10 @@ func _cross_scene_one(
 		modified += 1
 	var error := ""
 	if not dry_run and modified > 0:
+		var link_error := SavePaths.project_link_error()
+		if link_error != "":
+			root.free()
+			return {"scene": path, "modified": 0, "error": link_error}
 		# #645: repack the CACHED resource and save it, so the resource cache
 		# reflects the change — a fresh PackedScene would leave the cache serving
 		# the old version.

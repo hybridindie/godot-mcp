@@ -18,7 +18,6 @@ extends RefCounted
 
 const Inspect := preload("./scene_inspect.gd")
 const Coerce := preload("./type_coerce.gd")
-const SaveGuard := preload("./mcp_save_guard.gd")
 
 ## The shared UndoRedo 20-node threshold (issue #523, extends #461): batches of
 ## property applies / node creates / node edits above this size bypass
@@ -29,6 +28,25 @@ const UNDO_THRESHOLD := 20
 
 
 # -- file system helpers (shared by scripts, shaders, resources) --------------
+
+## Set by a refused UndoRedo file callback so cmd_undo/cmd_redo can report the
+## failure to the caller instead of silently no-oping.
+var _callback_refusal := ""
+
+
+func record_callback_refusal(kind: String, path: String) -> void:
+	var message := "Refused %s callback outside project containment: %s" % [kind, path]
+	if _callback_refusal.is_empty():
+		_callback_refusal = message
+	push_error(message)
+
+
+func clear_callback_refusal() -> void:
+	_callback_refusal = ""
+
+
+func callback_refusal() -> String:
+	return _callback_refusal
 
 ## "" when `path` is a res:// path contained in the project root, else a
 ## specific hint for a VALIDATION_ERROR (issue #909). The contract-C1 name the
@@ -46,6 +64,9 @@ static func optional_res_path_error(path: String) -> String:
 ## Write text to a file (creating parent dirs) and tell the editor to re-import it.
 ## Used as the UndoRedo do/undo callback for script writes.
 func write_file_text(path: String, text: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		record_callback_refusal("file", path)
+		return
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
 		DirAccess.make_dir_recursive_absolute(base_dir)
@@ -59,6 +80,9 @@ func write_file_text(path: String, text: String) -> void:
 ## Write raw bytes to a file (creating parent dirs) and re-import it. The UndoRedo
 ## undo callback for file deletion (#217), so binary resources round-trip exactly.
 func write_file_bytes(path: String, bytes: PackedByteArray) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		record_callback_refusal("file", path)
+		return
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
 		DirAccess.make_dir_recursive_absolute(base_dir)
@@ -70,6 +94,9 @@ func write_file_bytes(path: String, bytes: PackedByteArray) -> void:
 
 
 func remove_file(path: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		record_callback_refusal("file", path)
+		return
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
 		EditorInterface.get_resource_filesystem().update_file(path)
@@ -78,6 +105,9 @@ func remove_file(path: String) -> void:
 ## Remove a file and its Godot 4.4+ ".uid" sidecar (if present), so undoing a
 ## freshly-created resource leaves nothing orphaned.
 func remove_file_with_uid(path: String) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		record_callback_refusal("file", path)
+		return
 	remove_file(path)
 	var uid_path := path + ".uid"
 	if FileAccess.file_exists(uid_path):
@@ -216,6 +246,9 @@ func instantiate_validated(
 
 ## Load a resource, set a property, and re-save — the UndoRedo callback for edits.
 func set_and_save_resource(path: String, property: String, value: Variant) -> void:
+	if MCPPaths.res_path_error(path) != "":
+		record_callback_refusal("resource", path)
+		return
 	var res: Resource = ResourceLoader.load(path)
 	if res == null:
 		return
@@ -552,60 +585,6 @@ func scene_name(root: Node) -> String:
 	if not root.scene_file_path.is_empty():
 		return root.scene_file_path.get_file()
 	return String(root.name)
-
-
-# -- scene-save containment + honesty (#1056-#1064) ---------------------------
-
-## Shared pre-save validation + snapshot (scene target, referenced resources).
-func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
-	return SaveGuard.preflight_scene_save(scene_path, root)
-
-
-## Post-save containment + write verification; returns structured ok/fail.
-func verify_scene_save(snapshot: Dictionary, root: Node, expect_change: bool = false) -> Dictionary:
-	return SaveGuard.verify_scene_save(snapshot, root, expect_change)
-
-
-## Unsaved script/resource/scene report for an honest save response (#1062).
-func unsaved_report(root: Node = null, saved_scene_path: String = "") -> Dictionary:
-	return SaveGuard.unsaved_report(root, saved_scene_path)
-
-
-func unsaved_hint(report: Dictionary) -> String:
-	return SaveGuard.unsaved_hint(report)
-
-
-func post_save_target_error(scene_path: String, noun: String = "Scene") -> String:
-	return SaveGuard.post_save_target_error(scene_path, noun)
-
-
-func scene_target_error(scene_path: String, for_write_new: bool = false) -> String:
-	return SaveGuard.scene_target_error(scene_path, for_write_new)
-
-
-func resources_for_scene(scene_path: String, root: Node) -> Array[String]:
-	return SaveGuard.resources_for_scene(scene_path, root)
-
-
-func scene_resources_error(scene_path: String, root: Node) -> String:
-	return SaveGuard.scene_resources_error(scene_path, root)
-
-
-func resource_target_error(scene_path: String, resources: Array) -> String:
-	return SaveGuard.resource_target_error(scene_path, resources)
-
-
-## Stamp `unsaved_scripts`/`unsaved_resources` on a successful scene-save
-## result and append the honest hint when other unsaved content remains.
-func stamp_save_report(result: Dictionary, root: Node, scene_path: String) -> Dictionary:
-	var report := unsaved_report(root, scene_path)
-	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
-	result["unsaved_resources"] = report.get("unsaved_resources", [])
-	var hint := unsaved_hint(report)
-	if not hint.is_empty():
-		var existing := str(result.get("hint", ""))
-		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]
-	return result
 
 
 ## #738: EditorInterface's get_unsaved_scenes() is Godot 4.7+ (the addon floor is

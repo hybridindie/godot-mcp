@@ -25,7 +25,13 @@ from mcp_server.models.theme_ui import (
     ThemeStyleboxResult,
 )
 from mcp_server.paths import ResPath
-from mcp_server.safety import MUTATING, READ_ONLY, enforce_preconditions, require_node_exists
+from mcp_server.safety import (
+    MUTATING,
+    MUTATING_OVERWRITE_CAPABLE,
+    READ_ONLY,
+    enforce_preconditions,
+    require_node_exists,
+)
 from mcp_server.tools._persistence import node_probe
 from mcp_server.tools._route import route, run_or_preview
 
@@ -35,17 +41,20 @@ THEME_UI = {THEME_UI_TAG}
 def register_theme_ui(mcp: FastMCP, bridge: Bridge) -> None:
     """Register the theme/UI tools."""
 
-    @mcp.tool(meta=MUTATING, tags=THEME_UI)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=THEME_UI)
     @enforce_preconditions
     async def create_theme(
-        node_path: str, save_path: ResPath = "", dry_run: bool = False
+        node_path: str,
+        save_path: ResPath = "",
+        confirm: bool = False,
+        dry_run: bool = False,
     ) -> ThemeResult:
         """Create a new Theme and assign it to the Control at ``node_path``. If
         ``save_path`` (a ``res://*.tres``) is given, the theme is also saved there as a
         shared resource; otherwise it is embedded with the scene.
         """
         await require_node_exists(bridge, node_path)
-        params = {"node_path": node_path, "save_path": save_path}
+        params = {"node_path": node_path, "save_path": save_path, "confirm": confirm}
         preview = {"node_path": node_path, "theme_path": save_path, "created": False}
         return await run_or_preview(
             dry_run,

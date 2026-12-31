@@ -35,6 +35,7 @@ from mcp_server.models.scene_3d import (
 from mcp_server.paths import ResPath
 from mcp_server.safety import (
     MUTATING,
+    MUTATING_OVERWRITE_CAPABLE,
     READ_ONLY,
     PreconditionError,
     enforce_preconditions,
@@ -242,11 +243,12 @@ def register_scene_3d(mcp: FastMCP, bridge: Bridge) -> None:
         params = {"node_path": node_path, "position": position}
         return GridMapCellGet(**await route(bridge, "cmd_gridmap_get_cell", params))
 
-    @mcp.tool(meta=MUTATING, tags=SCENE_3D)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=SCENE_3D)
     @enforce_preconditions
     async def create_mesh_library(
         node_path: str = "",
         save_path: ResPath = "",
+        confirm: bool = False,
         dry_run: bool = False,
     ) -> MeshLibraryResult:
         """Create a new MeshLibrary resource — the prerequisite for placing cells with
@@ -261,7 +263,7 @@ def register_scene_3d(mcp: FastMCP, bridge: Bridge) -> None:
             )
         if node_path:
             await require_node_exists(bridge, node_path)
-        params = {"node_path": node_path, "save_path": save_path}
+        params = {"node_path": node_path, "save_path": save_path, "confirm": confirm}
         preview = {"node_path": node_path, "library_path": save_path}
         return await run_or_preview(
             dry_run,

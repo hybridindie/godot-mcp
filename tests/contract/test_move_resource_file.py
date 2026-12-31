@@ -92,6 +92,10 @@ def _build() -> tuple[FastMCP, FakeAddonConnection]:
     return create_server(ServerConfig(), bridge=bridge), conn
 
 
+def _commands(conn: FakeAddonConnection) -> list[str]:
+    return [CommandEnvelope.model_validate_json(s).command for s in conn.sent]
+
+
 async def test_gated_mutating_in_project_toolset() -> None:
     server, _ = _build()
     async with Client(server, mode="legacy") as client:
@@ -103,13 +107,31 @@ async def test_gated_mutating_in_project_toolset() -> None:
     assert tool.annotations is not None and tool.annotations.read_only_hint is False
 
 
-async def test_move_routes_params_and_returns_refs() -> None:
+async def test_move_requires_confirm() -> None:
     server, conn = _build()
     async with Client(server) as client:
         await client.call_tool("godot_enable_toolset", {"category": "project"})
         result = await client.call_tool(
             "godot_project_move_file",
             {"path": "res://player.gd", "new_path": "res://player_controller.gd"},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert result.structured_content["required"] == "confirm"
+    assert "cmd_move_resource_file" not in _commands(conn)
+
+
+async def test_move_routes_params_and_returns_refs() -> None:
+    server, conn = _build()
+    async with Client(server) as client:
+        await client.call_tool("godot_enable_toolset", {"category": "project"})
+        result = await client.call_tool(
+            "godot_project_move_file",
+            {
+                "path": "res://player.gd",
+                "new_path": "res://player_controller.gd",
+                "confirm": True,
+            },
         )
     sc = result.structured_content
     assert sc["moved"] is True
@@ -120,6 +142,7 @@ async def test_move_routes_params_and_returns_refs() -> None:
     params = conn.last_command().params
     assert params["path"] == "res://player.gd"
     assert params["new_path"] == "res://player_controller.gd"
+    assert params["confirm"] is True
 
 
 async def test_move_dry_run_previews_refs() -> None:
@@ -171,7 +194,7 @@ async def test_move_missing_source_is_structured_error() -> None:
         await client.call_tool("godot_enable_toolset", {"category": "project"})
         result = await client.call_tool(
             "godot_project_move_file",
-            {"path": "res://missing.gd", "new_path": "res://b.gd"},
+            {"path": "res://missing.gd", "new_path": "res://b.gd", "confirm": True},
             raise_on_error=False,
         )
     assert result.is_error
@@ -184,7 +207,7 @@ async def test_move_existing_destination_is_structured_error() -> None:
         await client.call_tool("godot_enable_toolset", {"category": "project"})
         result = await client.call_tool(
             "godot_project_move_file",
-            {"path": "res://a.gd", "new_path": "res://exists.gd"},
+            {"path": "res://a.gd", "new_path": "res://exists.gd", "confirm": True},
             raise_on_error=False,
         )
     assert result.is_error
@@ -197,7 +220,7 @@ async def test_move_unsaved_open_scene_is_precondition_error() -> None:
         await client.call_tool("godot_enable_toolset", {"category": "project"})
         result = await client.call_tool(
             "godot_project_move_file",
-            {"path": "res://dirty.tscn", "new_path": "res://clean.tscn"},
+            {"path": "res://dirty.tscn", "new_path": "res://clean.tscn", "confirm": True},
             raise_on_error=False,
         )
     assert result.is_error

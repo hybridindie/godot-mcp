@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.approval_middleware import GuardApprover
 from mcp_server.call_policy import (
     STAGES,
@@ -105,7 +106,7 @@ async def test_pipeline_looks_the_tool_up_exactly_once() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lookup_failure_leaves_the_plan_open_and_is_logged_once(
+async def test_lookup_failure_is_logged_and_fails_closed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class _BrokenFastMCP:
@@ -119,11 +120,12 @@ async def test_lookup_failure_leaves_the_plan_open_and_is_logged_once(
     run = CallRun(context=context, call_next=None, services=_services())
 
     with caplog.at_level("ERROR", logger="mcp_server.call_policy"):
-        await resolve_stage(run)
-        await gate_toolset_stage(run)
-        await gate_approval_stage(run)
+        with pytest.raises(AgentToolError) as exc_info:
+            await resolve_stage(run)
 
-    assert run.plan is not None and run.plan.tool is None
+    assert exc_info.value.code == "INTERNAL_ERROR"
+    assert exc_info.value.required == "tool_lookup"
+    assert run.plan is None
     errors = [r for r in caplog.records if r.levelno >= 40]
     assert len(errors) == 1
     assert "unexpected error looking up tool" in errors[0].message

@@ -12,14 +12,13 @@ types — they are exempt in the enumerating contract test.
 
 from __future__ import annotations
 
-import os
 import posixpath
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import AfterValidator
 
-from mcp_server.fs_policy import FsPolicyError, check_not_hardlinked
+from mcp_server.fs_policy import validate_existing_target
 
 RES_SCHEME = "res://"
 _WINDOWS_RESERVED = {
@@ -103,19 +102,14 @@ def contained_project_path(project_dir: str, value: str) -> Path:
     if value == "":
         return root
     ensure_res_path(value)
-    candidate = (root / value[len(RES_SCHEME) :]).resolve(strict=False)
-    if not candidate.is_relative_to(root):
-        raise ValueError(f"'{value}' escapes the project root (res://) through a symlink")
-    try:
-        st = os.lstat(candidate)
-    except FileNotFoundError:
-        return candidate
-    except OSError as exc:
-        raise FsPolicyError(
-            f"Cannot verify project path '{value}' against the hardlink policy: {exc}"
-        ) from None
-    check_not_hardlinked(st, value)
-    return candidate
+    rest = value[len(RES_SCHEME) :]
+    normalized = posixpath.normpath(rest)
+    if normalized == ".":
+        return root
+    # Validate every existing component without following links: rejects broken,
+    # cyclic and out-and-back links as well as escapes and hardlinks (#1072).
+    validate_existing_target(root, normalized, require_file=False)
+    return root / normalized
 
 
 def ensure_export_path(value: str) -> str:

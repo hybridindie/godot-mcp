@@ -1,25 +1,15 @@
 @tool
 class_name MCPSaveGuard
 extends RefCounted
-## Shared scene-save containment, post-save verification, and unsaved-content
-## reporting (#1056, #1057, #1060, #1062, #1063, #1064).
+## Scene-save transaction layer: preflight, post-save verification, and
+## unsaved-content reporting (#1056, #1057, #1060, #1062, #1063, #1064).
 ##
-## Dependency-free leaf (only mcp_paths.gd): handlers, the router helpers and
-## the headless save smoke can all call it without an import cycle.
-##
-## What this does NOT protect against (#1064 residual TOCTOU):
-## - A directory swapped to a link *after* the pre-save check and *reversed*
-##   before the post-save check is indistinguishable from a normal save.
-## - Godot's file API takes paths, not directory handles, so the write itself
-##   cannot be pinned to the directory that was checked.
-## - Resources saved alongside the scene are pre-checked; if one is redirected
-##   during the write and restored before the post-check, it is not detected.
-## - Code running inside the editor (@tool scripts, plugins) can write files by
-##   itself and is outside this guard.
-## - A crash during a save can leave temporary files behind; no cleanup runs.
-## The docs/site/architecture/safety.md section states the per-platform matrix.
+## Path containment, the project link policy, and resource-target discovery live
+## in the dependency-free leaf mcp_save_paths.gd; this module adds the editor
+## state checks and the save transaction around them. The docs/site/architecture/safety.md
+## section states the per-platform TOCTOU matrix.
 
-const Paths := preload("./mcp_paths.gd")
+const Paths := preload("./mcp_save_paths.gd")
 
 const LIMITATION_NOTE := (
 	"Saved only confirms the scene file and the resources checked for this call; "
@@ -28,236 +18,11 @@ const LIMITATION_NOTE := (
 )
 
 
-# -- path containment ---------------------------------------------------------
-
-static func _global_root() -> String:
-	var root := ProjectSettings.globalize_path("res://").replace("\\", "/")
-	if not root.ends_with("/"):
-		root += "/"
-	return root
-
-
-static func _abs_path(path: String) -> String:
-	return ProjectSettings.globalize_path(path).replace("\\", "/")
-
-
-static func _inside_project(path: String) -> bool:
-	var root := _global_root()
-	var abs := _abs_path(path)
-	var is_windows := OS.get_name() == "Windows"
-	if is_windows:
-		root = root.to_lower()
-		abs = abs.to_lower()
-	return abs == root.trim_suffix("/") or abs.begins_with(root)
-
-
-static func _is_dir(path: String) -> bool:
-	return DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(path))
-
-
-## "" when `scene_path` is a safe save target, else a message naming the scene.
-## `for_write_new` allows a missing target (extract_scene's new prefab) while
-## still refusing directories, escapes, and symlinked/junction components.
-static func scene_target_error(scene_path: String, for_write_new: bool = false) -> String:
-	if scene_path.is_empty():
-		return "Scene has no file path yet (untitled scene); save it with a path first."
-	var path_error := Paths.res_path_error(scene_path)
-	if path_error != "":
-		return "Scene '%s' cannot be saved: %s" % [scene_path, path_error]
-	if not _inside_project(scene_path):
-		return (
-			"Scene '%s' cannot be saved: its resolved path is outside the project root (res://)."
-			% scene_path
-		)
-	if _is_dir(scene_path):
-		return (
-			"Scene '%s' cannot be saved: the target is a directory, not a scene file."
-			% scene_path
-		)
-	if not for_write_new and not FileAccess.file_exists(scene_path):
-		return (
-			"Scene '%s' cannot be saved: the scene file is missing or cannot be resolved."
-			% scene_path
-		)
-	return ""
-
-
-static func scene_target_error_code(scene_path: String, for_write_new: bool = false) -> String:
-	if scene_path.is_empty():
-		return "PRECONDITION_FAILED"
-	var path_error := Paths.res_path_error(scene_path)
-	if path_error != "" or not _inside_project(scene_path):
-		return "VALIDATION_ERROR"
-	if _is_dir(scene_path):
-		return "PRECONDITION_FAILED"
-	if not for_write_new and not FileAccess.file_exists(scene_path):
-		return "PRECONDITION_FAILED"
-	return ""
-
-
-## #1064: re-check after the write. Any containment failure now is reported as
-## an error that warns a file may have been written outside the project.
-static func post_save_target_error(scene_path: String, noun: String = "Scene") -> String:
-	if scene_path.is_empty():
-		return ""
-	var path_error := Paths.res_path_error(scene_path)
-	if path_error != "" or not _inside_project(scene_path):
-		return (
-			"%s '%s' was saved, but its target now fails containment: %s A file may have been "
-			+ "written outside the project. Check the external location and restore the project path."
-		) % [noun, scene_path, path_error]
-	if _is_dir(scene_path):
-		return (
-			"%s '%s' was not saved: its target is now a directory, not a scene file."
-			% [noun, scene_path]
-		)
-	return ""
-
-
-# -- resources that may be written with a scene (#1056) -----------------------
-
-static func _resolve_uid(path: String) -> String:
-	if not path.begins_with("uid://"):
-		return path
-	var id := ResourceUID.text_to_id(path)
-	if id != -1 and ResourceUID.has_id(id):
-		return ResourceUID.get_id_path(id)
-	return ""
-
-
-static func _add_resource_path(out: Dictionary, raw_path: String) -> void:
-	if raw_path.is_empty():
-		return
-	var resolved := _resolve_uid(raw_path)
-	if resolved.is_empty():
-		# Keep an unresolved uid as a bad target so the caller refuses it.
-		out[raw_path] = true
-		return
-	var container := resolved.get_slice("::", 0)
-	if not container.is_empty():
-		out[container] = true
-
-
-static func _collect_resource_value(value: Variant, out: Dictionary, depth: int) -> void:
-	if depth > 8:
-		return
-	if value is Resource:
-		var resource := value as Resource
-		if resource != null:
-			_add_resource_path(out, resource.resource_path)
-	elif value is Array:
-		for item in (value as Array):
-			_collect_resource_value(item, out, depth + 1)
-	elif value is Dictionary:
-		for key in (value as Dictionary):
-			_collect_resource_value((value as Dictionary)[key], out, depth + 1)
-
-
-static func _collect_node_resources(node: Node, scene_path: String, out: Dictionary, depth: int) -> void:
-	if node == null or depth > 64:
-		return
-	if depth > 0 and not node.scene_file_path.is_empty() and node.scene_file_path != scene_path:
-		_add_resource_path(out, node.scene_file_path)
-	var script: Variant = node.get_script()
-	if script is Resource:
-		_add_resource_path(out, (script as Resource).resource_path)
-	for entry in node.get_property_list():
-		var usage := int(entry.get("usage", 0))
-		if (usage & PROPERTY_USAGE_STORAGE) == 0:
-			continue
-		var prop_name := str(entry.get("name", ""))
-		if prop_name == "script" or prop_name == "scene_file_path":
-			continue
-		var value: Variant = node.get(prop_name)
-		if value is Resource or value is Array or value is Dictionary:
-			_collect_resource_value(value, out, 0)
-	for child in node.get_children():
-		_collect_node_resources(child, scene_path, out, depth + 1)
-
-
-static func _scene_text_attr(line: String, key: String) -> String:
-	var needle := key + "=\""
-	var start := line.find(needle)
-	if start == -1:
-		return ""
-	start += needle.length()
-	var end := line.find("\"", start)
-	if end == -1:
-		return ""
-	return line.substr(start, end - start)
-
-
-static func _collect_scene_file_resources(scene_path: String, out: Dictionary) -> void:
-	if not scene_path.ends_with(".tscn") or not FileAccess.file_exists(scene_path):
-		return
-	var text := FileAccess.get_file_as_string(scene_path)
-	for raw_line in text.split("\n"):
-		var line := str(raw_line).strip_edges()
-		if not line.begins_with("[ext_resource "):
-			continue
-		var path := _scene_text_attr(line, "path")
-		if not path.is_empty():
-			_add_resource_path(out, path)
-		var uid := _scene_text_attr(line, "uid")
-		if uid.begins_with("uid://"):
-			_add_resource_path(out, uid)
-
-
-## Every resource file a save of `scene_path` may write: resources referenced by
-## the edited tree (scripts, instanced scenes, Resource properties), plus
-## ext_resource entries written in a text scene. Excludes the scene itself.
-static func resources_for_scene(scene_path: String, root: Node) -> Array[String]:
-	var found: Dictionary = {}
-	_collect_scene_file_resources(scene_path, found)
-	if root != null:
-		_collect_node_resources(root, scene_path, found, 0)
-	found.erase(scene_path)
-	var paths: Array[String] = []
-	for path in found.keys():
-		paths.append(str(path))
-	paths.sort()
-	return paths
-
-
-static func resource_target_error(scene_path: String, resources: Array) -> String:
-	for raw in resources:
-		var resource_path := str(raw)
-		var resolved := _resolve_uid(resource_path)
-		if resolved.is_empty():
-			return (
-				"Scene '%s' references resource '%s' that cannot be resolved safely; nothing was saved."
-				% [scene_path, resource_path]
-			)
-		var path_error := Paths.res_path_error(resolved)
-		if path_error != "":
-			return (
-				"Scene '%s' references resource '%s' that cannot be written safely: %s Nothing was saved."
-				% [scene_path, resource_path, path_error]
-			)
-		if not _inside_project(resolved):
-			return (
-				"Scene '%s' references resource '%s' whose resolved path is outside the project root (res://); nothing was saved."
-				% [scene_path, resource_path]
-			)
-		if _is_dir(resolved):
-			return (
-				"Scene '%s' references resource '%s' whose target is a directory; nothing was saved."
-				% [scene_path, resource_path]
-			)
-	return ""
-
-
-## "" when every resource target of the scene is contained, else a message
-## naming the scene and offending resource.
-static func scene_resources_error(scene_path: String, root: Node) -> String:
-	return resource_target_error(scene_path, resources_for_scene(scene_path, root))
-
-
 # -- file state + unsaved content ---------------------------------------------
 
 static func file_state(path: String) -> Dictionary:
 	var exists := FileAccess.file_exists(path)
-	var is_dir := _is_dir(path)
+	var is_dir := Paths.is_dir(path)
 	var size := 0
 	var md5 := ""
 	if exists:
@@ -315,10 +80,7 @@ static func edited_resource_paths(root: Node, scene_path: String = "") -> Array[
 		return out
 	if root == null or not EditorInterface.has_method("is_object_edited"):
 		return out
-	var found: Dictionary = {}
-	_collect_node_resources(root, scene_path, found, 0)
-	for path in found.keys():
-		var resource_path := str(path)
+	for resource_path in Paths.node_resource_paths(root, scene_path):
 		if resource_path.is_empty() or resource_path == scene_path:
 			continue
 		if not ResourceLoader.exists(resource_path):
@@ -331,6 +93,37 @@ static func edited_resource_paths(root: Node, scene_path: String = "") -> Array[
 			out.append(resource_path)
 	out.sort()
 	return out
+
+
+## Before play_scene: the editor's save-before-running autosave can write open
+## scenes/resources, so run the same containment validation as an explicit save
+## (#1067). Returns "" when safe, else the refusing message.
+static func autosave_preflight_error(root: Node = null) -> String:
+	var link_error := Paths.project_link_error()
+	if link_error != "":
+		return link_error
+	var active_path := root.scene_file_path if root != null else ""
+	if not active_path.is_empty():
+		var active_error := Paths.scene_target_error(active_path)
+		if active_error != "":
+			return active_error
+		var active_resources := Paths.resources_for_scene(active_path, root)
+		var active_resource_error := Paths.resource_target_error(active_path, active_resources)
+		if active_resource_error != "":
+			return active_resource_error
+	for raw in EditorInterface.get_open_scenes():
+		var path := str(raw)
+		if path.is_empty() or path == active_path:
+			continue
+		var target_error := Paths.scene_target_error(path)
+		if target_error != "":
+			return target_error
+		var resource_error := Paths.resource_target_error(
+			path, Paths.resources_for_scene(path, null)
+		)
+		if resource_error != "":
+			return resource_error
+	return ""
 
 
 ## Snapshot of unsaved editor content after a save (#1062): scripts from the
@@ -377,27 +170,48 @@ static func unsaved_hint(report: Dictionary) -> String:
 	)
 
 
+## Stamp `unsaved_scripts`/`unsaved_resources` on a successful scene-save
+## result and append the honest hint when other unsaved content remains.
+static func stamp_save_report(result: Dictionary, root: Node, scene_path: String) -> Dictionary:
+	var report := unsaved_report(root, scene_path)
+	result["unsaved_scripts"] = report.get("unsaved_scripts", [])
+	result["unsaved_resources"] = report.get("unsaved_resources", [])
+	var hint := unsaved_hint(report)
+	if not hint.is_empty():
+		var existing := str(result.get("hint", ""))
+		result["hint"] = hint if existing.is_empty() else "%s %s" % [existing, hint]
+	return result
+
+
 # -- pre/post save transaction ------------------------------------------------
 
 ## Validate the scene target and its resource targets BEFORE any write.
 ## Returns {"ok": true, "snapshot": {...}} or a structured failure.
 static func preflight_scene_save(scene_path: String, root: Node) -> Dictionary:
-	var target_error := scene_target_error(scene_path)
+	var target_error := Paths.scene_target_error(scene_path)
 	if target_error != "":
 		return {
 			"ok": false,
-			"error": scene_target_error_code(scene_path),
+			"error": Paths.scene_target_error_code(scene_path),
 			"hint": "%s Nothing was saved." % target_error,
 			"required": "scene_path",
 		}
-	var resources := resources_for_scene(scene_path, root)
-	var resource_error := resource_target_error(scene_path, resources)
+	var resources := Paths.resources_for_scene(scene_path, root)
+	var resource_error := Paths.resource_target_error(scene_path, resources)
 	if resource_error != "":
 		return {
 			"ok": false,
 			"error": "VALIDATION_ERROR",
 			"hint": resource_error,
 			"required": "resource_path",
+		}
+	var link_error := Paths.project_link_error()
+	if link_error != "":
+		return {
+			"ok": false,
+			"error": "VALIDATION_ERROR",
+			"hint": "Saving scene '%s' refused: %s Nothing was saved." % [scene_path, link_error],
+			"required": "scene_path",
 		}
 	var edited_resources := edited_resource_paths(root, scene_path)
 	var resource_states: Dictionary = {}
@@ -426,12 +240,12 @@ static func verify_scene_save(
 	snapshot: Dictionary, root: Node, expect_change: bool = false
 ) -> Dictionary:
 	var scene_path := str(snapshot.get("scene_path", ""))
-	var post_target := post_save_target_error(scene_path)
+	var post_target := Paths.post_save_target_error(scene_path)
 	if post_target != "":
 		return {"ok": false, "error": "VALIDATION_ERROR", "hint": post_target}
 	for raw in snapshot.get("resources", []):
 		var res_path := str(raw)
-		var res_target := post_save_target_error(res_path, "Resource")
+		var res_target := Paths.post_save_target_error(res_path, "Resource")
 		if res_target != "":
 			return {"ok": false, "error": "VALIDATION_ERROR", "hint": res_target}
 	var post_state := file_state(scene_path)
@@ -457,14 +271,16 @@ static func verify_scene_save(
 			),
 		}
 	var must_change := expect_change or (snapshot.get("dirty") is bool and bool(snapshot.get("dirty")))
-	if must_change and not changed:
+	if must_change and not changed and not (dirty_after is bool and not bool(dirty_after)):
 		return {
 			"ok": false,
 			"error": "INTERNAL_ERROR",
 			"hint": (
-				"Saving scene '%s' failed: the file on disk was not updated (the write was blocked or rejected)."
-				% scene_path
-			),
+				"Saving scene '%s' failed: the project file on disk was not updated. "
+				+ "The write may have been redirected outside the project (or blocked/rejected); "
+				+ "changes may remain unsaved or have landed at another location. Check the scene "
+				+ "path and any external copy before retrying."
+			) % scene_path,
 		}
 	var pre_edited: Array = snapshot.get("edited_resources", [])
 	if not pre_edited.is_empty():

@@ -39,6 +39,12 @@ func _cmd_create_tileset(params: Dictionary) -> Dictionary:
 		var path_error := MCPHelpers.res_path_error(save_path)
 		if path_error != "":
 			return _router._fail("VALIDATION_ERROR", path_error)
+		if FileAccess.file_exists(save_path) and not bool(params.get("confirm", false)):
+			return _router._fail(
+				"PRECONDITION_FAILED",
+				"File '%s' already exists. Pass confirm=true to overwrite it." % save_path,
+				"confirm",
+			)
 		var saved := _save_tileset_file(tileset, save_path)
 		if not saved["ok"]:
 			return saved

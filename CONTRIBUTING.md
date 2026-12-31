@@ -16,7 +16,7 @@ Two long-lived branches coexist:
   4.8-only tools return `UNSUPPORTED` on 4.4–4.7) and the next version (e.g.
   `2026.12.31`). New work and fixes land here first.
 - **`stable`** — the **release** line. Godot 4.4–4.8, including the 4.8 surface.
-  Stable tags are cut from here (e.g. `2026.12.30`).
+  Stable tags are cut from here (e.g. `2026.12.31`).
 
 Rules:
 

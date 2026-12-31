@@ -7,6 +7,8 @@ extends RefCounted
 ## returns a response body (without id) via the router's _ok / _fail builders.
 
 const Inspect := preload("../scene_inspect.gd")
+const SaveGuard := preload("../mcp_save_guard.gd")
+const SavePaths := preload("../mcp_save_paths.gd")
 
 var _router: MCPCommandRouter
 
@@ -171,7 +173,7 @@ func _cmd_save_all_scenes(_params: Dictionary) -> Dictionary:
 				"scene_path",
 			)
 		var root := _open_scene_root(path)
-		var pre := helpers.preflight_scene_save(path, root)
+		var pre := SaveGuard.preflight_scene_save(path, root)
 		if not pre.get("ok", false):
 			return _router._fail(
 				str(pre.get("error", "VALIDATION_ERROR")),
@@ -203,7 +205,7 @@ func _cmd_save_all_scenes(_params: Dictionary) -> Dictionary:
 		var root := _open_scene_root(path)
 		var dirty_known: bool = snapshot.get("dirty") is bool
 		var expect_change: bool = dirty_known and bool(snapshot.get("dirty"))
-		var verdict := helpers.verify_scene_save(snapshot, root, expect_change)
+		var verdict := SaveGuard.verify_scene_save(snapshot, root, expect_change)
 		if bool(verdict.get("ok", false)):
 			# On 4.7+ dirty state tells us which scenes needed saving; on the
 			# 4.4-4.6 floor (no get_unsaved_scenes) count only scenes whose file
@@ -234,12 +236,12 @@ func _cmd_save_all_scenes(_params: Dictionary) -> Dictionary:
 		"unsaved_resources": [],
 		"hint": "",
 	}
-	var report := helpers.unsaved_report(EditorInterface.get_edited_scene_root(), "")
+	var report := SaveGuard.unsaved_report(EditorInterface.get_edited_scene_root(), "")
 	var scripts: Array = report.get("unsaved_scripts", [])
 	var resources: Array = report.get("unsaved_resources", [])
 	result["unsaved_scripts"] = scripts
 	result["unsaved_resources"] = resources
-	var hint := helpers.unsaved_hint(report)
+	var hint := SaveGuard.unsaved_hint(report)
 	if not hint.is_empty():
 		result["hint"] = hint
 	return _router._ok(result)
@@ -390,7 +392,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 			)
 	# #1057/#1064: the new prefab target must be a safe contained write target
 	# (missing file allowed, directory/symlink/escape refused).
-	var dest_error := _router._helpers.scene_target_error(scene_path, true)
+	var dest_error := SavePaths.scene_target_error(scene_path, true)
 	if dest_error != "":
 		return _router._fail("VALIDATION_ERROR", dest_error + " Nothing was extracted or written.", "scene_path")
 	if FileAccess.file_exists(scene_path):
@@ -402,7 +404,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 	# #1057: with save_current, check the CURRENT scene target + resources before
 	# any write or tree change (also in preview so the preview matches the real run).
 	if save_current:
-		var current_pre := _router._helpers.preflight_scene_save(root.scene_file_path, root)
+		var current_pre := SaveGuard.preflight_scene_save(root.scene_file_path, root)
 		if not current_pre.get("ok", false):
 			return _router._fail(
 				str(current_pre.get("error", "VALIDATION_ERROR")),
@@ -432,9 +434,9 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 		return _router._fail("INTERNAL_ERROR", "Failed to pack the subtree at '%s' (error %d)." % [root.get_path_to(node), pack_err])
 	# #1056: resources the prefab references are written with it; refuse before
 	# ResourceSaver touches disk if any target is external/linked/escaping.
-	var prefab_resources := _router._helpers.resources_for_scene(scene_path, duplicate)
+	var prefab_resources := SavePaths.resources_for_scene(scene_path, duplicate)
 	duplicate.free()
-	var prefab_resource_error := _router._helpers.resource_target_error(scene_path, prefab_resources)
+	var prefab_resource_error := SavePaths.resource_target_error(scene_path, prefab_resources)
 	if prefab_resource_error != "":
 		return _router._fail("VALIDATION_ERROR", prefab_resource_error, "resource_path")
 	var save_err := ResourceSaver.save(packed, scene_path)
@@ -442,7 +444,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 		return _router._fail("INTERNAL_ERROR", "Failed to save the prefab to '%s' (error %d)." % [scene_path, save_err])
 	# #1064: re-check the new scene target after the write; a redirect during the
 	# write is reported as a failure (the write cannot be undone).
-	var prefab_post := _router._helpers.post_save_target_error(scene_path, "Prefab")
+	var prefab_post := SavePaths.post_save_target_error(scene_path, "Prefab")
 	if prefab_post != "":
 		return _router._fail(
 			"VALIDATION_ERROR",
@@ -489,7 +491,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 		# Re-check the current target right before saving: the prefab write may
 		# have taken time, and the target could have changed.
 		var current_path := root.scene_file_path
-		var pre := _router._helpers.preflight_scene_save(current_path, root)
+		var pre := SaveGuard.preflight_scene_save(current_path, root)
 		if not pre.get("ok", false):
 			return _router._fail(
 				str(pre.get("error", "VALIDATION_ERROR")),
@@ -505,7 +507,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 					% [current_path, save_err_current, scene_path, after_write],
 				"scene_path",
 			)
-		var verdict := _router._helpers.verify_scene_save(pre["snapshot"], root, replace)
+		var verdict := SaveGuard.verify_scene_save(pre["snapshot"], root, replace)
 		if not verdict.get("ok", false):
 			return _router._fail(
 				str(verdict.get("error", "INTERNAL_ERROR")),
@@ -524,7 +526,7 @@ func _cmd_extract_scene(params: Dictionary) -> Dictionary:
 		"instance_path": instance_path,
 	}, persistence)
 	if saved_current:
-		result = _router._helpers.stamp_save_report(result, root, root.scene_file_path)
+		result = SaveGuard.stamp_save_report(result, root, root.scene_file_path)
 	return _router._ok(result)
 
 

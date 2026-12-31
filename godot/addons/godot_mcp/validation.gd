@@ -100,6 +100,10 @@ static func _run_custom(
 		if not str(name).ends_with(".gd"):
 			continue
 		var path := VALIDATOR_DIR.path_join(str(name))
+		var path_error := MCPHelpers.res_path_error(path)
+		if path_error != "":
+			findings.append(_file(path, "Validator path refused: %s" % path_error))
+			continue
 		validators.append(path)
 		var script: Variant = load(path)
 		if script == null:

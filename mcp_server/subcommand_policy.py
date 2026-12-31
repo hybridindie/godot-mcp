@@ -71,13 +71,17 @@ async def resolve_subcommand(mcp: FastMCP, command: str) -> SubCommandPlan:
     if tool is None:
         return SubCommandPlan(command=command, tool=None)
     meta = getattr(tool, "meta", None) or {}
+    overwrite_capable = str(meta.get("overwrite_capable", "")).lower() == "true"
     return SubCommandPlan(
         command=command,
         tool=tool_name,
         toolset=toolset_of(getattr(tool, "tags", set())),
-        safety_class=meta.get("safety_class"),
+        safety_class=(
+            SafetyClass.DESTRUCTIVE.value if overwrite_capable else meta.get("safety_class")
+        ),
         executes_code=bool(meta.get("executes_code")),
         writes_disk=bool(meta.get("writes_disk")),
+        overwrite_capable=overwrite_capable,
     )
 
 
@@ -133,6 +137,10 @@ async def guard_batch(
             )
         if not dry_run and plan.safety_class == SafetyClass.DESTRUCTIVE.value:
             require_confirmation(confirm, f"run_commands (contains destructive '{command}')")
+        if not dry_run and plan.overwrite_capable:
+            # The addon refuses an overwrite unless its own confirm flag is set;
+            # outer confirm already authorized this batch, so stamp each entry.
+            params["confirm"] = True
         raw_source = params.get("source")
         if (
             not dry_run
@@ -204,6 +212,9 @@ async def effective_policy(
     meta = dict(getattr(tool, "meta", None) or {})
     base = str(meta.get("safety_class") or "")
     if _original_handler_name(tool) != BATCH_HANDLER:
+        if str(meta.get("overwrite_capable", "")).lower() == "true":
+            base = SafetyClass.DESTRUCTIVE.value
+            meta["safety_class"] = base
         return base, meta
     commands = args.get("commands") or []
     try:

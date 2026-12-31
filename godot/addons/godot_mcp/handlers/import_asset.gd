@@ -101,6 +101,10 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(target_path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	for sidecar: String in [target_path + ".import", target_path + ".uid"]:
+		var sidecar_error := MCPHelpers.res_path_error(sidecar)
+		if sidecar_error != "":
+			return _router._fail("VALIDATION_ERROR", sidecar_error, "target_path")
 
 	var before_state := MCPReceipt.file_state(target_path)
 	var abs_target := ProjectSettings.globalize_path(target_path)
@@ -113,6 +117,13 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 		if source_error != "":
 			return _router._fail("VALIDATION_ERROR", source_error, "source")
 		abs_source = ProjectSettings.globalize_path(source)
+
+	if overwrite and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"Overwriting '%s' requires confirm=true." % target_path,
+			"confirm",
+		)
 
 	var base_dir := abs_target.get_base_dir()
 	if not DirAccess.dir_exists_absolute(base_dir):
@@ -177,6 +188,8 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 ## whether the params were written this call.
 func _set_wav_loop(target_path: String, import_settings: Dictionary) -> bool:
 	var sidecar := target_path + ".import"
+	if MCPHelpers.res_path_error(sidecar) != "":
+		return false
 	var cfg := ConfigFile.new()
 	if FileAccess.file_exists(ProjectSettings.globalize_path(sidecar)):
 		if cfg.load(sidecar) != OK:
@@ -282,6 +295,12 @@ func _cmd_create_material_from_textures(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	if FileAccess.file_exists(path) and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"File '%s' already exists. Pass confirm=true to overwrite it." % path,
+			"confirm",
+		)
 
 	var base_dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(base_dir)):
@@ -304,8 +323,12 @@ func _cmd_get_import_status(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(target_path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	var sidecar_path := target_path + ".import"
+	var sidecar_error := MCPHelpers.res_path_error(sidecar_path)
+	if sidecar_error != "":
+		return _router._fail("VALIDATION_ERROR", sidecar_error, "target_path")
 
-	var import_file := ProjectSettings.globalize_path(target_path + ".import")
+	var import_file := ProjectSettings.globalize_path(sidecar_path)
 	var imported := FileAccess.file_exists(import_file)
 	var last_modified: String = ""
 	var type: String = ""

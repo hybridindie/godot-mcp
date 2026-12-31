@@ -15,6 +15,7 @@ extends RefCounted
 
 const Inspect := preload("./scene_inspect.gd")
 const Coerce := preload("./type_coerce.gd")
+const SavePaths := preload("./mcp_save_paths.gd")
 
 ## The domain handler table (#522): adding a domain = one entry here, nothing
 ## else. Each script extends RefCounted, takes the router in _init, and exposes
@@ -276,7 +277,9 @@ func handle(envelope: Dictionary) -> Dictionary:
 	_current_command = str(envelope.get("command", ""))
 	_current_start_usec = Time.get_ticks_usec()
 	_deferred_this_call = false
+	SavePaths.begin_dispatch()
 	var body := _route(envelope)
+	SavePaths.end_dispatch()
 	var deferred_here := _deferred_this_call
 	_current_id = ""
 	_current_command = ""
@@ -548,12 +551,24 @@ func _cmd_undo(params: Dictionary) -> Dictionary:
 		return _ok({"dry_run": true, "requested": count, "has_undo": has_undo, "would_undo_next": next_action})
 	var undone := 0
 	var last_action := ""
+	var refusal := ""
+	_helpers.clear_callback_refusal()
 	while undone < count:
 		if ur == null or not ur.has_undo():
 			break
 		last_action = ur.get_current_action_name()
 		ur.undo()
 		undone += 1
+		refusal = _helpers.callback_refusal()
+		if not refusal.is_empty():
+			break
+	if not refusal.is_empty():
+		return _fail(
+			"INTERNAL_ERROR",
+			"Undo reached '%s', but %s. The editor state may be partially restored; check the project before continuing."
+				% [last_action, refusal],
+			"containment",
+		)
 	return _ok({"undone": undone, "requested": count, "last_action": last_action, "dry_run": false})
 
 
@@ -575,6 +590,8 @@ func _cmd_redo(params: Dictionary) -> Dictionary:
 		return _ok({"dry_run": true, "requested": count, "has_redo": has_redo, "would_redo_next": next_action})
 	var redone := 0
 	var last_action := ""
+	var refusal := ""
+	_helpers.clear_callback_refusal()
 	while redone < count:
 		if ur == null or not ur.has_redo():
 			break
@@ -583,6 +600,16 @@ func _cmd_redo(params: Dictionary) -> Dictionary:
 		last_action = str(ur.get_action_name(ur.get_current_action() + 1))
 		ur.redo()
 		redone += 1
+		refusal = _helpers.callback_refusal()
+		if not refusal.is_empty():
+			break
+	if not refusal.is_empty():
+		return _fail(
+			"INTERNAL_ERROR",
+			"Redo reached '%s', but %s. The editor state may be partially restored; check the project before continuing."
+				% [last_action, refusal],
+			"containment",
+		)
 	return _ok({"redone": redone, "requested": count, "last_action": last_action, "dry_run": false})
 
 

@@ -259,7 +259,11 @@ func _cmd_uid_to_path(params: Dictionary) -> Dictionary:
 	var id := ResourceUID.text_to_id(uid)
 	if id == -1 or not ResourceUID.has_id(id):
 		return _router._fail("RESOURCE_NOT_FOUND", "Unknown UID '%s'." % uid)
-	return _router._ok({"uid": uid, "path": ResourceUID.get_id_path(id)})
+	var target_path := str(ResourceUID.get_id_path(id))
+	var path_error := MCPHelpers.res_path_error(target_path)
+	if path_error != "":
+		return _router._fail("VALIDATION_ERROR", path_error, "uid")
+	return _router._ok({"uid": uid, "path": target_path})
 
 
 ## Delete a res:// file and its .uid sidecar — the inverse of the file-creating
