@@ -210,23 +210,24 @@ async def _repo_root(project: str) -> Path:
         raise PreconditionError(
             f"Cannot inspect '{git_marker}': {exc}", required="git_repo"
         ) from None
-    if marker_is_link or not git_marker.is_dir():
-        raise PreconditionError(
-            "The project's .git entry must be a real directory inside the project "
-            "(symlinked .git and gitdir pointer files are not allowed).",
-            required="git_repo",
-        )
-    try:
-        for child in git_marker.iterdir():
-            if child.is_symlink() or (hasattr(child, "is_junction") and child.is_junction()):
-                raise PreconditionError(
-                    f"Refusing git metadata link '{child.name}' in .git.",
-                    required="git_repo",
-                )
-    except OSError as exc:
-        raise PreconditionError(
-            f"Cannot inspect git metadata: {exc}", required="git_repo"
-        ) from None
+    if git_marker.exists() or git_marker.is_symlink():
+        if marker_is_link or not git_marker.is_dir():
+            raise PreconditionError(
+                "The project's .git entry must be a real directory inside the project "
+                "(symlinked .git and gitdir pointer files are not allowed).",
+                required="git_repo",
+            )
+        try:
+            for child in git_marker.iterdir():
+                if child.is_symlink() or (hasattr(child, "is_junction") and child.is_junction()):
+                    raise PreconditionError(
+                        f"Refusing git metadata link '{child.name}' in .git.",
+                        required="git_repo",
+                    )
+        except OSError as exc:
+            raise PreconditionError(
+                f"Cannot inspect git metadata: {exc}", required="git_repo"
+            ) from None
     rc, out, err = await _git(root, "rev-parse", "--show-toplevel")
     if rc != 0:
         raise PreconditionError(
