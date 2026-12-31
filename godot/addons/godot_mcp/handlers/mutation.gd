@@ -479,6 +479,9 @@ func _cmd_create_scene(params: Dictionary) -> Dictionary:
 		return _router._fail("VALIDATION_ERROR", "Unknown or non-instantiable root type '%s'." % root_type)
 	if not scene_path.ends_with(".tscn") and not scene_path.ends_with(".scn"):
 		return _router._fail("VALIDATION_ERROR", "scene_path must end with .tscn or .scn.")
+	var link_error := _router._helpers.project_link_error()
+	if link_error != "":
+		return _router._fail("VALIDATION_ERROR", link_error, "scene_path")
 
 	var root: Node = ClassDB.instantiate(root_type)
 	root.name = scene_path.get_file().get_basename()

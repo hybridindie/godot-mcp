@@ -101,6 +101,10 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(target_path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	for sidecar: String in [target_path + ".import", target_path + ".uid"]:
+		var sidecar_error := MCPHelpers.res_path_error(sidecar)
+		if sidecar_error != "":
+			return _router._fail("VALIDATION_ERROR", sidecar_error, "target_path")
 
 	var before_state := MCPReceipt.file_state(target_path)
 	var abs_target := ProjectSettings.globalize_path(target_path)
@@ -177,6 +181,8 @@ func _cmd_import_asset(params: Dictionary) -> Dictionary:
 ## whether the params were written this call.
 func _set_wav_loop(target_path: String, import_settings: Dictionary) -> bool:
 	var sidecar := target_path + ".import"
+	if MCPHelpers.res_path_error(sidecar) != "":
+		return false
 	var cfg := ConfigFile.new()
 	if FileAccess.file_exists(ProjectSettings.globalize_path(sidecar)):
 		if cfg.load(sidecar) != OK:
@@ -304,8 +310,12 @@ func _cmd_get_import_status(params: Dictionary) -> Dictionary:
 	var path_error := MCPHelpers.res_path_error(target_path)
 	if path_error != "":
 		return _router._fail("VALIDATION_ERROR", path_error)
+	var sidecar_path := target_path + ".import"
+	var sidecar_error := MCPHelpers.res_path_error(sidecar_path)
+	if sidecar_error != "":
+		return _router._fail("VALIDATION_ERROR", sidecar_error, "target_path")
 
-	var import_file := ProjectSettings.globalize_path(target_path + ".import")
+	var import_file := ProjectSettings.globalize_path(sidecar_path)
 	var imported := FileAccess.file_exists(import_file)
 	var last_modified: String = ""
 	var type: String = ""

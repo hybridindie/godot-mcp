@@ -75,6 +75,10 @@ func _cross_scene_one(
 		modified += 1
 	var error := ""
 	if not dry_run and modified > 0:
+		var link_error := _router._helpers.project_link_error()
+		if link_error != "":
+			root.free()
+			return {"scene": path, "modified": 0, "error": link_error}
 		# #645: repack the CACHED resource and save it, so the resource cache
 		# reflects the change — a fresh PackedScene would leave the cache serving
 		# the old version.

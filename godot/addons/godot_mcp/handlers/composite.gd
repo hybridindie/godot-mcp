@@ -76,7 +76,9 @@ func _build_node(
 ## "report": Dictionary} or {"ok": false, "failure": envelope} — a failed
 ## requested save is a structured error that names the scene and states that
 ## the edit was already applied and remains unsaved.
-func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictionary:
+func _maybe_save(
+	params: Dictionary, root: Node, edit_summary: String, expect_change: bool = true
+) -> Dictionary:
 	if not bool(params.get("save", false)):
 		return {"ok": true, "saved": false, "report": {}}
 	var scene_path := root.scene_file_path if root != null else ""
@@ -111,7 +113,7 @@ func _maybe_save(params: Dictionary, root: Node, edit_summary: String) -> Dictio
 				"scene_path",
 			),
 		}
-	var verdict := helpers.verify_scene_save(pre["snapshot"], root, true)
+	var verdict := helpers.verify_scene_save(pre["snapshot"], root, expect_change)
 	if not verdict.get("ok", false):
 		return {
 			"ok": false,
@@ -439,7 +441,7 @@ func _cmd_apply_node_edits(params: Dictionary) -> Dictionary:
 			Inspect.relative_path(item["node"], root), "set", item["old"], after
 		))
 	var edit_summary := "edited nodes %s" % str(edited_paths)
-	var save_outcome := _maybe_save(params, root, edit_summary)
+	var save_outcome := _maybe_save(params, root, edit_summary, changed)
 	if not save_outcome.get("ok", false):
 		return save_outcome["failure"]
 	var result := {
