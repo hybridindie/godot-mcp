@@ -28,6 +28,24 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ADDON = REPO_ROOT / "godot" / "addons" / "godot_mcp"
 
 
+def test_save_guard_is_split_into_leaf_paths_and_transaction() -> None:
+    paths = (ADDON / "mcp_save_paths.gd").read_text()
+    guard = (ADDON / "mcp_save_guard.gd").read_text()
+    helpers = (ADDON / "mcp_helpers.gd").read_text()
+    assert "class_name MCPSavePaths" in paths
+    assert 'preload("./mcp_paths.gd")' in paths
+    assert "static func project_link_error()" in paths
+    assert "static func begin_dispatch()" in paths
+    assert 'const Paths := preload("./mcp_save_paths.gd")' in guard
+    assert "static func preflight_scene_save(" in guard
+    assert "static func verify_scene_save(" in guard
+    # Handlers call the two focused leaves directly; helpers keeps no thin
+    # SaveGuard delegation layer.
+    assert "mcp_save_guard" not in helpers
+    assert "func preflight_scene_save(" not in helpers
+    assert "func project_link_error(" not in helpers
+
+
 def test_every_scene_save_path_uses_the_shared_guard() -> None:
     mutation = (ADDON / "handlers" / "mutation.gd").read_text()
     save_fn = mutation.split("func _cmd_save_scene", 1)[1].split("\nfunc ", 1)[0]

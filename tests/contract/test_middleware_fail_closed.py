@@ -1,11 +1,11 @@
-"""Contract: a tool-lookup failure fails open, but is never silent (#369).
+"""Contract: a tool-lookup failure fails closed, never silently (#369).
 
 The gates that used to each look the tool up now read one resolved
-:class:`~mcp_server.call_policy.CallPlan`. An unexpected lookup failure leaves
-``plan.tool`` unset; the toolset and approval stages allow the call (so the
-agent can still reach core recovery tools), and ``resolve_stage`` logs the
-failure once at ERROR. The destructive ``confirm`` gate lives in each tool's
-body and still runs.
+:class:`~mcp_server.call_policy.CallPlan`. An unexpected lookup failure means
+the toolset/undeclared-arg/consent/approval gates cannot be evaluated, so
+``resolve_stage`` logs the failure at ERROR and refuses the call with a
+structured INTERNAL_ERROR. A genuine ``ToolError`` is FastMCP's not-found
+signal and passes through to its normal error path.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_server.agent_errors import AgentToolError
 from mcp_server.approval_middleware import GuardApprover
 from mcp_server.call_policy import (
     CallRun,
@@ -61,16 +62,17 @@ def _run(fastmcp: Any, *, with_context: bool = True) -> CallRun:
 
 
 @pytest.mark.asyncio
-async def test_lookup_error_is_logged_once_and_the_gates_pass(
+async def test_lookup_error_is_logged_and_refused(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     run = _run(_FakeFastMCP())
     with caplog.at_level("ERROR", logger="mcp_server.call_policy"):
-        await resolve_stage(run)
-        await gate_toolset_stage(run)
-        await gate_approval_stage(run)
+        with pytest.raises(AgentToolError) as exc_info:
+            await resolve_stage(run)
 
-    assert run.plan is not None and run.plan.tool is None
+    assert exc_info.value.code == "INTERNAL_ERROR"
+    assert exc_info.value.required == "tool_lookup"
+    assert run.plan is None
     errors = [r for r in caplog.records if r.levelno >= 40]
     assert len(errors) == 1
     assert "unexpected error looking up tool" in errors[0].message

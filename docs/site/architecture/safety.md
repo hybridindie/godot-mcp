@@ -248,7 +248,11 @@ The project filesystem policy is strict and fail-closed (#1054, #1055, #1058,
 
 Every scene save (`save_scene`, `save_all_scenes`, the composite tools with
 `save=True`, and `extract_scene` with `save_current=True`/its new prefab) runs
-the shared addon guard (`mcp_save_guard.gd`). Before the first write it checks:
+the shared addon guard (`mcp_save_guard.gd` for the save transaction/report,
+`mcp_save_paths.gd` for containment and the project-wide link scan). The link
+scan is cached for one command dispatch so multi-scene saves do not re-walk the
+project for every tab, and is fresh on every new command. Before the first write
+it checks:
 
 - the scene target — must be a regular contained `res://` file (missing,
   directory, escaping, and any symlinked/junction path component are refused;

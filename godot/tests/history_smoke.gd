@@ -99,6 +99,23 @@ func _initialize() -> void:
 	_eq(failures, "bad.ok", bad.get("ok"), false)
 	_eq(failures, "bad.error", bad.get("error"), "VALIDATION_ERROR")
 
+	# A refused file callback surfaces as an undo/redo error, not a silent no-op.
+	var bad_ur := UndoRedo.new()
+	router.set_history_seam(bad_ur)
+	bad_ur.create_action("Bad file callback")
+	var bad_write := Callable(router, "_write_file_text").bind("res://../mcp_history_refused.gd", "x")
+	bad_ur.add_do_method(bad_write)
+	bad_ur.add_undo_method(bad_write)
+	bad_ur.commit_action()
+	var refused: Dictionary = router.handle({"id": "8", "command": "cmd_undo", "params": {"count": 1}})
+	_eq(failures, "callback_refusal.ok", refused.get("ok"), false)
+	_eq(failures, "callback_refusal.error", refused.get("error"), "INTERNAL_ERROR")
+	if not str(refused.get("hint", "")).contains("Refused file callback"):
+		failures.append("callback_refusal.hint: %s" % str(refused.get("hint", "")))
+	if FileAccess.file_exists("res://../mcp_history_refused.gd"):
+		failures.append("callback_refusal: refused callback wrote outside the project")
+	router.set_history_seam(ur)
+
 	# The seam exists on the router (registration drift guard) and both
 	# commands are registered for the server's handshake surface.
 	_eq(failures, "registered_redo", router.has_command("cmd_redo"), true)

@@ -8,6 +8,8 @@ const Coerce := preload("../type_coerce.gd")
 ## returns a response body (without id) via the router's _ok / _fail builders.
 
 const Inspect := preload("../scene_inspect.gd")
+const SaveGuard := preload("../mcp_save_guard.gd")
+const SavePaths := preload("../mcp_save_paths.gd")
 
 var _router: MCPCommandRouter
 
@@ -440,7 +442,7 @@ func _cmd_save_scene(_params: Dictionary) -> Dictionary:
 	var helpers := _router._helpers
 	# #1056/#1057: validate the scene target and every resource it may write
 	# before the first write; a refusal saves nothing.
-	var pre := helpers.preflight_scene_save(scene_path, root)
+	var pre := SaveGuard.preflight_scene_save(scene_path, root)
 	if not pre.get("ok", false):
 		return _router._fail(
 			str(pre.get("error", "VALIDATION_ERROR")),
@@ -457,7 +459,7 @@ func _cmd_save_scene(_params: Dictionary) -> Dictionary:
 		)
 	# #1060/#1064: EditorInterface.save_scene() returns OK even when packing or
 	# writing failed, and the target may have been redirected during the write.
-	var verdict := helpers.verify_scene_save(pre["snapshot"], root)
+	var verdict := SaveGuard.verify_scene_save(pre["snapshot"], root)
 	if not verdict.get("ok", false):
 		return _router._fail(
 			str(verdict.get("error", "INTERNAL_ERROR")),
@@ -465,7 +467,7 @@ func _cmd_save_scene(_params: Dictionary) -> Dictionary:
 			"scene_path",
 		)
 	var result := {"path": scene_path, "saved": true}
-	return _router._ok(helpers.stamp_save_report(result, root, scene_path))
+	return _router._ok(SaveGuard.stamp_save_report(result, root, scene_path))
 
 
 
@@ -479,7 +481,7 @@ func _cmd_create_scene(params: Dictionary) -> Dictionary:
 		return _router._fail("VALIDATION_ERROR", "Unknown or non-instantiable root type '%s'." % root_type)
 	if not scene_path.ends_with(".tscn") and not scene_path.ends_with(".scn"):
 		return _router._fail("VALIDATION_ERROR", "scene_path must end with .tscn or .scn.")
-	var link_error := _router._helpers.project_link_error()
+	var link_error := SavePaths.project_link_error()
 	if link_error != "":
 		return _router._fail("VALIDATION_ERROR", link_error, "scene_path")
 	if FileAccess.file_exists(scene_path) and not bool(params.get("confirm", false)):

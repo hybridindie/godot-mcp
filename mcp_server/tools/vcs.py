@@ -22,6 +22,9 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +53,19 @@ _MAX_SNAPSHOTS = 50
 _GIT_TIMEOUT = 30.0
 _GIT_MIN_VERSION = (2, 31)
 _git_version_checked = False
+_filter_overrides_cache: ContextVar[dict[Path, tuple[tuple[str, str], ...]] | None] = ContextVar(
+    "godot_mcp_git_filter_overrides", default=None
+)
+
+
+@asynccontextmanager
+async def _git_cache_scope() -> AsyncIterator[None]:
+    """Cache the filter-driver config lookup for one VCS tool operation."""
+    token = _filter_overrides_cache.set({})
+    try:
+        yield
+    finally:
+        _filter_overrides_cache.reset(token)
 
 
 def _git_version_supported(version_output: str) -> bool:
@@ -190,8 +206,17 @@ async def _git(
     project: Path, *args: str, env: dict[str, str] | None = None
 ) -> tuple[int, str, str]:
     # Neutralise filters on every command: git can invoke them on add,
-    # write-tree, and checkout-index alike.
-    overrides = await _filter_overrides(project, env)
+    # write-tree, and checkout-index alike. The config lookup is cached for the
+    # duration of one tool operation (so each command still gets the overrides,
+    # without spawning `git config` per command).
+    cache = _filter_overrides_cache.get()
+    if cache is None:
+        overrides = await _filter_overrides(project, env)
+    else:
+        key = project.resolve()
+        if key not in cache:
+            cache[key] = await _filter_overrides(project, env)
+        overrides = cache[key]
     return await _run_git(project, args, env=env, config=overrides)
 
 
@@ -411,52 +436,53 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
         root of a git repository. ``dry_run`` reports the file count without
         creating a ref.
         """
-        nonlocal counter
-        root = await _project()
-        if not counter:
-            rc, out, _ = await _git(
-                root, "for-each-ref", "--format=%(refname)", "refs/godot-mcp/snapshots"
-            )
-            if rc == 0:
-                ids = [
-                    int(r.rsplit("/v", 1)[-1])
-                    for r in out.splitlines()
-                    if r.rsplit("/v", 1)[-1].isdigit()
-                ]
-                counter = max(ids, default=0)
-        validated = await _validate_project_tree(root)
-        if dry_run:
-            files = await _current_files(root)
+        async with _git_cache_scope():
+            nonlocal counter
+            root = await _project()
+            if not counter:
+                rc, out, _ = await _git(
+                    root, "for-each-ref", "--format=%(refname)", "refs/godot-mcp/snapshots"
+                )
+                if rc == 0:
+                    ids = [
+                        int(r.rsplit("/v", 1)[-1])
+                        for r in out.splitlines()
+                        if r.rsplit("/v", 1)[-1].isdigit()
+                    ]
+                    counter = max(ids, default=0)
+            validated = await _validate_project_tree(root)
+            if dry_run:
+                files = await _current_files(root)
+                return VcsSnapshotResult(
+                    label=label or None,
+                    files_snapshotted=len(files),
+                    dry_run=True,
+                )
+            commit, files = await _make_snapshot(root, label, validated)
+            counter += 1
+            snapshot_id = f"v{counter}"
+            ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
+            rc, _, err = await _git(root, "update-ref", ref, commit)
+            if rc != 0:
+                raise _GitError(f"git update-ref failed: {err.strip()}", required="git")
+            store[snapshot_id] = {
+                "label": label or None,
+                "ref": ref,
+                "commit": commit,
+                "files": files,
+                "created_at": time.time(),
+            }
+            while len(store) > _MAX_SNAPSHOTS:
+                old_id = next(iter(store))
+                old = store.pop(old_id)
+                await _git(root, "update-ref", "-d", str(old["ref"]))
             return VcsSnapshotResult(
+                snapshot_id=snapshot_id,
                 label=label or None,
+                ref=ref,
+                commit=commit,
                 files_snapshotted=len(files),
-                dry_run=True,
             )
-        commit, files = await _make_snapshot(root, label, validated)
-        counter += 1
-        snapshot_id = f"v{counter}"
-        ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
-        rc, _, err = await _git(root, "update-ref", ref, commit)
-        if rc != 0:
-            raise _GitError(f"git update-ref failed: {err.strip()}", required="git")
-        store[snapshot_id] = {
-            "label": label or None,
-            "ref": ref,
-            "commit": commit,
-            "files": files,
-            "created_at": time.time(),
-        }
-        while len(store) > _MAX_SNAPSHOTS:
-            old_id = next(iter(store))
-            old = store.pop(old_id)
-            await _git(root, "update-ref", "-d", str(old["ref"]))
-        return VcsSnapshotResult(
-            snapshot_id=snapshot_id,
-            label=label or None,
-            ref=ref,
-            commit=commit,
-            files_snapshotted=len(files),
-        )
 
     @mcp.tool(meta={**DESTRUCTIVE, "executes_code": "true"}, tags={CORE_TAG})
     @enforce_preconditions
@@ -470,76 +496,77 @@ def register_vcs(mcp: FastMCP, bridge: Bridge, config: ServerConfig) -> None:
         snapshot are left in place and counted in ``extra_files``. Requires
         ``confirm=True``. ``dry_run`` previews the file counts.
         """
-        root = await _project()
-        entry = store.get(snapshot_id)
-        if entry is None:
-            if not re.fullmatch(r"v[0-9]+", snapshot_id):
-                raise _snapshot_error(snapshot_id)
-            ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
-            rc, out, _ = await _git(root, "rev-parse", "--verify", ref)
-            if rc != 0:
-                raise _snapshot_error(snapshot_id)
-            commit = out.strip()
-            entry = {
-                "label": None,
-                "ref": ref,
-                "commit": commit,
-                "files": await _tree_files(root, commit),
-                "created_at": None,
-            }
-        await _validate_restore_targets(root, set(entry["files"]))
-        current = await _current_files(root)
-        # Re-validate after the listing step: another process can swap a
-        # directory to a junction in the validation window (#1071).
-        await _validate_restore_targets(root, set(entry["files"]))
-        extra = current - set(entry["files"])
-        if dry_run:
+        async with _git_cache_scope():
+            root = await _project()
+            entry = store.get(snapshot_id)
+            if entry is None:
+                if not re.fullmatch(r"v[0-9]+", snapshot_id):
+                    raise _snapshot_error(snapshot_id)
+                ref = f"refs/godot-mcp/snapshots/{snapshot_id}"
+                rc, out, _ = await _git(root, "rev-parse", "--verify", ref)
+                if rc != 0:
+                    raise _snapshot_error(snapshot_id)
+                commit = out.strip()
+                entry = {
+                    "label": None,
+                    "ref": ref,
+                    "commit": commit,
+                    "files": await _tree_files(root, commit),
+                    "created_at": None,
+                }
+            await _validate_restore_targets(root, set(entry["files"]))
+            current = await _current_files(root)
+            # Re-validate after the listing step: another process can swap a
+            # directory to a junction in the validation window (#1071).
+            await _validate_restore_targets(root, set(entry["files"]))
+            extra = current - set(entry["files"])
+            if dry_run:
+                return VcsRestoreResult(
+                    snapshot_id=snapshot_id,
+                    label=entry["label"],
+                    files_restored=len(entry["files"]),
+                    extra_files=len(extra),
+                    dry_run=True,
+                )
+            require_confirmation(confirm, "vcs_restore")
+            fd, index_path = tempfile.mkstemp(prefix="godot-mcp-restore-")
+            os.close(fd)
+            os.unlink(index_path)
+            env = os.environ.copy()
+            env["GIT_INDEX_FILE"] = index_path
+            try:
+                rc, _, err = await _git(root, "read-tree", str(entry["commit"]), env=env)
+                if rc != 0:
+                    raise _GitError(f"git read-tree failed: {err.strip()}", required="git")
+                await _validate_restore_targets(root, set(entry["files"]))
+                try:
+                    rc, _, err = await _git(root, "checkout-index", "-a", "-f", env=env)
+                except PreconditionError as exc:
+                    raise PreconditionError(
+                        "git checkout-index failed after writing began; the working tree may "
+                        f"be partially modified: {exc}",
+                        required="git",
+                    ) from None
+                if rc != 0:
+                    raise _GitError(
+                        "git checkout-index failed after writing began; the working tree may "
+                        f"be partially modified: {err.strip()}",
+                        required="git",
+                    )
+            finally:
+                try:
+                    os.unlink(index_path)
+                except FileNotFoundError:
+                    pass
             return VcsRestoreResult(
                 snapshot_id=snapshot_id,
                 label=entry["label"],
+                restored=True,
                 files_restored=len(entry["files"]),
                 extra_files=len(extra),
-                dry_run=True,
+                hint=(
+                    f"{len(extra)} file(s) created after the snapshot were left in place."
+                    if extra
+                    else None
+                ),
             )
-        require_confirmation(confirm, "vcs_restore")
-        fd, index_path = tempfile.mkstemp(prefix="godot-mcp-restore-")
-        os.close(fd)
-        os.unlink(index_path)
-        env = os.environ.copy()
-        env["GIT_INDEX_FILE"] = index_path
-        try:
-            rc, _, err = await _git(root, "read-tree", str(entry["commit"]), env=env)
-            if rc != 0:
-                raise _GitError(f"git read-tree failed: {err.strip()}", required="git")
-            await _validate_restore_targets(root, set(entry["files"]))
-            try:
-                rc, _, err = await _git(root, "checkout-index", "-a", "-f", env=env)
-            except PreconditionError as exc:
-                raise PreconditionError(
-                    "git checkout-index failed after writing began; the working tree may "
-                    f"be partially modified: {exc}",
-                    required="git",
-                ) from None
-            if rc != 0:
-                raise _GitError(
-                    "git checkout-index failed after writing began; the working tree may "
-                    f"be partially modified: {err.strip()}",
-                    required="git",
-                )
-        finally:
-            try:
-                os.unlink(index_path)
-            except FileNotFoundError:
-                pass
-        return VcsRestoreResult(
-            snapshot_id=snapshot_id,
-            label=entry["label"],
-            restored=True,
-            files_restored=len(entry["files"]),
-            extra_files=len(extra),
-            hint=(
-                f"{len(extra)} file(s) created after the snapshot were left in place."
-                if extra
-                else None
-            ),
-        )
