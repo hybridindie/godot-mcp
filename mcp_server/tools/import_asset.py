@@ -33,7 +33,7 @@ from mcp_server.models.import_asset import (
     ImportStatusResult,
 )
 from mcp_server.paths import ResPath, ensure_res_path
-from mcp_server.safety import MUTATING, READ_ONLY
+from mcp_server.safety import MUTATING_OVERWRITE_CAPABLE, READ_ONLY
 from mcp_server.tools._route import route
 
 ASSET_IMPORT = {ASSET_IMPORT_TAG}
@@ -285,7 +285,7 @@ async def _poll_import_ready(
 def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
     """Register the asset import tools."""
 
-    @mcp.tool(meta=MUTATING, tags=ASSET_IMPORT)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=ASSET_IMPORT)
     async def import_asset(
         source: str,
         target_path: ResPath,
@@ -321,6 +321,12 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
         if dry_run:
             return preview
 
+        if opts.overwrite and not confirm:
+            raise AgentToolError(
+                "PRECONDITION_FAILED",
+                "overwrite=True replaces an existing project file and requires confirm=True.",
+                required="confirm",
+            )
         if source.startswith("res://"):
             try:
                 ensure_res_path(source)
@@ -345,6 +351,7 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
             "target_path": target_path,
             "overwrite": opts.overwrite,
             "import_settings": opts.import_settings,
+            "confirm": confirm,
         }
         try:
             result = await route(bridge, "cmd_import_asset", params)
@@ -367,7 +374,7 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
             scan_deferred=result.get("scan_deferred", False),
         )
 
-    @mcp.tool(meta=MUTATING, tags=ASSET_IMPORT)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=ASSET_IMPORT)
     async def create_material_from_textures(
         albedo: str = "",
         normal: str = "",
@@ -377,6 +384,7 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
         emission: str = "",
         emission_enabled: str = "",
         path: ResPath = "",
+        confirm: bool = False,
         dry_run: bool = False,
     ) -> CreateMaterialResult:
         """Assemble a PBR material from texture paths and save it as a ``.tres``.
@@ -399,6 +407,7 @@ def register_import_asset(mcp: FastMCP, bridge: Bridge) -> None:
             "emission": emission,
             "emission_enabled": emission_enabled,
             "path": path,
+            "confirm": confirm,
         }
         # #419: validate BEFORE the bridge call in both modes — a dry-run must
         # fail on a missing texture exactly like the real run, not return a

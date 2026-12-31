@@ -65,6 +65,12 @@ RUNTIME = _meta(SafetyClass.RUNTIME)
 RUNTIME_WRITES_DISK = {**_meta(SafetyClass.RUNTIME), "writes_disk": "true"}
 RUNTIME_EXECUTES_CODE = {**_meta(SafetyClass.RUNTIME), "executes_code": "true"}
 
+# Mutating tools that may overwrite or move existing project files are
+# escalated to destructive confirm/consent/approval in the call policy (and in
+# run_commands batches). Their nominal class stays mutating in listings because
+# the additive path is still an ordinary edit; the overwrite path asks first.
+MUTATING_OVERWRITE_CAPABLE = {**_meta(SafetyClass.MUTATING), "overwrite_capable": "true"}
+
 
 def approval_gated(safety_class: str, meta: dict[str, Any] | None) -> bool:
     """Whether a tool call must pass the human-approval gate (issue #330/#638).

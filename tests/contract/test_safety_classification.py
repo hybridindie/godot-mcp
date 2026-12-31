@@ -109,6 +109,30 @@ async def test_destructive_tools_expose_confirm() -> None:
         assert "dry_run" in props, f"{handler} missing dry_run"
 
 
+OVERWRITE_CAPABLE = {
+    "create_scene",
+    "create_theme",
+    "create_tileset",
+    "create_mesh_library",
+    "create_material_from_textures",
+    "import_asset",
+    "move_resource_file",
+}
+
+
+async def test_overwrite_capable_tools_are_escalated_and_expose_confirm() -> None:
+    """File-writing tools that can replace existing files are destructive at the
+    call-policy boundary and accept confirm/dry_run."""
+    registry = await _registry()
+    for handler in OVERWRITE_CAPABLE:
+        tool = registry[handler]
+        meta = tool.meta or {}
+        assert meta.get("overwrite_capable") == "true", f"{handler} missing overwrite_capable"
+        props = (tool.parameters or {}).get("properties", {})
+        assert "confirm" in props, f"{handler} missing confirm"
+        assert "dry_run" in props, f"{handler} missing dry_run"
+
+
 # --- approval coverage for runtime write/execute tools ----------------------
 
 

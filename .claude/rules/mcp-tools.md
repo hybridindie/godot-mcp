@@ -28,7 +28,10 @@ Every `@mcp.tool()` MUST:
 | `runtime` | Controls game execution | — |
 
 MUST:
-- Set a `safety_class` on every tool's metadata.
+- Set a `safety_class` on every tool's metadata. A mutating tool that may
+  replace/move an existing file uses `MUTATING_OVERWRITE_CAPABLE` (escalated to
+  destructive confirm/consent/approval; declares `confirm` and refuses overwrite
+  without it).
 - `dry_run=True` returns what *would* happen, performs nothing.
 - Keep all safety logic in `mcp_server/safety.py` — never in the addon.
 - Expose `list_tools_by_safety_class()` for agent introspection.

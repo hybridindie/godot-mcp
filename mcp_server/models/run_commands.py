@@ -52,6 +52,7 @@ class SubCommandPlan(BaseModel):
     # Internal policy flags from the backing tool (not part of the public plan).
     executes_code: bool = Field(default=False, exclude=True)
     writes_disk: bool = Field(default=False, exclude=True)
+    overwrite_capable: bool = Field(default=False, exclude=True)
 
 
 class RunCommandsResult(BaseModel):

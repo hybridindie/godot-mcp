@@ -482,6 +482,12 @@ func _cmd_create_scene(params: Dictionary) -> Dictionary:
 	var link_error := _router._helpers.project_link_error()
 	if link_error != "":
 		return _router._fail("VALIDATION_ERROR", link_error, "scene_path")
+	if FileAccess.file_exists(scene_path) and not bool(params.get("confirm", false)):
+		return _router._fail(
+			"PRECONDITION_FAILED",
+			"Scene '%s' already exists. Pass confirm=true to overwrite it." % scene_path,
+			"confirm",
+		)
 
 	var root: Node = ClassDB.instantiate(root_type)
 	root.name = scene_path.get_file().get_basename()

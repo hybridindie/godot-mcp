@@ -68,6 +68,7 @@ async def _run() -> None:
                 "source": str(external_png),
                 "target_path": IMPORTED_PNG,
                 "overwrite": True,
+                "confirm": True,
             },
         )
         assert imported["imported"] is True

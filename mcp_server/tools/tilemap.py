@@ -34,6 +34,7 @@ from mcp_server.models.tilemap import (
 from mcp_server.paths import ResPath
 from mcp_server.safety import (
     MUTATING,
+    MUTATING_OVERWRITE_CAPABLE,
     READ_ONLY,
     PreconditionError,
     enforce_preconditions,
@@ -198,12 +199,13 @@ def register_tilemap(mcp: FastMCP, bridge: Bridge) -> None:
         params = {"node_path": node_path}
         return TileLayersResult(**await route(bridge, "cmd_tilemap_layers", params))
 
-    @mcp.tool(meta=MUTATING, tags=TILEMAP)
+    @mcp.tool(meta=MUTATING_OVERWRITE_CAPABLE, tags=TILEMAP)
     @enforce_preconditions
     async def create_tileset(
         node_path: str = "",
         save_path: ResPath = "",
         tile_size: list[int] | None = None,
+        confirm: bool = False,
         dry_run: bool = False,
     ) -> TileSetResult:
         """Create a new TileSet resource — the prerequisite for placing real tiles with
@@ -220,7 +222,12 @@ def register_tilemap(mcp: FastMCP, bridge: Bridge) -> None:
             )
         if node_path:
             await require_node_exists(bridge, node_path)
-        params = {"node_path": node_path, "save_path": save_path, "tile_size": size}
+        params = {
+            "node_path": node_path,
+            "save_path": save_path,
+            "tile_size": size,
+            "confirm": confirm,
+        }
         preview = {"node_path": node_path, "tileset_path": save_path, "tile_size": size}
         return await run_or_preview(
             dry_run,

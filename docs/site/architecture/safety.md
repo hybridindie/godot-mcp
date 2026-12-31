@@ -54,6 +54,13 @@ The class follows the effect, not the verb (issue #638):
   happens to undo-track the step, the agent must opt in.
 - **Side-effecting observation** (starts/stops a recorder, starts sampling,
   triggers a reimport) → `runtime`, not `read_only`.
+- **Overwrite-capable mutating writers** (tools whose `save_path`/target may
+  replace an existing file: `create_scene`, `create_theme`, `create_tileset`,
+  `create_mesh_library`, `create_material_from_textures`, `import_asset`,
+  `move_resource_file`) keep a nominal `mutating` listing but are escalated to
+  `destructive` confirm/consent/approval in the call policy (and for
+  `run_commands` entries). They accept `confirm`, refuse to replace an existing
+  file without it, and require approval/consent wherever destructive calls do.
 
 A contract test (`tests/contract/test_safety_classification.py`) pins the class
 of every tool the audit touched, so a misclassification fails CI.

@@ -38,14 +38,19 @@ _RECEIPT_SCHEMA = {"type": "object", "additionalProperties": True}
 
 def apply_tool_surface(tool: Tool) -> Tool:
     """Patch one tool's declared surface in place; idempotent."""
-    safety_class = (getattr(tool, "meta", None) or {}).get("safety_class")
-    if tool.annotations is None and safety_class:
-        annotations = annotations_for_safety_class(safety_class)
+    meta = getattr(tool, "meta", None) or {}
+    safety_class = meta.get("safety_class")
+    overwrite_capable = str(meta.get("overwrite_capable", "")).lower() == "true"
+    # Overwrite-capable mutating tools are escalated to destructive in the call
+    # policy, so their advertized surface must match (destructiveHint + consent).
+    surface_class = "destructive" if overwrite_capable else safety_class
+    if tool.annotations is None and surface_class:
+        annotations = annotations_for_safety_class(surface_class)
         if annotations is not None:
             tool.annotations = annotations
 
     parameters = getattr(tool, "parameters", None)
-    if safety_class == "destructive" and isinstance(parameters, dict):
+    if surface_class == "destructive" and isinstance(parameters, dict):
         properties = parameters.setdefault("properties", {})
         properties.setdefault("consent", dict(_CONSENT_SCHEMA))
 
