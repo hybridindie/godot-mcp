@@ -294,6 +294,11 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
         """
         play = await route(bridge, "cmd_play_scene", {"scene_path": scene})
         target = str(play.get("scene") or scene or "<main scene>")
+        saved_scenes = [str(p) for p in (play.get("saved_scenes") or [])]
+        saved_scenes_known = play.get("saved_scenes_known")
+        unconfirmed_saved_scenes = [str(p) for p in (play.get("unconfirmed_saved_scenes") or [])]
+        unsaved_scenes = [str(p) for p in (play.get("unsaved_scenes") or [])]
+        play_hint = str(play.get("hint") or "")
         state = await _poll_load_state(bridge, setup_ms)
         if state["connected"]:
             if events:
@@ -310,17 +315,29 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
                 load_state="loaded",
                 scene=target,
                 connected=True,
+                saved_scenes=saved_scenes,
+                saved_scenes_known=saved_scenes_known,
+                unconfirmed_saved_scenes=unconfirmed_saved_scenes,
+                unsaved_scenes=unsaved_scenes,
                 assertions=results,
+                hint=play_hint,
             )
         if state["stopped"]:
             if stop_after:
                 await route(bridge, "cmd_stop_scene", {})
+            detail = f" {play_hint}" if play_hint else ""
             raise ToolError(
                 f"Scene '{target}' failed to load: the game process stopped during the "
-                f"{setup_ms}ms setup window before the runtime probe connected."
+                f"{setup_ms}ms setup window before the runtime probe connected.{detail}"
             )
         if stop_after:
             await route(bridge, "cmd_stop_scene", {})
+        unconfirmed_hint = (
+            "Add the godot_mcp runtime probe autoload (mcp_runtime_probe.gd) to confirm "
+            "scene loading, or increase setup_ms."
+        )
+        if play_hint:
+            unconfirmed_hint = f"{unconfirmed_hint} {play_hint}"
         return ScenarioResult(
             passed=False,
             played=False,
@@ -329,12 +346,15 @@ def register_testing(mcp: FastMCP, bridge: Bridge, config: ServerConfig, runner:
             load_state="unconfirmed",
             scene=target,
             connected=False,
+            saved_scenes=saved_scenes,
+            saved_scenes_known=saved_scenes_known,
+            unconfirmed_saved_scenes=unconfirmed_saved_scenes,
+            unsaved_scenes=unsaved_scenes,
             error=(
                 f"Scene '{target}' load could not be confirmed within {setup_ms}ms: the game "
                 "launched but the runtime probe never connected."
             ),
-            hint="Add the godot_mcp runtime probe autoload (mcp_runtime_probe.gd) to confirm "
-            "scene loading, or increase setup_ms.",
+            hint=unconfirmed_hint,
         )
 
     @mcp.tool(meta=RUNTIME_EXECUTES_CODE, tags=TESTING)

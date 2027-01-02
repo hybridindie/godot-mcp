@@ -11,6 +11,14 @@ class PlayResult(BaseModel):
     # True when the play session is paused at a debugger breakpoint (issue
     # #411) — distinguishes "frozen in the debug loop" from "game logic running".
     paused: bool = False
+    # Scenes confirmed written to disk during launch autosave (#1088).
+    # ``saved_scenes_known`` is False when Godot does not expose
+    # ``get_unsaved_scenes()`` (4.4-4.6), and None when not reported.
+    saved_scenes: list[str] = Field(default_factory=list)
+    saved_scenes_known: bool | None = None
+    unconfirmed_saved_scenes: list[str] = Field(default_factory=list)
+    unsaved_scenes: list[str] = Field(default_factory=list)
+    hint: str = ""
 
 
 class GameNode(BaseModel):

@@ -112,21 +112,30 @@ func _cmd_play_scene(params: Dictionary) -> Dictionary:
 	if autosave_error != "":
 		return _router._fail("VALIDATION_ERROR", autosave_error, "scene_path")
 	var resolved_path := str(target.get("path", ""))
+	var before_launch := SaveGuard.snapshot_unsaved_scenes(_router._helpers.unsaved_scenes())
 	if bool(target.get("is_main", false)):
 		EditorInterface.play_main_scene()
 	else:
 		EditorInterface.play_custom_scene(resolved_path)
+	var save_report := SaveGuard.launch_save_report(before_launch, _router._helpers.unsaved_scenes())
+	var launch_hint := str(save_report.get("hint", ""))
 	var playing := EditorInterface.is_playing_scene()
 	if not playing:
-		return _router._fail(
-			"INTERNAL_ERROR",
-			"Could not start playing scene '%s' (the editor did not enter a play session)." % resolved_path,
-			"scene_path",
-		)
-	return _router._ok({
+		var fail_hint := "Could not start playing scene '%s' (the editor did not enter a play session)." % resolved_path
+		if not launch_hint.is_empty():
+			fail_hint += " " + launch_hint
+		return _router._fail("INTERNAL_ERROR", fail_hint, "scene_path")
+	var body := {
 		"playing": playing,
 		"scene": resolved_path,
-	})
+		"saved_scenes": save_report.get("saved_scenes", []),
+		"saved_scenes_known": bool(save_report.get("saved_scenes_known", false)),
+		"unconfirmed_saved_scenes": save_report.get("unconfirmed_saved_scenes", []),
+		"unsaved_scenes": save_report.get("unsaved_scenes", []),
+	}
+	if not launch_hint.is_empty():
+		body["hint"] = launch_hint
+	return _router._ok(body)
 
 
 

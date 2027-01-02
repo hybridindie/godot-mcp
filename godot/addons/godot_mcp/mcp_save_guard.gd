@@ -154,6 +154,87 @@ static func unsaved_report(root: Node, saved_scene_path: String = "") -> Diction
 	}
 
 
+## Snapshot unsaved scene files before launching the game (#1088).
+## Returns {"known": bool, "states": {path: file_state}}. When Godot does not
+## expose get_unsaved_scenes() (4.4-4.6), `unsaved` is null and `known` is false.
+static func snapshot_unsaved_scenes(unsaved: Variant) -> Dictionary:
+	var listed: Variant = _string_list(unsaved)
+	if listed == null:
+		return {"known": false, "states": {}}
+	var states: Dictionary = {}
+	for raw in (listed as Array):
+		var path := str(raw)
+		if path.is_empty():
+			states[path] = {"exists": false, "is_dir": false, "size": 0, "md5": ""}
+		else:
+			states[path] = file_state(path)
+	return {"known": true, "states": states}
+
+
+## Compare unsaved scene snapshots before and after play launch (#1088).
+## A scene is reported in `saved_scenes` only when it left the unsaved list AND
+## its file on disk changed (or appeared). A cleared flag without a confirmed
+## disk change is listed in `unconfirmed_saved_scenes` instead.
+static func launch_save_report(before_snapshot: Dictionary, after_unsaved: Variant) -> Dictionary:
+	var after_listed: Variant = _string_list(after_unsaved)
+	if not bool(before_snapshot.get("known", false)) or after_listed == null:
+		return {
+			"saved_scenes": [],
+			"saved_scenes_known": false,
+			"unconfirmed_saved_scenes": [],
+			"unsaved_scenes": [],
+			"hint": (
+				"This Godot version does not expose get_unsaved_scenes(), so it is "
+				+ "unknown whether launching saved modified scenes."
+			),
+		}
+	var before_states: Dictionary = before_snapshot.get("states", {})
+	var remaining: Array[String] = []
+	for raw in (after_listed as Array):
+		remaining.append(str(raw))
+	remaining.sort()
+	var saved: Array[String] = []
+	var unconfirmed: Array[String] = []
+	for key in before_states.keys():
+		var path := str(key)
+		if path in remaining:
+			continue
+		var pre: Dictionary = before_states[key]
+		var post: Dictionary = (
+			file_state(path)
+			if not path.is_empty()
+			else {"exists": false, "is_dir": false, "size": 0, "md5": ""}
+		)
+		var exists_now := bool(post.get("exists", false)) and not bool(post.get("is_dir", false))
+		var existed_before := bool(pre.get("exists", false))
+		var changed := exists_now and (
+			not existed_before or str(post.get("md5", "")) != str(pre.get("md5", ""))
+		)
+		if changed:
+			saved.append(path)
+		else:
+			unconfirmed.append(path)
+	saved.sort()
+	unconfirmed.sort()
+	var parts: Array[String] = []
+	if not saved.is_empty():
+		parts.append("Launching saved modified scene(s): %s." % ", ".join(saved))
+	if not unconfirmed.is_empty():
+		parts.append(
+			"Scene(s) left the unsaved list during launch without a confirmed file change: %s."
+			% ", ".join(unconfirmed)
+		)
+	if not remaining.is_empty():
+		parts.append("Unsaved scene(s) remained dirty after launch: %s." % ", ".join(remaining))
+	return {
+		"saved_scenes": saved,
+		"saved_scenes_known": true,
+		"unconfirmed_saved_scenes": unconfirmed,
+		"unsaved_scenes": remaining,
+		"hint": " ".join(parts),
+	}
+
+
 static func unsaved_hint(report: Dictionary) -> String:
 	var parts: Array[String] = []
 	var scripts: Array = report.get("unsaved_scripts", [])

@@ -34,6 +34,10 @@ class ScenarioResult(BaseModel):
     load_state: Literal["loaded", "unconfirmed"] = "unconfirmed"
     scene: str = ""
     connected: bool = False
+    saved_scenes: list[str] = Field(default_factory=list)
+    saved_scenes_known: bool | None = None
+    unconfirmed_saved_scenes: list[str] = Field(default_factory=list)
+    unsaved_scenes: list[str] = Field(default_factory=list)
     assertions: list[AssertionResult] = Field(default_factory=list)
     error: str = ""
     hint: str = ""
