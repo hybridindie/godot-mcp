@@ -1270,7 +1270,7 @@ answers `godot_mcp:` debugger queries. Play control is `runtime`; reads are `rea
 
 | Tool | Params | Returns |
 |------|--------|---------|
-| `godot_runtime_play_scene` | `scene_path?` | `PlayResult { playing, scene }` |
+| `godot_runtime_play_scene` | `scene_path?` | `PlayResult { playing, scene, saved_scenes[], saved_scenes_known?, unconfirmed_saved_scenes[], unsaved_scenes[], hint }` |
 | `godot_runtime_stop_scene` | — | `PlayResult { playing }` |
 | `godot_runtime_is_playing` | — | `PlayResult { playing, scene, paused }` |
 | `godot_runtime_get_game_scene_tree` | — | `GameSceneTreeResult { playing, connected, tree?, hint }` (read_only) |
@@ -1281,6 +1281,12 @@ answers `godot_mcp:` debugger queries. Play control is `runtime`; reads are `rea
 It validates the target before launch (unset main scene → `PRECONDITION_FAILED`, missing file →
 `RESOURCE_NOT_FOUND`, corrupt/unloadable scene → `VALIDATION_ERROR`, naming the scene) and errors
 if the editor did not enter a play session (#1061).
+When Godot exposes `EditorInterface.get_unsaved_scenes()` (4.7+), it snapshots dirty scenes before
+launch and reports confirmed disk writes in `saved_scenes` (only when the dirty flag cleared and
+the file changed or appeared on disk), cleared-without-disk-change paths in
+`unconfirmed_saved_scenes`, remaining dirty tabs in `unsaved_scenes`, and `saved_scenes_known=true`
+(#1088). On versions without `get_unsaved_scenes()` (4.4–4.6), `saved_scenes_known` is `false` and
+`hint` states that autosaved scenes are unknown.
 `godot_runtime_get_game_scene_tree` returns the *running* game's live tree (`GameNode { name, type,
 path, children }`) from the probe; with no play session it is a `PRECONDITION_FAILED`
 (`required=play_session`), and when playing without the probe it returns
@@ -1548,7 +1554,7 @@ screenshot diff are `read_only`.
 |------|--------|---------|
 | `godot_testing_run_tests` | `test_dir="res://test", test_file="", test_path="", timeout_seconds=120.0` | `RunTestsResult { ran, framework, framework_absent, passed, failed, total, failures[{test, file, line, message}], timed_out, exit_code, raw_summary }` |
 | `godot_testing_assert_node_state` | `node_path, property, expected, op="==", timeout_ms=1500` | `AssertionResult { …, actual, passed, error }` |
-| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, launched, scene_loaded?, load_state, scene, connected, assertions[], error, hint }` |
+| `godot_testing_run_test_scenario` | `scene="", events[], assertions[], setup_ms=800, settle_ms=300, stop_after=True` | `ScenarioResult { passed, played, launched, scene_loaded?, load_state, scene, connected, saved_scenes[], saved_scenes_known?, unconfirmed_saved_scenes[], unsaved_scenes[], assertions[], error, hint }` |
 | `godot_testing_run_stress_test` | `iterations=100, actions[], seed=0, delay_ms=8` | `StressTestResult { survived, iterations, playing_after, seed }` |
 | `godot_testing_compare_screenshots` | `image_a, image_b (base64 PNG), tolerance=0.0` | `ScreenshotDiffResult { same_size, diff_pixels, diff_ratio, mean_abs_diff, match }` |
 
@@ -1561,6 +1567,8 @@ and stops the run. `played` is true only when the runtime probe confirms the sce
 (`load_state="loaded"`); without the probe the game may be `launched=true` while
 `played=false`, `scene_loaded=null`, `load_state="unconfirmed"`; an unloadable/missing/unset
 scene (or one whose process stops before the probe connects) returns an error naming the scene (#1061).
+Launch-save fields from `play_scene` (`saved_scenes`, `saved_scenes_known`,
+`unconfirmed_saved_scenes`, `unsaved_scenes`, and `hint`) are forwarded on the result (#1088).
 `godot_testing_run_stress_test` fuzzes the running game with seeded random input
 (keys / input-map actions / "click") and reports whether it survived (still playing).
 `godot_testing_compare_screenshots` does a per-pixel diff (via `pypng`) of two base64 PNGs — e.g. from
