@@ -50,10 +50,15 @@ def test_cursor_and_vscode_merge_other_servers(tmp_path: Path) -> None:
     assert entries["godot-mcp"]["type"] == "stdio"
 
 
+def _patch_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+
 def test_codex_toml_append_force_and_preserve(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    _patch_home(monkeypatch, tmp_path)
     cfg = tmp_path / ".codex" / "config.toml"
     cfg.parent.mkdir()
     cfg.write_text("[other]\nvalue = 1\n")
@@ -83,7 +88,7 @@ def test_codex_toml_escapes_the_project_path(tmp_path: Path) -> None:
 
 
 def test_gemini_home_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    _patch_home(monkeypatch, tmp_path)
     assert cli.main(["config", "--client", "gemini", "--write"]) == 0
     data = json.loads((tmp_path / ".gemini" / "settings.json").read_text())
     assert data["mcpServers"]["godot-mcp"]["command"] == "uvx"
